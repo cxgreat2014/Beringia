@@ -33,8 +33,8 @@ fn tb<T>(msg: impl Into<String>) -> R<T> {
     Err(Fail::Traceback(msg.into()))
 }
 
-/// The instance's suffix: "" for instance 0, else its number ($BERINGIA_INSTANCE, empty for 0).
-fn instance_suffix() -> R<String> {
+/// The instance number ($BERINGIA_INSTANCE, empty for 0; 0..63).
+fn instance_id() -> R<u32> {
     let n = std::env::var("BERINGIA_INSTANCE").unwrap_or_default();
     let n = if n.is_empty() { "0".to_string() } else { n };
     let digits = n
@@ -44,9 +44,8 @@ fn instance_suffix() -> R<String> {
         return Err(Fail::Exit(format!("not an instance number: {n}")));
     }
     match py::parse_int(&n, false) {
-        py::Int::Ok(0) => Ok(String::new()),
-        py::Int::Ok(v) => Ok(v.to_string()),
-        py::Int::TooBig => Ok(n.trim_start_matches('0').to_string()),
+        py::Int::Ok(v) if (0..64).contains(&v) => Ok(v as u32),
+        py::Int::Ok(_) | py::Int::TooBig => Err(Fail::Exit(format!("instance {n} out of range (0..63)"))),
         py::Int::Invalid => tb(format!("invalid literal for int() with base 10: {}", py::repr_str(&n))),
     }
 }
@@ -71,9 +70,9 @@ fn int(s: &str) -> R<i128> {
 }
 
 /// The framebuffer now: (width, height, stride, B, G, R, X bytes).
-fn framebuffer(sfx: &str) -> R<(usize, usize, usize, Vec<u8>)> {
+fn framebuffer(id: u32) -> R<(usize, usize, usize, Vec<u8>)> {
     let root = sysroot();
-    let geometry = format!("/sys/class/misc/beringia-fb{sfx}/geometry");
+    let geometry = format!("/sys/class/beringia/beringia{id}-fb/geometry");
     let text = py::read_text(&under(&root, &geometry)).or_else(|e| tb(py::os_error(&e, &geometry)))?;
     let f: Vec<&str> = text.split(py::is_space).filter(|s| !s.is_empty()).collect();
     if f.len() < 4 {
@@ -92,7 +91,7 @@ fn framebuffer(sfx: &str) -> R<(usize, usize, usize, Vec<u8>)> {
     if stride < w * 4 {
         return tb(format!("row {} is short", h - 1));
     }
-    let dev = format!("/dev/beringia-fb{sfx}");
+    let dev = format!("/dev/beringia/{id}/fb");
     let want = usize::try_from(stride * h).or_else(|_| tb(format!("a framebuffer of {w}x{h}, stride {stride}")))?;
     let mut file = std::fs::File::open(under(&root, &dev)).or_else(|e| tb(py::os_error(&e, &dev)))?;
     let mut raw = vec![0u8; want];
@@ -109,8 +108,8 @@ fn framebuffer(sfx: &str) -> R<(usize, usize, usize, Vec<u8>)> {
 }
 
 /// The framebuffer as BASE.png; its (width, height).
-fn grab(base: &str, sfx: &str) -> R<(usize, usize)> {
-    let (w, h, stride, raw) = framebuffer(sfx)?;
+fn grab(base: &str, id: u32) -> R<(usize, usize)> {
+    let (w, h, stride, raw) = framebuffer(id)?;
     let path = format!("{base}.png");
     beringia_shots::png_write(Path::new(&path), &raw, w as u32, h as u32, stride as u32)
         .or_else(|e| tb(py::os_error(&e, &format!("{path}.tmp"))))?;
@@ -214,14 +213,14 @@ fn changed(a: &str, b: &str, args: &[String]) -> R<f64> {
 
 fn run(args: &[String]) -> R<String> {
     // the instance is read first, as fbshot.py read it when fbcheck.py loaded it
-    let sfx = instance_suffix()?;
+    let id = instance_id()?;
     if args.len() < 2 {
         return Err(Fail::Exit(USAGE.into()));
     }
     let (cmd, args) = (args[0].as_str(), &args[1..]);
     let upto = |a: usize, b: usize| &args[a.min(args.len())..b.min(args.len())];
     match cmd {
-        "grab" => grab(&args[0], &sfx).map(|(w, h)| format!("{w}x{h}")),
+        "grab" => grab(&args[0], id).map(|(w, h)| format!("{w}x{h}")),
         "colours" => colours(&args[0], upto(1, 5)).map(|n| n.to_string()),
         "changed" => {
             if args.len() < 2 {

@@ -376,12 +376,11 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             format!("{run_dir}/dmesg-before-dumps.txt"),
             sys.text("dmesg", [] as [&str; 0]).unwrap_or_default() + "\n",
         );
-        let xnu = var(env, "BERINGIA_XNU_MOD");
         for p in &o.dumps {
             // from a marker on, and only this instance's lines: the kernel log is not cleared while another runs
             let mark = format!("{prefix} dump {p} of run {run_id}");
             let _ = sys.write("/dev/kmsg", &format!("{mark}\n"));
-            let _ = sys.write(format!("/sys/module/{xnu}/parameters/dump"), &format!("{p}\n"));
+            let _ = super::ctl::dump(sys, bi, p);
             sleep(Duration::from_secs(3));
             let log_text = sys.text("dmesg", [] as [&str; 0]).unwrap_or_default();
             let dump: String = log_text

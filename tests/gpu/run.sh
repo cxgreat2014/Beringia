@@ -33,7 +33,7 @@ metallib=$dzn/xnulinux/gpu/xnu-m2v-remote/t2.metallib
 ko=$root/tests/gpu/kmod/beringia_gputest.ko
 logs=$out/results-kmod/run
 ring_env=(XM2V_RING=dev:/dev/beringia-gpu9-guest XM2V_REMOTE=127.0.0.1:1)
-devs=(/dev/beringia-gpu /dev/beringia-gpu1 /dev/beringia-gpu9 /dev/beringia-gpu9-guest)
+devs=(/dev/beringia-ctl /dev/beringia-gpu9 /dev/beringia-gpu9-guest)
 [ -x "$out/beringia-gpud" ] || die "no $out/beringia-gpud (cargo xtask gpud as $owner)"
 [ -z "$(beringia_loaded)" ] || die "a run is active: the test needs the machine to itself"
 grep -q '^beringia_gputest ' /proc/modules && die "beringia_gputest is loaded already"
@@ -86,54 +86,30 @@ loaded=()
 cleanup() {
 	local m
 	free_devices || echo "FAIL processes still hold the test's devices: $(holders | tr '\n' ' ')"
-	for m in beringia_gputest beringia_host1 beringia_host; do
+	for m in beringia_gputest beringia_host; do
 		case " ${loaded[*]} " in *" $m "*) grep -q "^$m " /proc/modules && { rmmod "$m" || echo "FAIL rmmod $m"; } ;; esac
 	done
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-for d in host loader tests/gpu/kmod; do
+for d in native/linux/host native/linux/loader tests/gpu/kmod; do
 	"${as_owner[@]}" make -s -C "$root/$d" KDIR="$LINUX_KDIR" 2>&1 | grep -v objtool
 	[ "${PIPESTATUS[0]}" = 0 ] || die "building $d failed"
 done
 "${as_owner[@]}" mkdir -p "$logs"
 log0=$(klog_mark)
 
-echo "== 1. the host modules of instances 0 and 1"
-if insmod "$root/native/linux/host/beringia_host.ko" carve="$(beringia_share 0)" && loaded+=(beringia_host) &&
-	insmod "$root/native/linux/host/beringia_host1.ko" carve="$(beringia_share 1)" && loaded+=(beringia_host1); then
-	if [ -c /dev/beringia-gpu ] && [ -c /dev/beringia-gpu1 ]; then
-		pass "devices /dev/beringia-gpu and /dev/beringia-gpu1; $(grep -c ' bh1_gpu_\| bh1_device_' /proc/kallsyms) bh1_gpu_*/bh1_device_* symbols"
+echo "== 1. resident host module (/dev/beringia-ctl and GPU symbols)"
+if insmod "$root/native/linux/host/beringia_host.ko" carve="$BERINGIA_CARVE" && loaded+=(beringia_host); then
+	if [ -c /dev/beringia-ctl ]; then
+		pass "device /dev/beringia-ctl; $(grep -c ' bh_gpu_\| bh_device_' /proc/kallsyms) bh_gpu_*/bh_device_* symbols"
 	else
-		fail "devices: $(ls /dev/beringia-gpu* 2>&1 | tr '\n' ' ')"
+		fail "missing /dev/beringia-ctl"
 	fi
-	chown "$owner" /dev/beringia-gpu1
-	"${as_owner[@]}" "$out/beringia-gpud" -i 1 "$vk" "$icd" > "$logs/instance1-gpud.log" 2>&1 &
-	p=$!
-	if wait_for 10 'rings of /dev/beringia-gpu1' "$logs/instance1-gpud.log"; then
-		pass "beringia-gpud -i 1 opened /dev/beringia-gpu1 as $owner: $(cat /sys/class/misc/beringia-gpu1/stats)"
-	else
-		fail "beringia-gpud -i 1: $(tail -2 "$logs/instance1-gpud.log")"
-	fi
-	if timeout 10 "${as_owner[@]}" "$out/beringia-gpud" -i 1 "$vk" "$icd" > "$logs/instance1-second.log" 2>&1; then
-		fail "a second daemon on /dev/beringia-gpu1 ran"
-	elif grep -q 'busy' "$logs/instance1-second.log"; then
-		pass "a second daemon is refused: $(head -1 "$logs/instance1-second.log")"
-	else
-		fail "a second daemon: $(head -2 "$logs/instance1-second.log")"
-	fi
-	kill "$p" 2> /dev/null
-	wait "$p" 2> /dev/null
-	if [ -z "$(holders)" ] && grep -q '^daemon 0' /sys/class/misc/beringia-gpu1/stats; then
-		pass "the daemon is gone: $(cat /sys/class/misc/beringia-gpu1/stats)"
-	else
-		fail "the daemon is not gone: $(cat /sys/class/misc/beringia-gpu1/stats)"
-		free_devices
-	fi
-	if rmmod beringia_host1 && rmmod beringia_host; then pass "both host modules unloaded"; else fail "rmmod"; fi
+	if rmmod beringia_host; then pass "host module unloaded"; else fail "rmmod beringia_host"; fi
 else
-	fail "insmod of the host modules"
+	fail "insmod of beringia_host.ko"
 fi
 
 echo "== 2. native/linux/host/gpu.c with the stand-in for the guest: test-loopback.sh --kmod dzn"

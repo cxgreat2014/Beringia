@@ -53,15 +53,12 @@ impl Fb {
     }
 
     fn show(&self, seed: u8, instance: u32) {
-        let sfx = if instance == 0 {
-            String::new()
-        } else {
-            instance.to_string()
-        };
-        let geo = self.dir.join(format!("root/sys/class/misc/beringia-fb{sfx}"));
+        let geo = self.dir.join(format!("root/sys/class/beringia/beringia{instance}-fb"));
         fs::create_dir_all(&geo).unwrap();
         fs::write(geo.join("geometry"), format!("{W} {H} {STRIDE} xrgb8888\n")).unwrap();
-        fs::write(self.dir.join(format!("root/dev/beringia-fb{sfx}")), frame(seed)).unwrap();
+        let devdir = self.dir.join(format!("root/dev/beringia/{instance}"));
+        fs::create_dir_all(&devdir).unwrap();
+        fs::write(devdir.join("fb"), frame(seed)).unwrap();
     }
 
     fn p(&self, rel: &str) -> PathBuf {
@@ -158,7 +155,7 @@ fn instance_one_reads_its_own_device() {
     let o = fb.run(&["--instance", "2", s(&fb.p("none.png"))]);
     assert_eq!(o.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&o.stderr).contains("beringia-fb2/geometry"),
+        String::from_utf8_lossy(&o.stderr).contains("beringia2-fb/geometry"),
         "{o:?}"
     );
 }
@@ -295,19 +292,20 @@ fn a_bad_instance_or_usage_is_refused() {
 #[test]
 fn a_short_device_or_another_format_in_the_scripts_words() {
     let fb = Fb::new("short");
-    fs::create_dir_all(fb.p("root/sys/class/misc/beringia-fb")).unwrap();
+    fs::create_dir_all(fb.p("root/sys/class/beringia/beringia0-fb")).unwrap();
     fs::write(
-        fb.p("root/sys/class/misc/beringia-fb/geometry"),
+        fb.p("root/sys/class/beringia/beringia0-fb/geometry"),
         format!("{W} {H} {STRIDE} xrgb8888\n"),
     )
     .unwrap();
-    fs::write(fb.p("root/dev/beringia-fb"), &frame(5)[..10]).unwrap();
+    fs::create_dir_all(fb.p("root/dev/beringia/0")).unwrap();
+    fs::write(fb.p("root/dev/beringia/0/fb"), &frame(5)[..10]).unwrap();
     let o = fb.run(&[s(&fb.p("x.png"))]);
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),
-        "beringia: short read from /dev/beringia-fb\n"
+        "beringia: short read from /dev/beringia/0/fb\n"
     );
-    fs::write(fb.p("root/sys/class/misc/beringia-fb/geometry"), "3 2 16 rgb565\n").unwrap();
+    fs::write(fb.p("root/sys/class/beringia/beringia0-fb/geometry"), "3 2 16 rgb565\n").unwrap();
     let o = fb.run(&[s(&fb.p("x.png"))]);
     assert_eq!(
         String::from_utf8_lossy(&o.stderr),

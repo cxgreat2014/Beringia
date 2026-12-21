@@ -59,30 +59,26 @@ fn env_or(name: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
-/// Which of the instance's two modules /proc/modules lists: (host, xnu).
-fn loaded_modules(sfx: &str) -> (bool, bool) {
-    let text = std::fs::read_to_string(env_or("BERINGIA_PROC_MODULES", "/proc/modules")).unwrap_or_default();
-    let names: Vec<&str> = text.lines().map(|l| l.split(' ').next().unwrap_or("")).collect();
-    (
-        names.contains(&format!("beringia_host{sfx}").as_str()),
-        names.contains(&format!("beringia_xnu{sfx}").as_str()),
-    )
+/// Whether instance `instance` exists in sysfs (`/sys/class/beringia/inst<N>`).
+fn instance_active(instance: u32) -> bool {
+    let p = format!("{}/class/beringia/inst{instance}", env_or("BERINGIA_SYSFS", "/sys"));
+    std::path::Path::new(&p).is_dir()
 }
 
-/// Whether the loader says XNU halted (native/linux/loader/main.c, the state parameter: a panic, or macOS shut down).
-fn halted(sfx: &str) -> bool {
+/// Whether the instance has halted (`/sys/class/beringia/inst<N>/state` starts with "halted").
+fn halted(instance: u32) -> bool {
     let p = format!(
-        "{}/module/beringia_xnu{sfx}/parameters/state",
+        "{}/class/beringia/inst{instance}/state",
         env_or("BERINGIA_SYSFS", "/sys")
     );
-    std::fs::read_to_string(p).is_ok_and(|s| s.trim() == "halted")
+    std::fs::read_to_string(p).is_ok_and(|s| s.split_whitespace().next() == Some("halted"))
 }
 
 /// How many host calls macOS's end of the console channel has made (native/linux/host/chan.c's stats); 0 when it says
 /// none.
-fn guest_calls(sfx: &str) -> u64 {
+fn guest_calls(instance: u32) -> u64 {
     let p = format!(
-        "{}/class/misc/beringia-chan{sfx}/stats",
+        "{}/class/beringia/beringia{instance}-chan/stats",
         env_or("BERINGIA_SYSFS", "/sys")
     );
     let text = std::fs::read_to_string(p).unwrap_or_default();
@@ -204,11 +200,6 @@ pub fn limited(done: usize, wait_for_setup: bool, from_modules: bool) -> bool {
 /// Watch instance's boot; the exit status. `wait_for_setup`: no time limit once WindowServer runs. `from_modules`:
 /// the limit counts from the modules' load, not from now.
 pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, from_modules: bool, out: &mut dyn Write) -> i32 {
-    let sfx = if instance > 0 {
-        instance.to_string()
-    } else {
-        String::new()
-    };
     let t0 = Instant::now();
     let mut done = 0usize;
     let mut say = |phase: &str, state: &str, why: &str| {
@@ -240,9 +231,9 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, from_modules: bo
             say(ORDER[done], "failed", &format!("not reached within {} s", g(timeout)));
             break 1;
         }
-        let (host, xnu) = loaded_modules(&sfx);
+        let active = instance_active(instance);
         if done == 0 {
-            if host && xnu {
+            if active {
                 say(ORDER[done], "done", "");
                 done = 1;
                 if from_modules {
@@ -253,20 +244,20 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, from_modules: bo
             }
             continue;
         }
-        if !xnu {
+        if !active {
             say(
                 ORDER[done],
                 "failed",
-                "the run ended: the modules are not loaded any more",
+                "the run ended: the instance is not active any more",
             );
             break 2;
         }
-        if halted(&sfx) {
+        if halted(instance) {
             say(ORDER[done], "failed", "XNU halted (a panic, or macOS shut down)");
             break 2;
         }
         if done == 1 {
-            if guest_calls(&sfx) > 0 {
+            if guest_calls(instance) > 0 {
                 say(ORDER[done], "done", "");
                 done = 2;
             } else {

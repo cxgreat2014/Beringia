@@ -17,21 +17,27 @@ impl Root {
         Root(p)
     }
 
-    /// Instance `sfx`'s framebuffer: its geometry file (None: none) and pixels (None: no device).
-    fn fb(self, sfx: &str, geometry: Option<&[u8]>, pixels: Option<&[u8]>) -> Root {
+    /// Instance `id`'s framebuffer: its geometry file (None: none) and pixels (None: no device).
+    fn fb(self, id: u32, geometry: Option<&[u8]>, pixels: Option<&[u8]>) -> Root {
         if let Some(g) = geometry {
-            let d = self.0.join(format!("sys/class/misc/beringia-fb{sfx}"));
+            let d = self.0.join(format!("sys/class/beringia/beringia{id}-fb"));
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("geometry"), g).unwrap();
         }
         if let Some(p) = pixels {
-            std::fs::write(self.0.join(format!("dev/beringia-fb{sfx}")), p).unwrap();
+            let d = self.0.join(format!("dev/beringia/{id}"));
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("fb"), p).unwrap();
         }
         self
     }
 
-    fn input(self, name: &str) -> Root {
-        std::fs::write(self.0.join("dev").join(name), b"").unwrap();
+    fn input(self, rel: &str) -> Root {
+        let p = self.0.join("dev").join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(p, b"").unwrap();
         self
     }
 }
@@ -64,7 +70,7 @@ fn run(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (i32, String, String
 
 /// A 4x3 framebuffer, 16 bytes a row.
 fn ok(name: &str) -> Root {
-    Root::new(name).fb("", Some(b"4 3 16 xrgb8888\n"), Some(&[7u8; 48]))
+    Root::new(name).fb(0, Some(b"4 3 16 xrgb8888\n"), Some(&[7u8; 48]))
 }
 
 const USAGE: &str = "usage: beringia-viewer [-h] [--fps FPS] [--scale SCALE] [--view-only]
@@ -139,9 +145,9 @@ fn help_and_usage_errors_are_argparses() {
 #[test]
 fn instances_and_their_devices() {
     let r = Root::new("inst")
-        .fb("", Some(b"1 1 4 xrgb8888"), Some(&[0; 4]))
-        .fb("1", Some(b"2 1 8 xrgb8888"), Some(&[0; 8]))
-        .fb("12", Some(b"3 1 12 xrgb8888"), Some(&[0; 12]));
+        .fb(0, Some(b"1 1 4 xrgb8888"), Some(&[0; 4]))
+        .fb(1, Some(b"2 1 8 xrgb8888"), Some(&[0; 8]))
+        .fb(12, Some(b"3 1 12 xrgb8888"), Some(&[0; 12]));
     let size = |args: &[&str], env: &[(&str, &str)]| {
         let (code, out, err) = run(&r.0, args, env);
         (code, out.split(':').next().unwrap_or("").to_string(), err)
@@ -170,7 +176,7 @@ fn instances_and_their_devices() {
         (code, err.as_str()),
         (
             1,
-            "beringia-viewer: [Errno 2] No such file or directory: '/sys/class/misc/beringia-fb2/geometry'\n"
+            "beringia-viewer: [Errno 2] No such file or directory: '/sys/class/beringia/beringia2-fb/geometry'\n"
         )
     );
 }
@@ -183,7 +189,7 @@ fn the_geometry_and_the_device_as_the_script_read_them() {
             "missing",
             None,
             Some(&[0u8; 48][..]),
-            named("[Errno 2] No such file or directory: '/sys/class/misc/beringia-fb/geometry'"),
+            named("[Errno 2] No such file or directory: '/sys/class/beringia/beringia0-fb/geometry'"),
         ),
         (
             "empty",
@@ -237,13 +243,13 @@ fn the_geometry_and_the_device_as_the_script_read_them() {
             "no device",
             Some(b"4 3 16 xrgb8888"),
             None,
-            named("[Errno 2] No such file or directory: '/dev/beringia-fb'"),
+            named("[Errno 2] No such file or directory: '/dev/beringia/0/fb'"),
         ),
         (
             "short",
             Some(b"4 3 16 xrgb8888"),
             Some(&[0; 47]),
-            (1, String::new(), "short read from /dev/beringia-fb\n".into()),
+            (1, String::new(), "short read from /dev/beringia/0/fb\n".into()),
         ),
         (
             "unicode digits and spaces",
@@ -258,7 +264,7 @@ fn the_geometry_and_the_device_as_the_script_read_them() {
             (0, "0x0".into(), String::new()),
         ),
     ] {
-        let r = Root::new(name).fb("", geometry, pixels);
+        let r = Root::new(name).fb(0, geometry, pixels);
         let (code, out, err) = run(&r.0, &["--bench", "2"], &[]);
         assert_eq!(
             (code, out.split(':').next().unwrap_or("").to_string(), err),
@@ -277,7 +283,7 @@ fn the_window_opens_its_devices_before_the_display() {
         (code, err.as_str()),
         (
             1,
-            "beringia-viewer: [Errno 2] No such file or directory: '/dev/beringia-input'\n"
+            "beringia-viewer: [Errno 2] No such file or directory: '/dev/beringia/0/input'\n"
         )
     );
     let (code, _, err) = run(&r.0, &["--bench", "0"], &[("BERINGIA_INPUT_DEV", "/dev/other")]);
@@ -291,18 +297,18 @@ fn the_window_opens_its_devices_before_the_display() {
     );
     // $BERINGIA_INPUT_DEV is not an instance's: --instance takes its own
     let r = ok("window1")
-        .fb("1", Some(b"4 3 16 xrgb8888\n"), Some(&[7u8; 48]))
-        .input("beringia-input");
+        .fb(1, Some(b"4 3 16 xrgb8888\n"), Some(&[7u8; 48]))
+        .input("beringia/0/input");
     let (code, _, err) = run(
         &r.0,
         &["--instance", "1"],
-        &[("BERINGIA_INPUT_DEV", "/dev/beringia-input")],
+        &[("BERINGIA_INPUT_DEV", "/dev/beringia/0/input")],
     );
     assert_eq!(
         (code, err.as_str()),
         (
             1,
-            "beringia-viewer: [Errno 2] No such file or directory: '/dev/beringia-input1'\n"
+            "beringia-viewer: [Errno 2] No such file or directory: '/dev/beringia/1/input'\n"
         )
     );
     // then the scale and the rate, then the display (here none)

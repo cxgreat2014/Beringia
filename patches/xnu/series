@@ -80,3 +80,4 @@ hosted/0075-a-disk-request-s-cpu-does-not-hold-up-tlb-shootd.patch
 hosted/0076-sync-the-shared-headers-from-native-include-beri.patch
 hosted/0077-the-thread-dump-with-several-cpus-from-a-thread-.patch
 hosted/0078-sync-the-shared-headers-from-native-include-beri.patch
+hosted/0079-expand-nkpt-for-multi-instance.patch

@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `beringia stop --run`: end a hosted XNU run as root: save dmesg into the run directory, ask XNU to shut down, unload
-//! the modules, put back the host settings boot changed, and disarm the watchdog (which also runs this when an armed
-//! period expires). BERINGIA_INSTANCE=N ends instance N's run; the other instance's goes on. Moved from
-//! scripts/run/stop.sh (migration step 5).
-//!
-//! XNU is first asked to shut down orderly (module parameter shutdown; BERINGIA_SHUTDOWN=0 skips that, and
-//! BERINGIA_SHUTDOWN_WAIT / BERINGIA_ESTOP_WAIT set the two waits, 60 s and 30 s). Once rmmod has asked a hosted CPU
-//! to stop, its next host call ends its run; one that stays in XNU without a host call for recall_secs is sent NMIs.
-//! If that fails, rmmod waits for its CPU thread forever: restart WSL from Windows (docs/debugging/wsl.md).
+//! `beringia stop --run [--unload]`: end a hosted XNU instance as root (ADR 0019): save dmesg into the run directory,
+//! ask instance `N` to shut down via `/dev/beringia-ctl`, destroy instance `N` (releasing its CPUs, RAM, and
+//! `/dev/beringia/<N>/*` back to the resident host pool), restore host settings if no other instance remains, and
+//! disarm the watchdog. With `--unload`, also unloads `beringia_xnu.ko` and `beringia_host.ko` when no other instances
+//! are active.
 use std::fs;
 use std::thread::sleep;
 use std::time::Duration;
@@ -15,6 +11,7 @@ use std::time::Duration;
 use beringia_core::Env;
 
 use super::common::{num, var};
+use super::ctl;
 use super::lock::{wait_secs, Flock};
 use super::sys::Sys;
 use super::{host_settings, machine};
@@ -28,7 +25,7 @@ pub enum Ended {
     Before,
     /// it shut down and halted on the request: launchd's path, or the kernel's
     ShutDown(&'static str),
-    /// it did not halt in time: unloaded as it was
+    /// it did not halt in time: destroyed as it was
     NotInTime,
 }
 
@@ -40,14 +37,13 @@ impl Ended {
             Ended::Before => "XNU had halted before the shutdown request: the run ended itself",
             Ended::ShutDown("launchd's path") => "XNU shut down and halted (launchd's path)",
             Ended::ShutDown(_) => "XNU shut down and halted (the kernel's path)",
-            Ended::NotInTime => "XNU did not halt in time: unloading it as it is",
+            Ended::NotInTime => "XNU did not halt in time: destroying it as it is",
         }
     }
 }
 
 /// "Shut down and halted" is said only of a halt that followed the request without a panic: a panic also leaves the
-/// loader's state "halted", and a run that had halted before the request did not shut down on it (run
-/// 20261207-124923 panicked at boot and was reported halted by launchd's path).
+/// instance's state "halted", and a run that had halted before the request did not shut down on it.
 pub fn ended(panicked: bool, path: Option<&'static str>) -> Ended {
     match (panicked, path) {
         (true, _) => Ended::Panicked,
@@ -57,11 +53,9 @@ pub fn ended(panicked: bool, path: Option<&'static str>) -> Ended {
     }
 }
 
-/// A shutdown that did not halt in time: XNU's threads (the hosted thread dump; with several CPUs a thread call that
-/// holds tasks_threads_lock) into the run's stall-threads.txt before the escalation, so that what it waits for is
-/// known (docs/current-issues.md: the shutdown that stalls in IOFramebuffer's paging-off handling).
-fn stall_threads(sys: &Sys, dump: &str, run_dir: &str, waited: u64, dmesg: &dyn Fn() -> String) {
-    if fs::write(sys.path(dump), "1\n").is_err() {
+/// A shutdown that did not halt in time: request XNU's thread dump into `stall-threads.txt` before escalation.
+fn stall_threads(sys: &Sys, bi: u32, run_dir: &str, waited: u64, dmesg: &dyn Fn() -> String) {
+    if ctl::dump(sys, bi, "1").is_err() {
         return;
     }
     let mut text = None;
@@ -82,19 +76,17 @@ fn stall_threads(sys: &Sys, dump: &str, run_dir: &str, waited: u64, dmesg: &dyn 
     }
 }
 
-pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
+pub fn stop(env: &Env, sys: &Sys, unload: bool) -> Result<(), String> {
     if !sys.is_root() {
         return Err("run as root (wsl -u root)".into());
     }
     let state = var(env, "BERINGIA_STATE");
     let bi: u32 = num(env, "bi", 0);
     let _ = fs::create_dir_all(sys.path(state));
-    // serialized with boot (which holds the lock only while it loads the modules)
     let _lock = Flock::take(&sys.path(format!("{state}/run.lock")), wait_secs())
         .map_err(|e| format!("{state}/run.lock: {e}"))?
         .ok_or_else(|| format!("another boot or stop holds {state}/run.lock"))?;
-    let (xnu, host) = (var(env, "BERINGIA_XNU_MOD"), var(env, "BERINGIA_HOST_MOD"));
-    let was_loaded = machine::active(sys, bi);
+    let was_active = machine::active(sys, bi);
     let win_run = var(env, "BERINGIA_WIN_RUN");
     let arm = if win_run.is_empty() {
         String::new()
@@ -111,8 +103,7 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
                 .to_string();
         }
     }
-    // an expired run is no longer armed but may still be loaded: its directory is in run/last
-    if run_dir.is_empty() && !win_run.is_empty() && machine::active(sys, bi) {
+    if run_dir.is_empty() && !win_run.is_empty() && was_active {
         if let Some(l) = sys.value(format!("{win_run}/last")) {
             run_dir = l;
         }
@@ -122,11 +113,8 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
         let _ = fs::write(sys.path(format!("{run_dir}/dmesg-stop.txt")), dmesg() + "\n");
     }
 
-    // An orderly end first: XNU shuts itself down (launchd gets SIGTERM, logd flushes, the disks are unmounted), then
-    // it halts and the host calls abort. If it does not answer, the kernel's own shutdown path runs; then the VM is
-    // freed from outside. The watchdog's stop timeout is 180 s: both waits stay inside it.
-    let param = |p: &str| format!("/sys/module/{xnu}/parameters/{p}");
-    let halted = || machine::halted(sys, xnu);
+    // Orderly shutdown first via BERINGIA_CTL_SHUTDOWN, then escalate, then BERINGIA_CTL_DESTROY.
+    let halted = || machine::halted(sys, bi);
     let wait_halted = |secs: u64| {
         let mut i = 0;
         while i < secs {
@@ -140,19 +128,18 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
     };
     let wait1 = num::<u64>(env, "BERINGIA_SHUTDOWN_WAIT", 60).min(120);
     let wait2 = num::<u64>(env, "BERINGIA_ESTOP_WAIT", 30).min(60);
-    let shutdown = sys.path(param("shutdown"));
-    if machine::active(sys, bi) && var(env, "BERINGIA_SHUTDOWN") != "0" && writable(&shutdown) {
+    if was_active && var(env, "BERINGIA_SHUTDOWN") != "0" {
         let path = if halted() {
             Some("before")
         } else {
-            if fs::write(&shutdown, "1\n").is_err() {
-                eprintln!("could not ask XNU to shut down (ABI mismatch?); unloading as it is");
+            if ctl::shutdown(sys, bi, false).is_err() {
+                eprintln!("could not ask XNU to shut down; destroying as it is");
             }
             if wait_halted(wait1) {
                 Some("launchd's path")
             } else {
-                stall_threads(sys, &param("dump"), &run_dir, wait1, &dmesg);
-                if fs::write(&shutdown, "escalate\n").is_ok() && wait_halted(wait2) {
+                stall_threads(sys, bi, &run_dir, wait1, &dmesg);
+                if ctl::shutdown(sys, bi, true).is_ok() && wait_halted(wait2) {
                     Some("the kernel's path")
                 } else {
                     None
@@ -166,44 +153,38 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
             println!("{}", e.line());
         }
     }
-    // "halted" means XNU made its halt call, not that every hosted CPU has come back. If one has not, rmmod waits for
-    // it, and a kernel IPI to its Linux CPU may never complete (run 20261201-061639). With the fail-fast settings on,
-    // the RCU stall that follows panics and resets the whole VM: put them back before unloading.
+
+    // Restore fail-fast settings before destroying if halted, so an IPI during teardown won't panic WSL.
     let mstate = var(env, "BERINGIA_MACHINE_STATE");
     if halted() {
         host_settings::restore(sys, mstate, bi, false);
     }
-    sys.quiet("rmmod", [xnu]);
-    // beringia-gpud holds beringia_host while it has the instance's /dev/beringia-gpu open, and the loader's unload has
-    // sent it a CLOSE for every ring: end it
-    sys.quiet("fuser", ["-s", "-k", "-TERM", var(env, "BERINGIA_GPU_DEV")]);
-    // a program that still has /dev/beringia-fb mapped or /dev/beringia-input open (a viewer) holds beringia_host until
-    // it notices the framebuffer has gone (within a second): try for a few seconds
-    for _ in 0..6 {
-        if sys.quiet("rmmod", [host]) {
-            break;
+
+    if was_active {
+        if let Err(e) = ctl::destroy(sys, bi) {
+            eprintln!("warning: destroy instance {bi}: {e}");
         }
-        if !machine::loaded(sys).iter().any(|(_, m)| m == host) {
-            break;
-        }
-        sleep(Duration::from_secs(1));
     }
+    // End any beringia-gpud holding this instance's `/dev/beringia/<bi>/gpu` open.
+    sys.quiet("fuser", ["-s", "-k", "-TERM", var(env, "BERINGIA_GPU_DEV")]);
+
     if machine::active(sys, bi) {
-        // keep the run armed: XNU (or the host module) is still in the kernel, and the watchdog must keep watching it
-        let mods: Vec<String> = machine::loaded(sys)
-            .into_iter()
-            .filter(|(i, _)| *i == bi)
-            .map(|(_, m)| m)
-            .collect();
         return Err(format!(
-            "the modules of instance {bi} are still loaded ({} ) - the run stays armed; if rmmod keeps failing, \
-             restart WSL from Windows (beringia.exe wsl restart --force)",
-            mods.join(" ")
+            "instance {bi} is still active - the run stays armed; if destroy keeps failing, \
+             restart WSL from Windows (beringia.exe wsl restart --force)"
         ));
     }
 
+    let _ = fs::remove_file(sys.path(format!("{state}/disk")));
     host_settings::restore(sys, mstate, bi, false);
-    // the run's Windows folders: smbd and this run's password end with the run (the network stays up for the harvest)
+
+    // Optional explicit module unload when requested and no other instances are running.
+    if unload && !machine::others_active(sys, bi) {
+        if let Err(e) = ctl::cmd_host_unload(sys) {
+            eprintln!("warning: {e}");
+        }
+    }
+
     let share = env.root().join("tools/net/beringia-share.sh");
     if !sys.quiet(&share.to_string_lossy(), ["down"]) {
         eprintln!("tools/net/beringia-share.sh down failed");
@@ -226,8 +207,6 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
     if !win_run.is_empty() {
         let _ = fs::remove_file(sys.path(format!("{win_run}/last")));
     }
-    // The lock across distributions: this run's to release when this ended a loaded run, or when it was taken from
-    // this distribution. Otherwise it may belong to a boot in another distribution that has not loaded yet.
     let wl = var(env, "BERINGIA_WIN_LOCK");
     if !wl.is_empty() && sys.path(wl).is_dir() {
         let owner = sys
@@ -236,16 +215,15 @@ pub fn stop(env: &Env, sys: &Sys) -> Result<(), String> {
             .and_then(|t| t.lines().find_map(|l| l.strip_prefix("distro=")).map(str::to_string))
             .unwrap_or_default();
         let me = machine::wsl_distro(sys);
-        if was_loaded || (!owner.is_empty() && owner == me) {
+        if was_active || (!owner.is_empty() && owner == me) {
             let _ = fs::remove_dir_all(sys.path(wl));
         } else {
             eprintln!(
-                "left {wl}: it belongs to distribution '{}', and no run was loaded",
+                "left {wl}: it belongs to distribution '{}', and no run was active",
                 if owner.is_empty() { "?" } else { &owner }
             );
         }
     }
-    // the display side of a desktop run whose own process died before it could end it
     for l in end_side(&sys.path(state), Duration::from_secs(5)) {
         println!("{l}");
     }
@@ -293,7 +271,6 @@ pub fn end_side(state: &std::path::Path, grace: Duration) -> Vec<String> {
             (started(pid) == Some(start)).then(|| (name.to_string(), pid, start))
         })
         .collect();
-    // the process that started the side is alive: the side is its to end, in its own order
     if live.iter().any(|(n, _, _)| n == OWNER) {
         return Vec::new();
     }
@@ -304,7 +281,6 @@ pub fn end_side(state: &std::path::Path, grace: Duration) -> Vec<String> {
         unsafe { libc::kill(*pid as i32, libc::SIGTERM) };
     }
     let gone = |pid: u32, start: u64| {
-        // a zombie has ended: its parent has only not collected it
         started(pid) != Some(start)
             || fs::read_to_string(format!("/proc/{pid}/stat"))
                 .is_ok_and(|s| super::preflight::process_state(&s) == Some('Z'))
@@ -322,22 +298,11 @@ pub fn end_side(state: &std::path::Path, grace: Duration) -> Vec<String> {
     live.iter().map(|(n, p, _)| format!("ended {n} (pid {p})")).collect()
 }
 
-fn writable(p: &std::path::Path) -> bool {
-    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else {
-        return false;
-    };
-    // SAFETY: a NUL-terminated path.
-    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::desktop::display::record;
 
-    /// A panic halts XNU as its own halt does: stop says so before it names a shutdown path (was
-    /// tests/tools/test_halt_report.py's test_stop_reports_a_panic; run 20261207-124923 panicked at boot and passed as
-    /// "shut down and halted").
     #[test]
     fn a_panic_is_reported_before_any_shutdown_path() {
         assert_eq!(ended(true, Some("launchd's path")), Ended::Panicked);
@@ -347,6 +312,7 @@ mod tests {
         assert_eq!(ended(false, Some("before")), Ended::Before);
         assert_eq!(ended(false, None), Ended::NotInTime);
     }
+
     fn sleeper() -> std::process::Child {
         std::process::Command::new("sleep").arg("60").spawn().unwrap()
     }
@@ -367,7 +333,6 @@ mod tests {
         let ended = end_side(&d, Duration::from_secs(1));
         assert_eq!(ended.len(), 2, "{ended:?}");
         assert!(ended[0].starts_with("ended sleep (pid "), "{ended:?}");
-        // collected here: end_side's signal ended them
         assert!(a.wait().is_ok_and(|s| !s.success()));
         assert!(b.wait().is_ok_and(|s| !s.success()));
         assert!(!d.join("side.pids").exists());
@@ -377,7 +342,6 @@ mod tests {
     fn a_recycled_pid_is_left_alone() {
         let d = dir("recycled");
         let mut a = sleeper();
-        // the pid of a live process, recorded with another process's start time
         fs::write(d.join("side.pids"), format!("beringia-gpud {} 1\n", a.id())).unwrap();
         assert!(end_side(&d, Duration::from_millis(200)).is_empty());
         assert!(a.try_wait().unwrap().is_none(), "the process was signalled");
@@ -411,8 +375,7 @@ mod tests {
         assert_eq!(end_side(&d1, Duration::from_secs(1)).len(), 1);
         let _ = b.wait();
     }
-    /// A desktop run that is alive ends its own side, in its own order (the window is asked to close, and writes its
-    /// last lines): stop --run, which that run itself calls, leaves it alone.
+
     #[test]
     fn a_live_owner_ends_its_own_side() {
         let d = dir("owner");
@@ -425,8 +388,7 @@ mod tests {
         let _ = a.kill();
         let _ = a.wait();
     }
-    /// desktop.pid names its process by pid and start time: a pid that went to another process, or a file that is not
-    /// a pid, is no desktop run. A file with the pid alone (before 2026-12-17) is taken as it was.
+
     #[test]
     fn a_stale_desktop_pid_is_no_desktop() {
         let started = |p: u32| (p == 4242).then_some(77u64);
@@ -441,8 +403,6 @@ mod tests {
         assert_eq!(live_pid("x y", &started), None);
     }
 
-    /// A desktop run that was killed before its boot left its window and relay, and no run for `stop` to end: the
-    /// next desktop run ends them before it starts its own side.
     #[test]
     fn the_next_owner_ends_what_a_dead_one_left() {
         let d = dir("next-owner");

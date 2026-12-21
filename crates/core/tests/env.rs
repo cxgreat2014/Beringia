@@ -69,8 +69,8 @@ fn environment_wins_over_a_default_in_local_env() {
 #[test]
 fn a_bad_instance_is_an_error() {
     let d = tmp("instance");
-    let err = Env::load_with(&root(), vars(&d, "", &[("BERINGIA_INSTANCE", "7")]))
+    let err = Env::load_with(&root(), vars(&d, "", &[("BERINGIA_INSTANCE", "64")]))
         .err()
         .unwrap();
-    assert!(err.to_string().contains("want 0 or 1"), "{err}");
+    assert!(err.to_string().contains("want 0..63"), "{err}");
 }

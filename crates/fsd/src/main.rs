@@ -25,7 +25,9 @@ use std::os::fd::AsRawFd;
 use log::{errno, log, strerror};
 
 fn usage() -> ! {
-    eprintln!("usage: beringia-fsd [-v] [-j THREADS] [-u USER] [-d NAME=PATH[:ro]]... [-l SOCKET | DEVICE]");
+    eprintln!(
+        "usage: beringia-fsd [-v] [-i INSTANCE] [-j THREADS] [-u USER] [-d NAME=PATH[:ro]]... [-l SOCKET | DEVICE]"
+    );
     std::process::exit(2);
 }
 
@@ -99,6 +101,10 @@ fn open_device(path: &str) -> Result<i32, i32> {
 fn main() {
     let mut verbose = false;
     let mut workers = 8usize;
+    let mut instance: u32 = std::env::var("BERINGIA_INSTANCE")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0);
     let (mut user, mut listen) = (None::<String>, None::<String>);
     let mut ds: Vec<drives::Drive> = Vec::new();
     let mut positional: Vec<String> = Vec::new();
@@ -134,6 +140,13 @@ fn main() {
                     verbose = true;
                     continue;
                 }
+                'i' => {
+                    let n: i64 = value().trim().parse().unwrap_or(-1);
+                    if !(0..64).contains(&n) {
+                        usage();
+                    }
+                    instance = n as u32;
+                }
                 'j' => {
                     let n: i64 = value().trim().parse().unwrap_or(0);
                     if !(1..=64).contains(&n) {
@@ -162,7 +175,9 @@ fn main() {
     if positional.len() > 1 {
         usage();
     }
-    let device = positional.pop().unwrap_or_else(|| "/dev/beringia-fs".into());
+    let device = positional
+        .pop()
+        .unwrap_or_else(|| format!("/dev/beringia/{instance}/fs"));
     // SAFETY: ignoring SIGPIPE (sends use MSG_NOSIGNAL too)
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     if ds.is_empty() {

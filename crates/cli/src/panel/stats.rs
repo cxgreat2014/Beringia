@@ -184,40 +184,29 @@ impl State {
 /// The hosted CPUs' Linux CPUs, and each one's (total, idle) jiffies.
 type Reading = (Vec<u32>, Vec<(u64, u64)>);
 
-/// Per-core load in %, one value per hosted CPU. Each hosted CPU is a Linux thread on its own Linux CPU, from
-/// beringia_host's linux_cpu= for ncpus= (native/linux/host/cpu.c:112-114), and the thread sleeps while XNU idles
-/// (bh_idle, cpu.c:955; idle_poll_us is 0, so no poll first): that Linux CPU's busy share between two readings of
-/// /proc/stat is the core's load. Empty when there is no earlier reading or no run of this instance.
+/// Per-core load in %, one value per hosted CPU. Each hosted CPU is a Linux thread on its own Linux CPU, listed in
+/// `/sys/class/beringia/inst<N>/cpus` (native/linux/host/ctl.c), and the thread sleeps while XNU idles: that Linux
+/// CPU's busy share between two readings of `/proc/stat` is the core's load. Empty when there is no earlier reading
+/// or no active instance.
 pub struct Cores {
     stat: PathBuf,
-    params: PathBuf,
+    cpus_file: PathBuf,
     prev: Option<Reading>,
 }
 
 impl Cores {
-    pub fn new(instance: u32, stat: &Path, modules: &Path) -> Cores {
-        let sfx = if instance > 0 {
-            instance.to_string()
-        } else {
-            String::new()
-        };
+    pub fn new(instance: u32, stat: &Path, sysfs: &Path) -> Cores {
         Cores {
             stat: stat.to_path_buf(),
-            params: modules.join(format!("beringia_host{sfx}")).join("parameters"),
+            cpus_file: sysfs.join(format!("class/beringia/inst{instance}/cpus")),
             prev: None,
         }
     }
 
     fn placement(&self) -> Option<Vec<u32>> {
-        let read = |p: &str| {
-            std::fs::read_to_string(self.params.join(p))
-                .ok()?
-                .trim()
-                .parse::<u32>()
-                .ok()
-        };
-        let (first, count) = (read("linux_cpu")?, read("ncpus")?);
-        Some((first..first + count).collect())
+        let text = std::fs::read_to_string(&self.cpus_file).ok()?;
+        let cpus = crate::run::machine::parse_cpus_attr(&text);
+        (!cpus.is_empty()).then_some(cpus)
     }
 
     /// (total, idle + iowait) of each CPU; guest time is in user already.
@@ -294,7 +283,7 @@ pub fn run(instance: u32) -> i32 {
     let Ok(mut child) = child else { return 1 };
     let (mut state, mut cores, mut any) = (
         State::default(),
-        Cores::new(instance, Path::new("/proc/stat"), Path::new("/sys/module")),
+        Cores::new(instance, Path::new("/proc/stat"), Path::new("/sys")),
         false,
     );
     let out = std::io::stdout();
@@ -407,9 +396,13 @@ mod tests {
     #[test]
     fn the_hosted_cpus_busy_share_since_the_last_reading_and_no_run_no_cores() {
         let d = std::env::temp_dir().join(format!("beringia-cores-{}", std::process::id()));
-        std::fs::create_dir_all(d.join("beringia_host/parameters")).unwrap();
-        std::fs::write(d.join("beringia_host/parameters/linux_cpu"), "1\n").unwrap();
-        std::fs::write(d.join("beringia_host/parameters/ncpus"), "2\n").unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("class/beringia/inst0")).unwrap();
+        std::fs::write(
+            d.join("class/beringia/inst0/cpus"),
+            "ncpus=2 first_linux_cpu=1 mask=0x6\n",
+        )
+        .unwrap();
         let stat = d.join("stat");
         let write = |c1: &str, c2: &str| {
             std::fs::write(&stat, format!("cpu  9 9 9 9 9 9 9 9 0 0\ncpu0 5 0 5 90 0 0 0 0 0 0\ncpu1 {c1}\ncpu2 {c2}\ncpu3 1 0 1 98 0 0 0 0 0 0\nintr 1 2\n")).unwrap();

@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Beringia <beringia@localhost>
+Date: Mon, 21 Dec 2026 00:00:00 +0000
+Subject: [PATCH] hosted: expand NKPT for multi-instance
+
+Stock XNU sets NKPT to 500 (500 x 2 MiB = 1000 MiB of bootstrap kernel
+page tables), which limits where a hosted instance's kernel and boot data
+can be staged below 4 GiB and therefore caps concurrent instances to two
+(ADR 0009).
+
+IdlePTD already allocates NPGPTD = 4 pages (4 x 512 = 2048 PDEs = 4 GiB),
+so raising NKPT to 2048 covers the entire low 4 GiB physical window
+without changing NPGPTD (ADR 0019).
+---
+ osfmk/i386/pmap.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/osfmk/i386/pmap.h b/osfmk/i386/pmap.h
+index a37fe26..b71e94c 100644
+--- a/osfmk/i386/pmap.h
++++ b/osfmk/i386/pmap.h
+@@ -228,7 +228,7 @@ extern int      kernDblmapPML4Index;
+ 
+ 
+ #ifndef NKPT
+-#define NKPT            500     /* actual number of bootstrap kernel page tables */
++#define NKPT            2048    /* BERINGIA: full 4 GiB IdlePTD (NPGPTD=4) reach for multi-instance (ADR 0019) */
+ #endif
+ 
+ 
+-- 
+2.43.0

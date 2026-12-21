@@ -138,7 +138,7 @@ fn invalid_values_are_refused_with_the_range() {
             "maybe",
             "network.enabled: expected boolean (true/false), got 'maybe'",
         ),
-        ("instance", "2", "instance: value 2 out of range [0, 1]"),
+        ("instance", "64", "instance: value 64 out of range [0, 63]"),
         (
             "display.refresh",
             "75",

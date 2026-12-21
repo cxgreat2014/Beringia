@@ -20,7 +20,7 @@ struct Cli {
     /// The hosted instance (default: BERINGIA_INSTANCE, else 0)
     #[arg(short = 'i', long, global = true)]
     instance: Option<u32>,
-    /// The console channel (default: the instance's /dev/beringia-chan), or unix:PATH
+    /// The console channel (default: the instance's `/dev/beringia/<N>/chan`), or unix:PATH
     #[arg(long, global = true)]
     chan: Option<String>,
     /// Seconds to wait for macOS's end of the channel to answer
@@ -82,12 +82,36 @@ enum Command {
         #[arg(long, hide = true)]
         ready_fd: Option<i32>,
     },
-    /// Build, load and boot the hosted XNU, as root (the run goes on after this returns)
+    /// Build, ensure the resident host modules are loaded, and boot hosted XNU instance N via `/dev/beringia-ctl`, as root
     #[cfg(unix)]
     Boot {
         /// Seconds to watch the kernel log before returning
         #[arg(default_value_t = 10)]
         seconds: u64,
+        /// Hosted CPUs for this instance (default: BERINGIA_RUN_NCPUS)
+        #[arg(long)]
+        cpus: Option<u32>,
+        /// First Linux CPU for this instance (default: auto from host CPU pool)
+        #[arg(long)]
+        linux_cpu: Option<u32>,
+        /// Total RAM for this instance (e.g. 4G, 2048M; default: pool share)
+        #[arg(long)]
+        ram: Option<String>,
+        /// Low (<4 GiB) RAM for this instance (e.g. 256M; default: 256M)
+        #[arg(long)]
+        low_ram: Option<String>,
+    },
+    /// List active hosted instances and host CPU/RAM pool status (`/dev/beringia-ctl`)
+    #[cfg(unix)]
+    Ps {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage the resident `beringia_host` and `beringia_xnu` kernel modules, as root
+    #[cfg(unix)]
+    Host {
+        #[command(subcommand)]
+        command: HostCommand,
     },
     /// The Linux end of macOS's network link (beringiaN), as root: its address, DHCP and DNS (dnsmasq), IPv4
     /// forwarding and NAT
@@ -96,13 +120,16 @@ enum Command {
         #[command(subcommand)]
         what: NetCommand,
     },
-    /// End the desktop (through sudo for a user); with --run, end a run itself, as root: XNU shut down, the modules
-    /// unloaded, the host settings and the watchdog put back
+    /// End the desktop (through sudo for a user); with --run, shut down and destroy instance N via `/dev/beringia-ctl`,
+    /// as root (add --unload to also unload the resident host modules when no other instances remain)
     #[cfg(unix)]
     Stop {
         /// The run itself, not the desktop entry around it
         #[arg(long)]
         run: bool,
+        /// Unload `beringia_xnu` and `beringia_host` if no other instances remain active (with --run)
+        #[arg(long)]
+        unload: bool,
         #[arg(long)]
         json: bool,
     },
@@ -284,7 +311,7 @@ enum Command {
         #[command(subcommand)]
         command: DebugCommand,
     },
-    /// The world-switch self-test of the host module, as root (no XNU)
+    /// The world-switch self-test of the host module, as root (no XNU; supports concurrent multi-instance runs)
     #[cfg(unix)]
     Selftest {
         #[arg(default_value_t = 10)]
@@ -293,13 +320,16 @@ enum Command {
         cpus: u32,
         #[arg(default_value_t = 50)]
         spin: u32,
+        /// Number of concurrent self-test instances (1..4)
+        #[arg(long, default_value_t = 1)]
+        instances: u32,
     },
     /// Whether a run directory's console copies hold only the run's own bytes (one line for meta.txt)
     #[cfg(unix)]
     ConsoleCheck {
         run_dir: PathBuf,
         run_id: String,
-        /// This instance's prefix of the host module's lines (default BERINGIA_LOG_PREFIX, else "beringia:")
+        /// This instance's prefix of the host module's lines (default BERINGIA_LOG_PREFIX, else "beringia0:")
         prefix: Option<String>,
     },
     /// Read or change the user's configuration (~/.config/beringia/config.toml)
@@ -673,6 +703,15 @@ fn int10(s: &str) -> Result<i128, String> {
 
 #[cfg(unix)]
 #[derive(Subcommand)]
+enum HostCommand {
+    /// Build (unless BERINGIA_NO_BUILD=1) and load the resident `beringia_host` and `beringia_xnu` modules
+    Load,
+    /// Unload `beringia_xnu` and `beringia_host` (refuses while any instance is active)
+    Unload,
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
 enum NetCommand {
     /// The address, dnsmasq, forwarding and NAT; the Windows folders' smbd when their prepare has run
     Up,
@@ -1032,9 +1071,17 @@ pub fn main() -> ExitCode {
     }
     let cli = Cli::parse();
     #[cfg(unix)]
-    let target = || chan::Target::new(cli.instance, cli.chan.clone(), cli.wait, cli.idle);
+    let inst_flag = cli.instance;
+    #[cfg(unix)]
+    let target = || chan::Target::new(inst_flag, cli.chan.clone(), cli.wait, cli.idle);
     let done = match cli.command {
-        Command::Env { shell } => settings::env(shell),
+        Command::Env { shell } => {
+            #[cfg(unix)]
+            if let Some(i) = inst_flag {
+                std::env::set_var("BERINGIA_INSTANCE", i.to_string());
+            }
+            settings::env(shell)
+        }
         #[cfg(unix)]
         Command::Exec {
             user,
@@ -1059,23 +1106,65 @@ pub fn main() -> ExitCode {
             Err(e) => Err((255, e)),
         }),
         #[cfg(unix)]
-        Command::Boot { seconds } => {
-            with_env(|env, sys| run::boot::boot(env, sys, seconds).map(|()| ExitCode::SUCCESS))
+        Command::Boot {
+            seconds,
+            cpus,
+            linux_cpu,
+            ram,
+            low_ram,
+        } => {
+            if let Some(i) = inst_flag {
+                std::env::set_var("BERINGIA_INSTANCE", i.to_string());
+            }
+            let ov = run::boot::BootOverrides {
+                cpus,
+                linux_cpu,
+                ram,
+                low_ram,
+            };
+            with_env(|env, sys| run::boot::boot(env, sys, seconds, &ov).map(|()| ExitCode::SUCCESS))
         }
         #[cfg(unix)]
-        Command::Net { what } => with_env(|env, sys| {
-            let out = match what {
-                NetCommand::Up => run::net::up(env, sys),
-                NetCommand::Down => run::net::down(env, sys),
-                NetCommand::Status => run::net::status(env, sys),
-            }?;
-            println!("{out}");
-            Ok(ExitCode::SUCCESS)
-        }),
+        Command::Ps { json } => {
+            let sys = run::sys::Sys::from_env();
+            run::ctl::cmd_ps(&sys, json)
+                .map(|()| ExitCode::SUCCESS)
+                .map_err(|e| (1, format!("error: {e}")))
+        }
         #[cfg(unix)]
-        Command::Stop { run: true, .. } => with_env(|env, sys| run::stop::stop(env, sys).map(|()| ExitCode::SUCCESS)),
+        Command::Host { command } => match command {
+            HostCommand::Load => with_env(|env, sys| run::ctl::cmd_host_load(env, sys).map(|()| ExitCode::SUCCESS)),
+            HostCommand::Unload => {
+                let sys = run::sys::Sys::from_env();
+                run::ctl::cmd_host_unload(&sys)
+                    .map(|()| ExitCode::SUCCESS)
+                    .map_err(|e| (1, format!("error: {e}")))
+            }
+        },
         #[cfg(unix)]
-        Command::Stop { run: false, json } => desktop::runner::again_as_root()
+        Command::Net { what } => {
+            if let Some(i) = inst_flag {
+                std::env::set_var("BERINGIA_INSTANCE", i.to_string());
+            }
+            with_env(|env, sys| {
+                let out = match what {
+                    NetCommand::Up => run::net::up(env, sys),
+                    NetCommand::Down => run::net::down(env, sys),
+                    NetCommand::Status => run::net::status(env, sys),
+                }?;
+                println!("{out}");
+                Ok(ExitCode::SUCCESS)
+            })
+        }
+        #[cfg(unix)]
+        Command::Stop { run: true, unload, .. } => {
+            if let Some(i) = inst_flag {
+                std::env::set_var("BERINGIA_INSTANCE", i.to_string());
+            }
+            with_env(|env, sys| run::stop::stop(env, sys, unload).map(|()| ExitCode::SUCCESS))
+        }
+        #[cfg(unix)]
+        Command::Stop { run: false, json, .. } => desktop::runner::again_as_root()
             .map_err(|e| (1, e))
             .map(|()| ExitCode::from(desktop::runner::cmd_stop(instance(cli.instance), json) as u8)),
         #[cfg(unix)]
@@ -1326,8 +1415,13 @@ pub fn main() -> ExitCode {
         #[cfg(unix)]
         Command::Debug { command } => Ok(debug_tool(command)),
         #[cfg(unix)]
-        Command::Selftest { seconds, cpus, spin } => with_env(|env, sys| {
-            run::selftest::selftest(env, sys, seconds, cpus, spin).map(|ok| {
+        Command::Selftest {
+            seconds,
+            cpus,
+            spin,
+            instances,
+        } => with_env(|env, sys| {
+            run::selftest::selftest(env, sys, seconds, cpus, spin, instances).map(|ok| {
                 if ok {
                     ExitCode::SUCCESS
                 } else {
@@ -1343,7 +1437,7 @@ pub fn main() -> ExitCode {
         } => {
             let prefix = prefix
                 .or_else(|| std::env::var("BERINGIA_LOG_PREFIX").ok().filter(|p| !p.is_empty()))
-                .unwrap_or_else(|| "beringia:".into());
+                .unwrap_or_else(|| "beringia0:".into());
             let (line, code) = run::console_check::run(&run_dir, &run_id, &prefix);
             println!("{line}");
             Ok(ExitCode::from(code))

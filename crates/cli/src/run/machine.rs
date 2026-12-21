@@ -1,39 +1,51 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! What the kernel says about the runs: the instances that have a module loaded, the CPUs and memory another one
-//! holds, a panic in a run's kernel log, the disk a loader has, the kernel a boot loads. Moved from the helpers of
-//! scripts/lib/env.sh (migration step 5).
+//! What the kernel says about the runs (ADR 0019 dynamic multi-instance): active instances under
+//! `/sys/class/beringia/inst<N>`, resident `beringia_host` / `beringia_xnu` modules, hosted CPUs per instance,
+//! a panic in a run's kernel log, the disk an active instance uses, and the kernel a boot loads.
 use std::path::Path;
 
 use beringia_core::Env;
 
 use super::sys::Sys;
 
-/// A loaded module of an instance: (instance, module name).
+/// A loaded module of an instance: (instance, module name). Kept for diagnostics.
 pub type Loaded = (u32, String);
 
-/// The modules of the instances that have one loaded (beringia_host, beringia_xnu, beringia_hostN, beringia_xnuN).
-pub fn loaded(sys: &Sys) -> Vec<Loaded> {
+/// Whether kernel module `name` is currently loaded (`/proc/modules`).
+pub fn module_loaded(sys: &Sys, name: &str) -> bool {
     let mods = sys.read("/proc/modules").unwrap_or_default();
-    mods.lines()
-        .filter_map(|l| l.split_whitespace().next())
-        .filter_map(|m| {
-            let n = m
-                .strip_prefix("beringia_host")
-                .or_else(|| m.strip_prefix("beringia_xnu"))?;
-            match n {
-                "" => Some((0, m.to_string())),
-                n if n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0" => {
-                    Some((n.parse().ok()?, m.to_string()))
-                }
-                _ => None,
-            }
-        })
-        .collect()
+    mods.lines().any(|l| l.split_whitespace().next() == Some(name))
 }
 
-/// Whether instance `bi` has a module loaded.
+/// Active instance IDs discovered under `/sys/class/beringia/inst<N>`, sorted ascending.
+pub fn instances(sys: &Sys) -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir(sys.path("/sys/class/beringia")) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<u32> = dir
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            let rest = s.strip_prefix("inst")?;
+            if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            rest.parse::<u32>().ok()
+        })
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Active instances formatted as `(id, "inst<id>")`.
+pub fn loaded(sys: &Sys) -> Vec<Loaded> {
+    instances(sys).into_iter().map(|id| (id, format!("inst{id}"))).collect()
+}
+
+/// Whether instance `bi` is currently active (`/sys/class/beringia/inst<bi>`).
 pub fn active(sys: &Sys, bi: u32) -> bool {
-    loaded(sys).iter().any(|(i, _)| *i == bi)
+    sys.path(format!("/sys/class/beringia/inst{bi}")).is_dir()
 }
 
 /// The last whole thread dump in a kernel log (the hosted XNU's "BERINGIA dump: N threads" to "BERINGIA dump: end"),
@@ -59,18 +71,65 @@ pub fn last_dump(log: &str) -> Option<String> {
     None
 }
 
-/// Whether XNU module `xnu` has halted: macOS shut itself down (or panicked: a panic halts it too). The module stays
-/// loaded until stop unloads it.
-pub fn halted(sys: &Sys, xnu: &str) -> bool {
-    sys.value(format!("/sys/module/{xnu}/parameters/state")).as_deref() == Some("halted")
+/// Whether instance `bi` has halted (macOS shut itself down or panicked): `/sys/class/beringia/inst<bi>/state` begins
+/// with `"halted"`.
+pub fn halted(sys: &Sys, bi: u32) -> bool {
+    sys.value(format!("/sys/class/beringia/inst{bi}/state"))
+        .is_some_and(|s| s.split_whitespace().next() == Some("halted"))
 }
 
-/// Whether another instance than `bi` has one.
+/// Whether any instance other than `bi` is active.
 pub fn others_active(sys: &Sys, bi: u32) -> bool {
-    loaded(sys).iter().any(|(i, _)| *i != bi)
+    instances(sys).iter().any(|&i| i != bi)
+}
+
+/// Parse `/sys/class/beringia/inst<bi>/cpus` (`ncpus=N first_linux_cpu=C mask=0x...`) into the list of Linux CPU IDs.
+pub fn parse_cpus_attr(text: &str) -> Vec<u32> {
+    for tok in text.split_whitespace() {
+        if let Some(hex) = tok.strip_prefix("mask=") {
+            let val = hex
+                .strip_prefix("0x")
+                .or_else(|| hex.strip_prefix("0X"))
+                .and_then(|h| u64::from_str_radix(h, 16).ok())
+                .or_else(|| hex.parse::<u64>().ok())
+                .unwrap_or(0);
+            return (0..64u32).filter(|&c| (val & (1u64 << c)) != 0).collect();
+        }
+    }
+    let (mut first, mut ncpus) = (None::<u32>, None::<u32>);
+    for tok in text.split_whitespace() {
+        if let Some(v) = tok.strip_prefix("first_linux_cpu=") {
+            first = v.parse().ok();
+        } else if let Some(v) = tok.strip_prefix("ncpus=") {
+            ncpus = v.parse().ok();
+        }
+    }
+    match (first, ncpus) {
+        (Some(f), Some(n)) => (f..f + n).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Linux CPUs currently claimed by instance `bi` (from `/sys/class/beringia/inst<bi>/cpus`).
+pub fn inst_cpus(sys: &Sys, bi: u32) -> Vec<u32> {
+    sys.value(format!("/sys/class/beringia/inst{bi}/cpus"))
+        .map(|t| parse_cpus_attr(&t))
+        .unwrap_or_default()
+}
+
+/// All Linux CPUs currently claimed by every active instance.
+pub fn all_hosted_cpus(sys: &Sys) -> Vec<u32> {
+    let mut out = Vec::new();
+    for id in instances(sys) {
+        out.extend(inst_cpus(sys, id));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// BASE:SIZE,... as (start, end) byte ranges.
+#[allow(dead_code)]
 pub fn ranges(carve: &str) -> Vec<(u64, u64)> {
     let num = |s: &str| {
         let s = s.trim();
@@ -86,48 +145,6 @@ pub fn ranges(carve: &str) -> Vec<(u64, u64)> {
             Some((b, b + s))
         })
         .collect()
-}
-
-/// Refuses when another loaded instance has one of the Linux CPUs first..first+count-1 (its loader's linux_cpu and
-/// ncpus) or memory in `carve` (its host module's carve=). Gives the other instances' CPUs, (first, count) each.
-/// Callers hold the machine's boot lock, so no other instance is between its two insmods.
-pub fn check_others(sys: &Sys, bi: u32, first: u32, count: u32, carve: &str) -> Result<Vec<(u32, u32)>, String> {
-    let mut cpus = Vec::new();
-    for (i, m) in loaded(sys) {
-        if i == bi {
-            continue;
-        }
-        let param = |p: &str| sys.value(format!("/sys/module/{m}/parameters/{p}"));
-        if m.starts_with("beringia_host") {
-            if carve.is_empty() {
-                continue;
-            }
-            let theirs = param("carve").unwrap_or_default();
-            for (a1, a2) in ranges(carve) {
-                for (b1, b2) in ranges(&theirs) {
-                    if !(a1 >= b2 || b1 >= a2) {
-                        return Err(format!(
-                            "instance {i} ({m}) holds memory this run needs ({theirs}; this run: {carve}): share the \
-                             machine with BERINGIA_INSTANCE=0 and 1"
-                        ));
-                    }
-                }
-            }
-        } else {
-            let f: i64 = param("linux_cpu").and_then(|v| v.parse().ok()).unwrap_or(-1);
-            let n: i64 = param("ncpus").and_then(|v| v.parse().ok()).unwrap_or(0);
-            let (first, count) = (first as i64, count as i64);
-            if !(f >= first + count || f + n <= first) {
-                return Err(format!(
-                    "instance {i} ({m}) runs on Linux CPUs {f}-{}; this run wants {first}-{}",
-                    f + n - 1,
-                    first + count - 1
-                ));
-            }
-            cpus.push((f.max(0) as u32, n.max(0) as u32));
-        }
-    }
-    Ok(cpus)
 }
 
 /// Whether a run's kernel log (a saved one or a console copy; CR line ends too) has an XNU panic: the loader's "XNU
@@ -163,17 +180,17 @@ pub fn disk_id(sys: &Sys, path: &str) -> Option<String> {
     }
 }
 
-/// Whether a loaded loader, of any instance, has that disk (its disk= parameter).
+/// Whether any active instance has `path` open as its disk (recorded in `/run/beringia/<id>/disk` by `boot`).
 pub fn disk_in_use(sys: &Sys, path: &str) -> bool {
     let Some(id) = disk_id(sys, path) else { return false };
-    let Ok(dir) = std::fs::read_dir(sys.path("/sys/module")) else {
-        return false;
-    };
-    dir.flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("beringia_xnu"))
-        .filter_map(|e| std::fs::read_to_string(e.path().join("parameters/disk")).ok())
-        .map(|d| d.trim().to_string())
-        .any(|d| !d.is_empty() && disk_id(sys, &d).as_deref() == Some(&id))
+    for inst in instances(sys) {
+        if let Some(d) = sys.value(format!("/run/beringia/{inst}/disk")) {
+            if !d.is_empty() && disk_id(sys, &d).as_deref() == Some(&id) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// What a boot loads: BERINGIA_KERNEL, else the kernel collection beringia kc full links (macOS's own kexts
@@ -212,9 +229,9 @@ mod tests {
 
     #[test]
     fn the_last_whole_thread_dump() {
-        let log = "[1.0] beringia: BERINGIA dump: 3 threads (current 0x1)\n\
-                   [1.1] beringia: BERINGIA dump: end\n\
-                   [9.0] beringia: xnu: something else\n\
+        let log = "[1.0] beringia0: BERINGIA dump: 3 threads (current 0x1)\n\
+                   [1.1] beringia0: BERINGIA dump: end\n\
+                   [9.0] beringia0: xnu: something else\n\
                    [9.1] beringia1: BERINGIA dump: 2 threads (current 0x2)\n\
                    [9.2] beringia1: BERINGIA dump: pid 0 proc 'kernel_task' thread 0x3 tid 4 '' state 0x1\n\
                    [9.3] beringia1: xnu1: interleaved\n\
@@ -234,30 +251,37 @@ mod tests {
     }
 
     #[test]
-    fn halted_is_the_modules_state() {
+    fn halted_and_active_come_from_sysfs_inst() {
         let root = std::env::temp_dir().join(format!("beringia-halted-{}", std::process::id()));
-        let params = root.join("sys/module/beringia_xnu1/parameters");
-        std::fs::create_dir_all(&params).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let inst1 = root.join("sys/class/beringia/inst1");
+        std::fs::create_dir_all(&inst1).unwrap();
         let sys = Sys::at(&root);
-        assert!(!halted(&sys, "beringia_xnu1"), "no state file");
-        std::fs::write(params.join("state"), "running\n").unwrap();
-        assert!(!halted(&sys, "beringia_xnu1"));
-        std::fs::write(params.join("state"), "halted\n").unwrap();
-        assert!(halted(&sys, "beringia_xnu1"));
-        assert!(!halted(&sys, "beringia_xnu"), "another instance's module");
+        assert!(active(&sys, 1));
+        assert!(!active(&sys, 0));
+        assert!(others_active(&sys, 0));
+        assert!(!others_active(&sys, 1));
+        assert!(!halted(&sys, 1), "no state file");
+        std::fs::write(inst1.join("state"), "running halt_reason=0 uptime_ns=10\n").unwrap();
+        assert!(!halted(&sys, 1));
+        std::fs::write(inst1.join("state"), "halted halt_reason=1 uptime_ns=99\n").unwrap();
+        assert!(halted(&sys, 1));
+        assert!(!halted(&sys, 0), "another instance");
+        std::fs::write(inst1.join("cpus"), "ncpus=2 first_linux_cpu=3 mask=0x18\n").unwrap();
+        assert_eq!(inst_cpus(&sys, 1), vec![3, 4]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_panic_after_this_runs_marker() {
-        let p = "beringia:";
-        assert!(!panicked(p, "beringia: run 1 begins\nberingia: all fine\n"));
-        assert!(panicked(p, "beringia: run 1 begins\r\nberingia: XNU PANIC at x\r\n"));
+        let p = "beringia0:";
+        assert!(!panicked(p, "beringia0: run 1 begins\nberingia0: all fine\n"));
+        assert!(panicked(p, "beringia0: run 1 begins\r\nberingia0: XNU PANIC at x\r\n"));
         assert!(
-            !panicked(p, "beringia: XNU PANIC old\nberingia: run 2 begins\n"),
+            !panicked(p, "beringia0: XNU PANIC old\nberingia0: run 2 begins\n"),
             "an earlier run's"
         );
-        assert!(panicked(p, "[ 1.0] beringia: XNU PANIC\n"), "no marker: all of it");
+        assert!(panicked(p, "[ 1.0] beringia0: XNU PANIC\n"), "no marker: all of it");
         assert!(
             !panicked(p, "beringia1: run 1 begins\nberingia1: XNU PANIC\n"),
             "the other instance's"

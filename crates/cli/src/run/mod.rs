@@ -4,6 +4,7 @@
 pub mod boot;
 pub mod common;
 pub mod console_check;
+pub mod ctl;
 pub mod demo;
 pub mod disk;
 pub mod experiment;

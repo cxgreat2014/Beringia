@@ -251,7 +251,7 @@ if [ "${ACCEPT_INPUT_CHECK:-1}" = 1 ]; then
   done
   sleep 11	# gpud's next stats line
   input_inputs=$(( $(grep -o ' inputs=[0-9]*' "$glog" 2>/dev/null | tail -1 | cut -d= -f2) - ${before:-0} ))
-  input_queued=$(sed -n 's/^queued \([0-9]*\).*/\1/p' "/sys/class/misc/beringia-input$BERINGIA_SFX/stats" 2>/dev/null)
+  input_queued=$(sed -n 's/^queued \([0-9]*\).*/\1/p' "/sys/class/beringia/beringia${bi}-input/stats" 2>/dev/null)
   # the guest's kernel lines reach the Linux kernel log (and the run's console.log); this run's only
   input_kext=$( { journalctl -k --since "@$side_t0" --no-pager 2>/dev/null; cat "$rundir"/console*.log 2>/dev/null; } |
     grep -c 'BeringiaHIDDevice: first input record')

@@ -105,8 +105,10 @@ pub fn account(configured: &str, warm_image: bool) -> Account {
     }
 }
 
-/// Instances the machine is shared between (docs/adr/0009-two-instances.md).
-pub const INSTANCES: u32 = 2;
+/// Maximum concurrent instances the host kernel module can manage (docs/adr/0019-dynamic-multi-instance.md).
+pub const MAX_INSTANCES: u32 = 64;
+/// Alias kept for callers that refer to the instance count limit.
+pub const INSTANCES: u32 = MAX_INSTANCES;
 
 /// What the rules read besides the variables: the machine, and the files beside the repository.
 pub struct Inputs<'a> {
@@ -257,8 +259,12 @@ pub fn share(carve: &str, n: u64) -> Option<String> {
     low.then(|| out.join(","))
 }
 
-/// Half of a size as `ram=` takes it (4G, 4096M, 4294967296), in MiB ("2048M"); none below 512 MiB.
-pub fn half(size: &str) -> Option<String> {
+/// Parse a size string as `ram=` takes it (4G, 4096M, 4294967296, 512K) into bytes.
+pub fn parse_size_bytes(size: &str) -> Option<u64> {
+    let size = size.trim();
+    if size.is_empty() {
+        return None;
+    }
     let (n, unit) = match size.as_bytes().last() {
         Some(b'k' | b'K' | b'm' | b'M' | b'g' | b'G') => (&size[..size.len() - 1], size.as_bytes().last().copied()),
         _ => (size, None),
@@ -267,21 +273,29 @@ pub fn half(size: &str) -> Option<String> {
         return None;
     }
     let n = shell_number(n)?;
-    let mib = match unit {
-        Some(b'k' | b'K') => n >> 10,
-        Some(b'm' | b'M') => n,
-        Some(_) => n << 10,
-        None => n >> 20,
-    };
+    match unit {
+        Some(b'k' | b'K') => n.checked_shl(10),
+        Some(b'm' | b'M') => n.checked_shl(20),
+        Some(b'g' | b'G') => n.checked_shl(30),
+        _ => Some(n),
+    }
+}
+
+/// Half of a size as `ram=` takes it (4G, 4096M, 4294967296), in MiB ("2048M"); none below 512 MiB.
+pub fn half(size: &str) -> Option<String> {
+    let bytes = parse_size_bytes(size)?;
+    let mib = bytes >> 20;
     (mib / 2 >= 512).then(|| format!("{}M", mib / 2))
 }
 
-/// Instance `n`'s Linux CPUs, (first, count): each instance has an equal part of the machine's hosted CPUs, one part
-/// after the other from Linux CPU 1; `first` and `count` (BERINGIA_LINUX_CPU_N, BERINGIA_NCPUS_N) say otherwise.
+/// Instance `n`'s Linux CPUs, (first, count): explicit `BERINGIA_LINUX_CPU_N` / `BERINGIA_NCPUS_N` win; otherwise
+/// `first` is `"auto"` (the host module picks free CPUs from its pool) and `count` is half of `ncpus` (at least 1)
+/// so two-instance setups split the machine evenly without extra flags.
 pub fn instance_cpus(n: u64, ncpus: u64, first: Option<&str>, count: Option<&str>) -> (String, String) {
-    let part = (ncpus / INSTANCES as u64).max(1);
+    let _ = n;
+    let part = (ncpus / 2).max(1);
     (
-        first.map_or_else(|| (1 + part * n).to_string(), str::to_string),
+        first.map_or_else(|| "auto".to_string(), str::to_string),
         count.map_or_else(|| part.to_string(), str::to_string),
     )
 }
@@ -386,39 +400,49 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
     // BERINGIA_CARVE unset: what the kernel's command line reserves (beringia-ui.exe writes it into .wslconfig)
     r.fill("BERINGIA_CARVE", cmdline_carve(&inp.cmdline));
 
-    // ---- Instances (docs/adr/0009-two-instances.md)
-    r.set("BERINGIA_INSTANCES", INSTANCES.to_string());
+    // ---- Instances (docs/adr/0019-dynamic-multi-instance.md)
+    r.set("BERINGIA_INSTANCES", MAX_INSTANCES.to_string());
     let given = r.vars.get("BERINGIA_INSTANCE").cloned();
     let bi: u64 = match given.as_deref() {
         None | Some("") => 0,
-        Some(v @ ("0" | "1")) => {
-            r.export("BERINGIA_INSTANCE");
-            v.parse().expect("0 or 1")
-        }
         Some(v) => {
-            return Err(RulesError::Invalid(format!(
-                "BERINGIA_INSTANCE={v}: want 0 or 1 (docs/adr/0009-two-instances.md)"
-            )))
+            if !v.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(RulesError::Invalid(format!(
+                    "BERINGIA_INSTANCE={v}: want 0..{} (docs/adr/0019-dynamic-multi-instance.md)",
+                    MAX_INSTANCES - 1
+                )));
+            }
+            let n: u64 = v.parse().unwrap_or(u64::MAX);
+            if n >= MAX_INSTANCES as u64 {
+                return Err(RulesError::Invalid(format!(
+                    "BERINGIA_INSTANCE={v}: want 0..{} (docs/adr/0019-dynamic-multi-instance.md)",
+                    MAX_INSTANCES - 1
+                )));
+            }
+            r.export("BERINGIA_INSTANCE");
+            n
         }
     };
     r.set("bi", bi.to_string());
     let sfx = if bi == 0 { String::new() } else { bi.to_string() };
     r.set("BERINGIA_SFX", sfx.clone());
-    r.set("BERINGIA_HOST_MOD", format!("beringia_host{sfx}"));
-    r.set("BERINGIA_XNU_MOD", format!("beringia_xnu{sfx}"));
-    r.set("BERINGIA_FB_DEV", format!("/dev/beringia-fb{sfx}"));
+    r.set("BERINGIA_HOST_MOD", "beringia_host");
+    r.set("BERINGIA_XNU_MOD", "beringia_xnu");
+    r.set("BERINGIA_CTL_DEV", "/dev/beringia-ctl");
+    r.set("BERINGIA_INST_SYSFS", format!("/sys/class/beringia/inst{bi}"));
+    r.set("BERINGIA_FB_DEV", format!("/dev/beringia/{bi}/fb"));
     r.set(
         "BERINGIA_FB_GEOMETRY",
-        format!("/sys/class/misc/beringia-fb{sfx}/geometry"),
+        format!("/sys/class/beringia/beringia{bi}-fb/geometry"),
     );
-    r.set("BERINGIA_CHAN_DEV", format!("/dev/beringia-chan{sfx}")); // the console channel
-    r.set("BERINGIA_GPU_DEV", format!("/dev/beringia-gpu{sfx}")); // remote Metal devices' rings, for beringia-gpud
-    r.set("BERINGIA_FS_DEV", format!("/dev/beringia-fs{sfx}")); // BeringiaFS's server end
-    r.set("BERINGIA_INPUT_DEV", format!("/dev/beringia-input{sfx}")); // keyboard and pointer, written by beringia-gpud
-    r.set("BERINGIA_AUDIO_DEV", format!("/dev/beringia-audio{sfx}")); // the sound macOS plays (crates/audiod)
+    r.set("BERINGIA_CHAN_DEV", format!("/dev/beringia/{bi}/chan")); // the console channel
+    r.set("BERINGIA_GPU_DEV", format!("/dev/beringia/{bi}/gpu")); // remote Metal devices' rings, for beringia-gpud
+    r.set("BERINGIA_FS_DEV", format!("/dev/beringia/{bi}/fs")); // BeringiaFS's server end
+    r.set("BERINGIA_INPUT_DEV", format!("/dev/beringia/{bi}/input")); // keyboard and pointer, written by beringia-gpud
+    r.set("BERINGIA_AUDIO_DEV", format!("/dev/beringia/{bi}/audio")); // the sound macOS plays (crates/audiod)
     r.set("BERINGIA_NETDEV", format!("beringia{bi}"));
-    r.set("BERINGIA_LOG_PREFIX", format!("beringia{sfx}:")); // beringia_host's lines in the kernel log
-    r.set("BERINGIA_STATE", format!("/run/beringia{sfx}")); // this instance's locks and network state
+    r.set("BERINGIA_LOG_PREFIX", format!("beringia{bi}:")); // beringia_host's per-instance lines in the kernel log
+    r.set("BERINGIA_STATE", format!("/run/beringia/{bi}")); // this instance's locks and network state
                                                             // what belongs to the machine, not to one instance, in the tmpfs every distribution of the VM shares
     r.set(
         "BERINGIA_MACHINE_STATE",
@@ -447,7 +471,7 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
     r.set("BERINGIA_RUNS_DIR", runs);
     r.export("BERINGIA_RUNS_DIR");
 
-    // what this run uses: the user's settings are left as they are
+    // what this run uses: the host module holds the whole BERINGIA_CARVE/BERINGIA_RAM pool and allocates per instance
     let carve = r.get("BERINGIA_CARVE").to_string();
     let ram = r.get("BERINGIA_RAM").to_string();
     let first = r.get("BERINGIA_LINUX_CPU").to_string();
@@ -455,19 +479,17 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
     r.set("BERINGIA_RUN_RAM", ram.clone());
     r.set(
         "BERINGIA_RUN_LINUX_CPU",
-        if first.is_empty() { "1".to_string() } else { first },
+        if first.is_empty() { "auto".to_string() } else { first },
     );
     let ncpus = r.get("BERINGIA_NCPUS").to_string();
     r.set("BERINGIA_RUN_NCPUS", ncpus.clone());
     if !given.unwrap_or_default().is_empty() {
         let own = |r: &Resolved, n: &str| Some(r.get(&format!("{n}_{bi}")).to_string()).filter(|v| !v.is_empty());
-        // not fatal here: only a boot needs the memory
-        let run_carve = own(&r, "BERINGIA_CARVE")
-            .or_else(|| (!carve.is_empty()).then(|| share(&carve, bi).unwrap_or_default()))
-            .unwrap_or_default();
-        r.set("BERINGIA_RUN_CARVE", run_carve);
-        // BERINGIA_RAM is shared out like the reservation: half each, unless BERINGIA_RAM_N says otherwise
+        if let Some(c) = own(&r, "BERINGIA_CARVE") {
+            r.set("BERINGIA_RUN_CARVE", c);
+        }
         let run_ram = own(&r, "BERINGIA_RAM")
+            .or_else(|| Some(r.get("BERINGIA_INST_RAM").to_string()).filter(|v| !v.is_empty()))
             .or_else(|| (!ram.is_empty()).then(|| half(&ram).unwrap_or_default()))
             .unwrap_or_default();
         r.set("BERINGIA_RUN_RAM", run_ram);
@@ -547,8 +569,13 @@ mod tests {
         assert_eq!(half("2048M").unwrap(), "1024M");
         assert_eq!(half("4294967296").unwrap(), "2048M");
         assert_eq!(half("600M"), None);
-        assert_eq!(instance_cpus(1, 8, None, None), ("5".into(), "4".into()));
-        assert_eq!(instance_cpus(0, 1, None, None), ("1".into(), "1".into()));
+        assert_eq!(instance_cpus(1, 8, None, None), ("auto".into(), "4".into()));
+        assert_eq!(instance_cpus(0, 1, None, None), ("auto".into(), "1".into()));
         assert_eq!(instance_cpus(1, 8, Some("9"), Some("3")), ("9".into(), "3".into()));
+        assert_eq!(parse_size_bytes("4G"), Some(4 << 30));
+        assert_eq!(parse_size_bytes("2048M"), Some(2048 << 20));
+        assert_eq!(parse_size_bytes("512K"), Some(512 << 10));
+        assert_eq!(parse_size_bytes("4294967296"), Some(4 << 30));
+        assert_eq!(parse_size_bytes(""), None);
     }
 }

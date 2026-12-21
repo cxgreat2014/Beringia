@@ -482,7 +482,6 @@ fn go(
     log(&format!("macOS is booting (run {run_id})"));
 
     let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
-    let xnu = var(env, "BERINGIA_XNU_MOD").to_string();
     let seconds: Option<u64> = var(env, "DESKTOP_SECONDS").parse().ok();
     let mut up: Option<Instant> = None;
     let mut tee = Some(tee);
@@ -546,8 +545,8 @@ fn go(
             log("XNU panicked");
             break;
         }
-        // shut down from inside macOS (Apple menu, Shut Down): XNU halts, its module stays loaded until stop
-        if machine::halted(sys, &xnu) {
+        // shut down from inside macOS (Apple menu, Shut Down): XNU halts, instance stays until stop destroys it
+        if machine::halted(sys, run.bi) {
             log("macOS shut down");
             break;
         }

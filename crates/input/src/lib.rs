@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The hosted macOS's input as Linux writes it to /dev/beringia-input (instance N >= 1: /dev/beringia-inputN,
-//! docs/adr/0009-two-instances.md): struct beringia_input_event records (native/include/beringia/abi.h, beringia-abi)
+//! The hosted macOS's input as Linux writes it to `/dev/beringia/<N>/input` (docs/adr/0019-dynamic-multi-instance.md):
+//! struct beringia_input_event records (native/include/beringia/abi.h, beringia-abi)
 //! and the US-layout keys as HID usages on the Keyboard/Keypad page (0x07). One copy for `beringia input`
 //! (crates/cli/src/input.rs) and beringia-viewer (crates/viewer). Only this side reads key names: the ring and the kext
 //! see HID usages.
@@ -175,14 +175,31 @@ pub fn usage_for_name(name: &str) -> Result<u32, String> {
     named(&key).ok_or_else(|| name.to_string())
 }
 
-/// The device suffix of instance `n`: none for instance 0, else its number.
-pub fn instance_suffix(n: &str) -> Result<String, String> {
+/// Parse an instance number (`0..63`; empty is `0`).
+pub fn instance_id(n: &str) -> Result<u32, String> {
     let n = if n.is_empty() { "0" } else { n };
     if !n.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!("not an instance number: {n}"));
     }
-    let n = n.trim_start_matches('0');
-    Ok(n.to_string())
+    let id: u32 = n.parse().map_err(|_| format!("not an instance number: {n}"))?;
+    if id >= beringia_abi::BERINGIA_MAX_INSTANCES {
+        return Err(format!(
+            "instance {id} out of range (0..{})",
+            beringia_abi::BERINGIA_MAX_INSTANCES - 1
+        ));
+    }
+    Ok(id)
+}
+
+/// The device suffix of instance `n`: none for instance 0, else its number.
+pub fn instance_suffix(n: &str) -> Result<String, String> {
+    let id = instance_id(n)?;
+    Ok(if id == 0 { String::new() } else { id.to_string() })
+}
+
+/// Per-instance char device path under `/dev/beringia/<id>/<kind>` (ADR 0019).
+pub fn device_path(id: u32, kind: &str) -> String {
+    format!("/dev/beringia/{id}/{kind}")
 }
 
 #[cfg(test)]

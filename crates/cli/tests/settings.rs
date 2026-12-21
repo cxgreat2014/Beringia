@@ -93,12 +93,12 @@ fn env_shell_is_the_rules_answer() {
     assert!(o.status.success(), "{}", text(&o.stderr));
     let sh = text(&o.stdout);
     assert!(sh.contains("export BERINGIA_BUILD='/w/build'\n"), "{sh}");
-    assert!(sh.contains("\nBERINGIA_STATE='/run/beringia'\n"), "{sh}");
-    let o = beringia(&d, &["env", "--shell"], &[("BERINGIA_INSTANCE", "7")]);
+    assert!(sh.contains("\nBERINGIA_STATE='/run/beringia/0'\n"), "{sh}");
+    let o = beringia(&d, &["env", "--shell"], &[("BERINGIA_INSTANCE", "64")]);
     assert_eq!(o.status.code(), Some(1));
     assert_eq!(
         text(&o.stderr),
-        "error: BERINGIA_INSTANCE=7: want 0 or 1 (docs/adr/0009-two-instances.md)\n"
+        "error: BERINGIA_INSTANCE=64: want 0..63 (docs/adr/0019-dynamic-multi-instance.md)\n"
     );
     std::fs::write(d.join("local.env"), "export X=1\n").unwrap();
     let o = beringia(

@@ -35,31 +35,48 @@ const GATE_CONFIG: [(&str, &[&str], bool); 5] = [
 ];
 
 pub const MAX_LOAD1: f64 = 4.0;
-const HOST_MODULE_PREFIXES: [&str; 2] = ["beringia_host", "beringia_xnu"];
 // the desktop's window (beringia-windows.exe) is a Windows program that the entries start before the boot, on purpose
 const HOST_PROCESS_NAMES: [&str; 1] = ["beringia-gpud"];
 
-/// This host's load1, loaded module names and (pid, name) processes.
+/// This host's load1, active Beringia instances (`/sys/class/beringia/inst*`), loaded module names, and (pid, name) processes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Host {
     pub load1: f64,
+    pub instances: Vec<String>,
     pub modules: Vec<String>,
     pub processes: Vec<(u32, String)>,
 }
 
 impl Host {
-    /// From /proc; without one the load is 0.0 and the lists are empty, so the check degrades to nothing.
+    /// From /proc and /sys; without them the load is 0.0 and the lists are empty, so the check degrades to nothing.
     pub fn read() -> Host {
-        Host::read_from(Path::new("/proc"))
+        Host::read_from_roots(Path::new("/proc"), Path::new("/sys"))
     }
 
-    /// [`Host::read`] from another root. A zombie (state Z) is not a running process: it holds nothing, and only
-    /// waits for a parent that has not collected it.
+    /// [`Host::read`] from another `/proc` root (no sysfs instances).
+    #[cfg(test)]
     pub fn read_from(proc: &Path) -> Host {
+        Host::read_from_roots(proc, Path::new("/nonexistent-sys"))
+    }
+
+    /// [`Host::read`] from custom `/proc` and `/sys` roots. A zombie (state Z) is not a running process: it holds
+    /// nothing, and only waits for a parent that has not collected it.
+    pub fn read_from_roots(proc: &Path, sys: &Path) -> Host {
         let load1 = fs::read_to_string(proc.join("loadavg"))
             .ok()
             .and_then(|t| t.split_whitespace().next().and_then(|v| v.parse().ok()))
             .unwrap_or(0.0);
+        let mut instances: Vec<String> = fs::read_dir(sys.join("class/beringia"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let n = e.file_name().to_str()?.to_string();
+                let rest = n.strip_prefix("inst")?;
+                (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some(n)
+            })
+            .collect();
+        instances.sort();
         let modules = fs::read_to_string(proc.join("modules"))
             .unwrap_or_default()
             .lines()
@@ -83,6 +100,7 @@ impl Host {
         processes.sort();
         Host {
             load1,
+            instances,
             modules,
             processes,
         }
@@ -91,6 +109,7 @@ impl Host {
     fn json(&self) -> Value {
         json!({
             "load1": self.load1,
+            "instances": self.instances,
             "modules": self.modules,
             "processes": self.processes.iter().map(|(p, n)| json!([p, n])).collect::<Vec<_>>(),
         })
@@ -103,16 +122,14 @@ pub fn process_state(stat: &str) -> Option<char> {
     stat[stat.rfind(')')? + 1..].split_whitespace().next()?.chars().next()
 }
 
-/// The reasons a gate must not boot on this host, as (errors, warnings). A loaded Beringia module or a live
-/// beringia-gpud belongs to another instance (or a previous run that did not stop), so it is fatal. A load1 above
-/// MAX_LOAD1 only makes this run's fps suspect: a warning, or an error when `strict`.
+/// The reasons a gate must not boot on this host, as (errors, warnings). Under ADR 0019 the resident `beringia_host`
+/// and `beringia_xnu` modules may stay loaded idle, so we check for active instances (`/sys/class/beringia/inst*`)
+/// and stray `beringia-gpud` processes rather than loaded resident modules.
 pub fn host_problems(host: &Host, strict: bool) -> (Vec<String>, Vec<String>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    for name in &host.modules {
-        if HOST_MODULE_PREFIXES.iter().any(|p| name.starts_with(p)) {
-            errors.push(format!("host: {name} is loaded"));
-        }
+    for inst in &host.instances {
+        errors.push(format!("host: {inst} is active"));
     }
     for (pid, name) in &host.processes {
         if HOST_PROCESS_NAMES.contains(&name.as_str()) {
@@ -533,7 +550,10 @@ mod tests {
         names.sort();
         assert_eq!(names, ["gpud", "m2v-bridge", "macos"]);
         assert_eq!(data["gate"], "capture-probe");
-        assert_eq!(data["host"], json!({"load1": 0.0, "modules": [], "processes": []}));
+        assert_eq!(
+            data["host"],
+            json!({"load1": 0.0, "instances": [], "modules": [], "processes": []})
+        );
     }
 
     #[test]
@@ -566,18 +586,18 @@ mod tests {
     }
 
     #[test]
-    fn stray_gpud_and_loaded_module_refuse() {
+    fn stray_gpud_and_active_instance_refuse() {
         let t = tree("stray");
         t.built(&PROBE);
         let host = Host {
             load1: 0.5,
-            modules: vec!["beringia_xnu".into(), "beringia_xnux".into(), "ext4".into()],
+            instances: vec!["inst0".into()],
+            modules: vec!["beringia_host".into(), "beringia_xnu".into(), "ext4".into()],
             processes: vec![(1, "init".into()), (123, "beringia-gpud".into())],
         };
         let (ok, err) = t.run("capture-probe", "", "", host, false);
         assert!(!ok);
-        assert!(err.contains("host: beringia_xnu is loaded"), "{err}");
-        assert!(err.contains("host: beringia_xnux is loaded"), "{err}");
+        assert!(err.contains("host: inst0 is active"), "{err}");
         assert!(!err.contains("ext4"), "{err}");
         assert!(err.contains("host: beringia-gpud is running (pid 123)"), "{err}");
         assert!(!t.run.exists());

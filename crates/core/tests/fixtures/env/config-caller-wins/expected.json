@@ -34,7 +34,7 @@
   },
   "BERINGIA_AUDIO_DEV": {
    "exported": false,
-   "value": "/dev/beringia-audio"
+   "value": "/dev/beringia/0/audio"
   },
   "BERINGIA_AUDK": {
    "exported": false,
@@ -54,7 +54,11 @@
   },
   "BERINGIA_CHAN_DEV": {
    "exported": false,
-   "value": "/dev/beringia-chan"
+   "value": "/dev/beringia/0/chan"
+  },
+  "BERINGIA_CTL_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-ctl"
   },
   "BERINGIA_DISPLAY_PATH": {
    "exported": false,
@@ -74,11 +78,11 @@
   },
   "BERINGIA_FB_DEV": {
    "exported": false,
-   "value": "/dev/beringia-fb"
+   "value": "/dev/beringia/0/fb"
   },
   "BERINGIA_FB_GEOMETRY": {
    "exported": false,
-   "value": "/sys/class/misc/beringia-fb/geometry"
+   "value": "/sys/class/beringia/beringia0-fb/geometry"
   },
   "BERINGIA_FSD": {
    "exported": true,
@@ -86,7 +90,7 @@
   },
   "BERINGIA_FS_DEV": {
    "exported": false,
-   "value": "/dev/beringia-fs"
+   "value": "/dev/beringia/0/fs"
   },
   "BERINGIA_GOLDEN": {
    "exported": true,
@@ -98,7 +102,7 @@
   },
   "BERINGIA_GPU_DEV": {
    "exported": false,
-   "value": "/dev/beringia-gpu"
+   "value": "/dev/beringia/0/gpu"
   },
   "BERINGIA_HOST_MOD": {
    "exported": false,
@@ -110,11 +114,15 @@
   },
   "BERINGIA_INPUT_DEV": {
    "exported": false,
-   "value": "/dev/beringia-input"
+   "value": "/dev/beringia/0/input"
   },
   "BERINGIA_INSTANCES": {
    "exported": false,
-   "value": "2"
+   "value": "64"
+  },
+  "BERINGIA_INST_SYSFS": {
+   "exported": false,
+   "value": "/sys/class/beringia/inst0"
   },
   "BERINGIA_JOBS": {
    "exported": true,
@@ -130,7 +138,7 @@
   },
   "BERINGIA_LOG_PREFIX": {
    "exported": false,
-   "value": "beringia:"
+   "value": "beringia0:"
   },
   "BERINGIA_MACHINE_STATE": {
    "exported": false,
@@ -166,7 +174,7 @@
   },
   "BERINGIA_RUN_LINUX_CPU": {
    "exported": false,
-   "value": "1"
+   "value": "auto"
   },
   "BERINGIA_RUN_NCPUS": {
    "exported": false,
@@ -186,7 +194,7 @@
   },
   "BERINGIA_STATE": {
    "exported": false,
-   "value": "/run/beringia"
+   "value": "/run/beringia/0"
   },
   "BERINGIA_TOOLCHAIN": {
    "exported": false,

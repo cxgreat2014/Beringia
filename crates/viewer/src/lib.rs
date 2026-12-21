@@ -142,14 +142,14 @@ impl Devices {
     /// instance given by number takes its own input device, as the script's --instance did).
     pub fn of(n: Option<&str>) -> Result<Devices, String> {
         let env = std::env::var("BERINGIA_INSTANCE").unwrap_or_default();
-        let sfx = beringia_input::instance_suffix(n.unwrap_or(&env))?;
+        let id = beringia_input::instance_id(n.unwrap_or(&env))?;
         let input = match (n, std::env::var("BERINGIA_INPUT_DEV")) {
             (None, Ok(dev)) if !dev.is_empty() => dev,
-            _ => format!("/dev/beringia-input{sfx}"),
+            _ => beringia_input::device_path(id, "input"),
         };
         Ok(Devices {
-            fb: format!("/dev/beringia-fb{sfx}"),
-            geometry: format!("/sys/class/misc/beringia-fb{sfx}/geometry"),
+            fb: beringia_input::device_path(id, "fb"),
+            geometry: format!("/sys/class/beringia/beringia{id}-fb/geometry"),
             input,
         })
     }

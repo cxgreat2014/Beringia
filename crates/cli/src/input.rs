@@ -9,7 +9,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use beringia_input::{
-    beringia_input_event, bytes, instance_suffix, key_event, pointer_event, scroll_event, usage_for_char,
+    beringia_input_event, bytes, device_path, instance_id, key_event, pointer_event, scroll_event, usage_for_char,
     usage_for_name, BERINGIA_INPUT_KEEP, LSHIFT, NOTCH,
 };
 use beringia_perf::py;
@@ -44,19 +44,21 @@ Usage:
     beringia input scroll up 0.5         half a notch away from you (fractions add up in the kext)
     beringia input scroll left 2         tilt the wheel left (also: right)
     beringia input raw 1 0x04 0 0 0 1    raw record: type code x y buttons down
-    beringia input state                 the host's counters (/sys/class/misc/beringia-input/stats)
+    beringia input state                 the host's counters (/sys/class/beringia/beringia<N>-input/stats)
 
 Options:
     -d DEV / --device DEV   default $BERINGIA_INPUT_DEV, else the instance's device
-    -i N / --instance N     instance N's device (docs/adr/0009-two-instances.md): /dev/beringia-input for 0,
-                            /dev/beringia-inputN for N >= 1; default $BERINGIA_INSTANCE, else 0
+    -i N / --instance N     instance N's device (docs/adr/0019-dynamic-multi-instance.md): /dev/beringia/<N>/input
+                            (N in 0..63); default $BERINGIA_INSTANCE, else 0
     -n / --dry-run          print the 32-byte records instead of writing
     --delay MS              down/up gap for taps and text (default 25 ms)
 
 Only the Linux side parses names; the ring and the kext see HID usages.
 ";
 
-const STATS: &str = "/sys/class/misc/beringia-input/stats";
+fn stats_path(instance: u32) -> String {
+    format!("/sys/class/beringia/beringia{instance}-input/stats")
+}
 
 fn button(name: &str) -> Option<u32> {
     match name {
@@ -107,10 +109,9 @@ impl Sink for Device<'_> {
             .write(true)
             .open(self.sys.path(name))
             .map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => format!(
-                    "no input device {name}; /dev/beringia-input (instance N: /dev/beringia-inputN) exists while \
-                     beringia_host.ko (beringia_hostN.ko) is loaded"
-                ),
+                std::io::ErrorKind::NotFound => {
+                    format!("no input device {name}; /dev/beringia/<N>/input exists while instance N is active")
+                }
                 std::io::ErrorKind::PermissionDenied => format!("permission denied; run with access to {name}"),
                 _ => py::os_error(&e, name),
             })?;
@@ -263,7 +264,8 @@ fn round(x: f64) -> Result<f64, String> {
 /// Instance `n`'s device (default BERINGIA_INSTANCE's).
 pub fn input_device(n: Option<&str>) -> Result<String, String> {
     let env = std::env::var("BERINGIA_INSTANCE").unwrap_or_default();
-    Ok(format!("/dev/beringia-input{}", instance_suffix(n.unwrap_or(&env))?))
+    let id = instance_id(n.unwrap_or(&env))?;
+    Ok(device_path(id, "input"))
 }
 
 struct Opts {
@@ -271,6 +273,7 @@ struct Opts {
     /// Milliseconds; None for an integer too large to keep.
     delay: Option<i128>,
     device: String,
+    instance: u32,
 }
 
 enum Parsed {
@@ -286,6 +289,7 @@ fn parse_args(args: &[String], instance: Option<u32>) -> Result<Parsed, Stop> {
         dry_run: false,
         delay: Some(25),
         device: String::new(),
+        instance: 0,
     };
     let mut device: Option<String> = None;
     let mut instance: Option<String> = instance.map(|n| n.to_string());
@@ -315,6 +319,11 @@ fn parse_args(args: &[String], instance: Option<u32>) -> Result<Parsed, Stop> {
         }
         i += 1;
     }
+    let env_inst = std::env::var("BERINGIA_INSTANCE").unwrap_or_default();
+    opts.instance = match instance.as_deref() {
+        Some(n) => instance_id(n).map_err(Stop::Bare)?,
+        None => instance_id(&env_inst).unwrap_or(0),
+    };
     opts.device = match (device, instance) {
         (Some(d), _) => d,
         (None, Some(n)) => input_device(Some(&n)).map_err(Stop::Bare)?,
@@ -459,21 +468,23 @@ fn run(sys: &Sys, args: &[String], instance: Option<u32>, out: &mut dyn Write) -
             };
             inj.emit(e)?;
         }
-        // instance 0's counters, whatever the device, as the script read them
-        "state" => match std::fs::read(sys.path(STATS)) {
-            Ok(b) => {
-                let text = String::from_utf8(b).map_err(|_| format!("{STATS}: not UTF-8"))?;
-                let _ = out.write_all(text.replace("\r\n", "\n").replace('\r', "\n").as_bytes());
+        "state" => {
+            let stats = stats_path(opts.instance);
+            match std::fs::read(sys.path(&stats)) {
+                Ok(b) => {
+                    let text = String::from_utf8(b).map_err(|_| format!("{stats}: not UTF-8"))?;
+                    let _ = out.write_all(text.replace("\r\n", "\n").replace('\r', "\n").as_bytes());
+                }
+                Err(e) => {
+                    let _ = writeln!(
+                        out,
+                        "beringia input: host stats unavailable: {}",
+                        py::os_error(&e, &stats)
+                    );
+                    return Ok(1);
+                }
             }
-            Err(e) => {
-                let _ = writeln!(
-                    out,
-                    "beringia input: host stats unavailable: {}",
-                    py::os_error(&e, STATS)
-                );
-                return Ok(1);
-            }
-        },
+        }
         _ => return Err(format!("unknown command {cmd}").into()),
     }
     for (i, r) in records.iter().enumerate() {

@@ -139,7 +139,7 @@ pub fn mux_paths(instance: u32, chan: &str) -> Result<(PathBuf, PathBuf), String
     let d = if xdg_ok {
         private_dir(&Path::new(&xdg).join("beringia"))?
     } else {
-        let base = PathBuf::from(format!("/run/beringia{sfx}"));
+        let base = PathBuf::from(format!("/run/beringia/{instance}"));
         if euid() == 0 {
             use std::os::unix::fs::DirBuilderExt;
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o755).create(&base);

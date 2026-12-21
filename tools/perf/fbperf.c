@@ -306,10 +306,17 @@ static void open_fb(void)
 		fb_h = opt.h;
 		src.stride = opt.w * 4;
 	} else {
-		char geometry[96];
+		char geometry[128];
+		const char *env_geo = getenv("BERINGIA_FB_GEOMETRY");
 
-		snprintf(geometry, sizeof(geometry), "/sys/class/misc/%s/geometry",
-			 strncmp(opt.fb, "/dev/", 5) ? "beringia-fb" : opt.fb + 5);
+		if (env_geo && env_geo[0]) {
+			snprintf(geometry, sizeof(geometry), "%s", env_geo);
+		} else {
+			const char *n = getenv("BERINGIA_INSTANCE");
+			if (!n || !n[0])
+				n = "0";
+			snprintf(geometry, sizeof(geometry), "/sys/class/beringia/beringia%s-fb/geometry", n);
+		}
 		f = fopen(geometry, "r");
 		if (!f)
 			die("no geometry (%s): is the framebuffer published? For a plain file give --size WxH", geometry);
@@ -1155,18 +1162,18 @@ int main(int argc, char **argv)
 	if (!opt.label)
 		opt.label = cmd_names[opt.cmd];
 	{
-		/* instance N's devices: no suffix for instance 0, as before */
+		/* instance N's devices (ADR 0019): /dev/beringia/<N>/{fb,input} */
 		static char fb[64], input[64];
 		const char *n = getenv("BERINGIA_INSTANCE");
 
-		if (!n || !strcmp(n, "0"))
-			n = "";
-		if (strspn(n, "0123456789") != strlen(n) || strlen(n) > 3)
+		if (!n || !n[0])
+			n = "0";
+		if (strspn(n, "0123456789") != strlen(n) || strlen(n) > 2)
 			die("BERINGIA_INSTANCE=%s: not an instance number", n);
-		snprintf(fb, sizeof(fb), DEFAULT_FB "%s", n);
-		snprintf(input, sizeof(input), DEFAULT_INPUT "%s", n);
+		snprintf(fb, sizeof(fb), "/dev/beringia/%s/fb", n);
+		snprintf(input, sizeof(input), "/dev/beringia/%s/input", n);
 		if (!opt.fb)
-			opt.fb = fb;
+			opt.fb = getenv("BERINGIA_FB_DEV") ? getenv("BERINGIA_FB_DEV") : fb;
 		if (!opt.input)
 			opt.input = getenv("BERINGIA_INPUT_DEV") ? getenv("BERINGIA_INPUT_DEV") : input;
 	}

@@ -65,28 +65,29 @@ fi
 res linux-memory SKIP "$(free -m | awk '/^Mem:/ { printf "Linux with both running: %d MiB, %d MiB available", $2, $7 }')"
 
 for i in 0 1; do
-	xnu=$(inst "$i" BERINGIA_XNU_MOD) host=$(inst "$i" BERINGIA_HOST_MOD)
-	st=$(cat "/sys/module/$xnu/parameters/state" 2>/dev/null || echo "not loaded")
-	if [ "$st" = running ] && grep -q "^$host " /proc/modules; then res "running-$i" PASS "$host and $xnu, $st"
-	else res "running-$i" FAIL "$xnu: $st"; fi
+	inst_sys=$(inst "$i" BERINGIA_INST_SYSFS)
+	st=$(awk '{ print $1 }' "$inst_sys/state" 2>/dev/null || echo "not active")
+	if [ "$st" = running ] && grep -q "^beringia_host " /proc/modules; then res "running-$i" PASS "inst$i, $st"
+	else res "running-$i" FAIL "inst$i: $st"; fi
 
-	fbdev=$(inst "$i" BERINGIA_FB_DEV) netdev=$(inst "$i" BERINGIA_NETDEV) indev=/dev/beringia-input${i#0}
+	fbdev=$(inst "$i" BERINGIA_FB_DEV) netdev=$(inst "$i" BERINGIA_NETDEV) indev=$(inst "$i" BERINGIA_INPUT_DEV)
 	if [ -c "$fbdev" ] && [ -c "$indev" ] && ip link show "$netdev" > /dev/null 2>&1; then
 		res "devices-$i" PASS "$fbdev $indev $netdev"
 	else res "devices-$i" FAIL "$fbdev $indev $netdev: $(ls "$fbdev" "$indev" 2>&1 | tr '\n' ' ')"; fi
 
-	# the claims in /proc/iomem, named after the instance (beringia, beringia1), are exactly the share scripts/lib/env.sh
-	# gives it
-	want=$(beringia_ranges "$(inst "$i" BERINGIA_RUN_CARVE)" | while read -r a b; do printf '%x-%x\n' "$a" $((b - 1)); done | sort)
-	have[i]=$(awk -v m="${host/_host/}" '$NF == m { print $1 }' /proc/iomem | sort)
-	if [ -n "$want" ] && [ "$want" = "${have[i]}" ]; then res "memory-$i" PASS "$(echo "${have[i]}" | tr '\n' ' ')as ${host/_host/}"
-	else res "memory-$i" FAIL "want $(echo "$want" | tr '\n' ' '); /proc/iomem: $(echo "${have[i]}" | tr '\n' ' ')"; fi
+	# each instance's memory allocation is reported in /sys/class/beringia/inst<N>/mem
+	memline=$(cat "$inst_sys/mem" 2>/dev/null || true)
+	low_pa[i]=$(sed -n 's/.*low_pa=0x\([0-9a-fA-F]*\).*/\1/p' <<< "$memline")
+	low_sz[i]=$(sed -n 's/.*low_size=\([0-9]*\).*/\1/p' <<< "$memline")
+	if [ -n "${low_pa[i]}" ] && [ "${low_sz[i]:-0}" -gt 0 ]; then
+		res "memory-$i" PASS "$memline"
+	else res "memory-$i" FAIL "inst$i/mem: ${memline:-missing}"; fi
 
-	# every hosted CPU's thread on its own Linux CPU of the instance's range: the host logs where each thread really
-	# runs (the threads themselves are not visible from inside a WSL distribution's PID namespace). The line is
-	# "cpu K: thread on Linux CPU L", with whatever native/linux/host/cpu.c adds after L (since 249c19d " (N us after the wake)";
-	# an end-of-line match found none of them, runs 20261207-210240 and -i1)
-	first[i]=$(inst "$i" BERINGIA_RUN_LINUX_CPU) count[i]=$(cat "/sys/module/$xnu/parameters/ncpus" 2>/dev/null || echo 0)
+	# every hosted CPU's thread on its own Linux CPU of the instance's range
+	cpus_line=$(cat "$inst_sys/cpus" 2>/dev/null || true)
+	first[i]=$(sed -n 's/.*first_linux_cpu=\([0-9]*\).*/\1/p' <<< "$cpus_line")
+	count[i]=$(sed -n 's/.*ncpus=\([0-9]*\).*/\1/p' <<< "$cpus_line")
+	first[i]=${first[i]:-0} count[i]=${count[i]:-0}
 	place[i]=$(sed -n 's/^cpu \([0-9][0-9]*\): thread on Linux CPU \([0-9][0-9]*\).*/\1 \2/p' "${rd[i]:-/nonexistent}/trace.txt" 2>/dev/null)
 	bad='' n=0
 	while read -r k l; do
@@ -99,16 +100,13 @@ for i in 0 1; do
 	else res "cpus-$i" FAIL "$n of ${count[i]} CPU threads seen,${bad:- all on their own Linux CPU}"; fi
 done
 
-# the two instances' memory claims and CPU ranges do not overlap, and no CPU thread runs on the other's CPUs
-bad=''
-while read -r a0 b0; do
-	while read -r a1 b1; do
-		[ -n "$a0" ] && [ -n "$a1" ] || continue
-		[ $((0x$a0)) -gt $((0x$b1)) ] || [ $((0x$a1)) -gt $((0x$b0)) ] || bad+=" $a0-$b0/$a1-$b1"
-	done < <(tr '-' ' ' <<< "${have[1]}")
-done < <(tr '-' ' ' <<< "${have[0]}")
-if [ -z "$bad" ] && [ -n "${have[0]}" ] && [ -n "${have[1]}" ]; then res memory-disjoint PASS "no claim of one inside the other's"
-else res memory-disjoint FAIL "overlapping:${bad:- (a claim is missing)}"; fi
+# the two instances' low memory slabs and CPU ranges do not overlap, and no CPU thread runs on the other's CPUs
+if [ -n "${low_pa[0]:-}" ] && [ -n "${low_pa[1]:-}" ]; then
+	a0=$((0x${low_pa[0]})) b0=$((a0 + ${low_sz[0]:-0}))
+	a1=$((0x${low_pa[1]})) b1=$((a1 + ${low_sz[1]:-0}))
+	if [ "$b0" -le "$a1" ] || [ "$b1" -le "$a0" ]; then res memory-disjoint PASS "low slabs do not overlap"
+	else res memory-disjoint FAIL "low slabs overlap: $a0..$b0 and $a1..$b1"; fi
+else res memory-disjoint FAIL "missing low_pa in inst*/mem"; fi
 bad=''
 [ $((first[0] + count[0])) -le "${first[1]}" ] || [ $((first[1] + count[1])) -le "${first[0]}" ] ||
 	bad=" ranges ${first[0]}+${count[0]} and ${first[1]}+${count[1]}"
@@ -125,8 +123,7 @@ else res cpus-disjoint FAIL "${bad:- no CPUs counted}"; fi
 
 on=0 ranges=
 for i in 0 1; do
-	f=$(cat "/sys/module/$(inst "$i" BERINGIA_XNU_MOD)/parameters/linux_cpu" 2>/dev/null || echo 1)
-	n=$(cat "/sys/module/$(inst "$i" BERINGIA_XNU_MOD)/parameters/ncpus" 2>/dev/null || echo 0)
+	f=${first[i]} n=${count[i]}
 	ranges+=" $f-$((f + n - 1))"
 	for c in /sys/bus/vmbus/devices/*/channels/*/cpu; do
 		[ -r "$c" ] || continue
@@ -183,7 +180,8 @@ done
 
 # ---- after both
 left=$(beringia_loaded | awk '{ printf "%s ", $2 }')
-if [ -z "$left" ]; then res modules-unloaded PASS "no Beringia module"; else res modules-unloaded FAIL "$left"; fi
+if [ -z "$left" ]; then res modules-unloaded PASS "no active Beringia instances"; else res modules-unloaded FAIL "$left"; fi
+"$BERINGIA_CLI" host unload > /dev/null 2>&1 || true
 for i in 0 1; do BERINGIA_INSTANCE=$i "$BERINGIA_CLI" net down > /dev/null 2>&1; done
 rest=
 ip link show beringia0 > /dev/null 2>&1 && rest+="beringia0 "

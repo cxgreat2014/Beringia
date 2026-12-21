@@ -214,17 +214,9 @@ fn clear_writes_the_data_volume_and_empties_the_logs_not_uuidtext() {
 fn not_while_a_loaded_loader_has_the_disk() {
     let m = Machine::new("inuse");
     m.run_dir("20261202-000000", &m.s("disk.img"));
-    fs::write(
-        m.p("root/proc/modules"),
-        "apfs 1 0 - Live 0x0\nberingia_xnu 1 0 - Live 0x0\n",
-    )
-    .unwrap();
-    fs::create_dir_all(m.p("root/sys/module/beringia_xnu/parameters")).unwrap();
-    fs::write(
-        m.p("root/sys/module/beringia_xnu/parameters/disk"),
-        format!("{}\n", m.s("disk.img")),
-    )
-    .unwrap();
+    fs::create_dir_all(m.p("root/sys/class/beringia/inst0")).unwrap();
+    fs::create_dir_all(m.p("root/run/beringia/0")).unwrap();
+    fs::write(m.p("root/run/beringia/0/disk"), format!("{}\n", m.s("disk.img"))).unwrap();
     let o = m.run(&[]);
     assert!(!o.status.success());
     assert!(err(&o).contains("is the disk of a loaded run"), "{}", err(&o));
@@ -235,11 +227,7 @@ fn not_while_a_loaded_loader_has_the_disk() {
 fn not_while_the_run_is_loaded_and_armed() {
     let m = Machine::new("armed");
     let rd = m.run_dir("20261202-000000", &m.s("disk.img"));
-    fs::write(
-        m.p("root/proc/modules"),
-        "apfs 1 0 - Live 0x0\nberingia_host 1 0 - Live 0x0\n",
-    )
-    .unwrap();
+    fs::create_dir_all(m.p("root/sys/class/beringia/inst0")).unwrap();
     fs::create_dir_all(m.p("xnu/run")).unwrap();
     fs::write(
         m.p("xnu/run/armed"),

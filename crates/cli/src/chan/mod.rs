@@ -40,16 +40,7 @@ impl Target {
         };
         let chan = chan
             .or_else(|| std::env::var("BERINGIA_CHAN").ok().filter(|c| !c.is_empty()))
-            .unwrap_or_else(|| {
-                format!(
-                    "/dev/beringia-chan{}",
-                    if instance > 0 {
-                        instance.to_string()
-                    } else {
-                        String::new()
-                    }
-                )
-            });
+            .unwrap_or_else(|| format!("/dev/beringia/{instance}/chan"));
         Ok(Target {
             instance,
             chan,

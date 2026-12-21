@@ -38,17 +38,9 @@ fn chrono_now() -> String {
     format!("{:02}:{:02}:{:02}", (t / 3600) % 24, (t / 60) % 60, t % 60)
 }
 
-/// A run's modules are loaded: a macOS guest is up (or a run is starting).
+/// Any hosted macOS instance is currently active (`/sys/class/beringia/inst*`).
 fn guest_loaded(sys: &Sys) -> bool {
-    sys.read("/proc/modules").is_ok_and(|m| {
-        m.lines().any(|l| {
-            let name = l.split(' ').next().unwrap_or("");
-            ["beringia_host", "beringia_xnu"].iter().any(|p| {
-                name.strip_prefix(p)
-                    .is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()))
-            })
-        })
-    })
+    !crate::run::machine::instances(sys).is_empty()
 }
 
 /// Every mount and umount with a limit: a wedged linux-apfs-rw hangs them for good.

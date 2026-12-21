@@ -1,84 +1,110 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `beringia selftest [SECONDS] [CPUS] [SPIN]`: the world-switch self-test (ROADMAP M1), beringia_host.ko's foreign
-//! test kernel; no XNU needed; as root. Moved from scripts/run/selftest.sh (migration step 5).
-//! BERINGIA_NO_BUILD=1 does not build; BERINGIA_SELFTEST_ARGS adds beringia_host.ko parameters; BERINGIA_SELFTEST_USER=1
-//! keeps a user process on each of the test's Linux CPUs returning to user mode through the run (beringia debug
-//! user-return-check, crates/cli/src/debug/user_return.rs); BERINGIA_INSTANCE=N tests instance N's module on its CPUs.
+//! `beringia selftest [SECONDS] [CPUS] [SPIN] [--instances N]`: the world-switch self-test (ROADMAP M1 + ADR 0019
+//! concurrent multi-instance self-test), `beringia_host.ko`'s foreign test kernel; no XNU needed; as root.
+//!
+//! If `beringia_host.ko` is already loaded (and no custom `BERINGIA_SELFTEST_ARGS` require insmod parameters), runs
+//! dynamically via `BERINGIA_CTL_SELFTEST` on `/dev/beringia-ctl` without disturbing live instances (using free CPUs
+//! from the pool). Otherwise loads `beringia_host.ko` with `selftest=... selftest_cpus=... selftest_instances=...
+//! selftest_spin=...` and unloads it afterwards.
 use std::process::{Child, Stdio};
 
 use beringia_core::Env;
 
-use super::common::{build_modules, num, var};
+use super::common::{build_modules, var};
+use super::ctl;
 use super::lock::{wait_secs, Flock};
 use super::machine;
 use super::sys::Sys;
 
-pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32) -> Result<bool, String> {
+pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32, instances: u32) -> Result<bool, String> {
     if !sys.is_root() {
         return Err("run as root (wsl -u root)".into());
     }
-    let bi: u32 = num(env, "bi", 0);
+    let instances = instances.clamp(1, 4);
     if var(env, "BERINGIA_NO_BUILD") != "1" {
         // as the tree's owner: root-owned objects break the owner's next build
         build_modules(env, sys)?;
     }
-    if machine::active(sys, bi) {
-        return Err(format!(
-            "instance {bi} has a run loaded: end it first, or test another instance (BERINGIA_INSTANCE)"
-        ));
-    }
-    // as boot does: under the machine's boot lock, refuse CPUs another instance runs on
     let mstate = var(env, "BERINGIA_MACHINE_STATE");
     let _ = std::fs::create_dir_all(sys.path(mstate));
     let mut lock = Flock::take(&sys.path(format!("{mstate}/boot.lock")), wait_secs())
         .map_err(|e| format!("{mstate}/boot.lock: {e}"))?
         .ok_or_else(|| format!("another boot holds {mstate}/boot.lock"))?;
-    let first: u32 = num(env, "BERINGIA_RUN_LINUX_CPU", 1);
-    machine::check_others(sys, bi, first, ncpu, "")?;
+
+    let host_loaded = machine::module_loaded(sys, "beringia_host");
+    let extra_args = var(env, "BERINGIA_SELFTEST_ARGS");
+    let use_ioctl = host_loaded && extra_args.is_empty();
+
     sys.quiet("sysctl", ["-qw", "kernel.panic_on_oops=0"]);
     sys.quiet("dmesg", ["-n", "7"]);
-    // the kernel log is the machine's: kept while another instance runs, and this test's lines read from a marker
-    let prefix = var(env, "BERINGIA_LOG_PREFIX");
-    let mark = format!("{prefix} selftest {} begins", std::process::id());
-    if !machine::others_active(sys, bi) {
+    let mark = format!("beringia: selftest {} begins", std::process::id());
+    if machine::instances(sys).is_empty() {
         sys.quiet("dmesg", ["-C"]);
     }
     let _ = sys.write("/dev/kmsg", &format!("{mark}\n"));
+
     let user = var(env, "BERINGIA_SELFTEST_USER") == "1";
     let mut checkers: Vec<(u32, Child)> = Vec::new();
     if user {
-        for c in first..first + ncpu {
-            let me = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
-            let child = std::process::Command::new(me)
-                .args(["debug", "user-return-check"])
-                .arg(c.to_string())
-                .arg((secs + 2).to_string())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("beringia debug user-return-check: {e}"))?;
-            checkers.push((c, child));
+        let total_cpus = instances.saturating_mul(ncpu);
+        let used = machine::all_hosted_cpus(sys);
+        let mut c = 1u32;
+        let mut spawned = 0u32;
+        while spawned < total_cpus && c < 64 {
+            if !used.contains(&c) {
+                let me = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
+                let child = std::process::Command::new(me)
+                    .args(["debug", "user-return-check"])
+                    .arg(c.to_string())
+                    .arg((secs + 2).to_string())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| format!("beringia debug user-return-check: {e}"))?;
+                checkers.push((c, child));
+                spawned += 1;
+            }
+            c += 1;
         }
     }
-    let ko = env
-        .root()
-        .join(format!("native/linux/host/{}.ko", var(env, "BERINGIA_HOST_MOD")));
-    let mut insmod = sys.tool("insmod");
-    insmod.arg(&ko).args([
-        format!("selftest={secs}"),
-        format!("selftest_cpus={ncpu}"),
-        format!("selftest_spin={spin}"),
-        format!("selftest_cpu={first}"),
-    ]);
-    insmod.args(var(env, "BERINGIA_SELFTEST_ARGS").split_whitespace());
-    if !var(env, "BERINGIA_TRACE").is_empty() {
-        insmod.arg(format!("trace={}", var(env, "BERINGIA_TRACE")));
-    }
-    let rc = insmod.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1);
-    lock.release(); // the test ran during the insmod
+
+    let rc = if use_ioctl {
+        match ctl::selftest(sys, instances, ncpu, secs) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("error: {e}");
+                1
+            }
+        }
+    } else {
+        if host_loaded {
+            return Err(
+                "beringia_host is already loaded; unload it (`beringia host unload`) to pass BERINGIA_SELFTEST_ARGS"
+                    .into(),
+            );
+        }
+        let ko = env.root().join("native/linux/host/beringia_host.ko");
+        let mut insmod = sys.tool("insmod");
+        insmod.arg(&ko).args([
+            format!("selftest={secs}"),
+            format!("selftest_cpus={ncpu}"),
+            format!("selftest_instances={instances}"),
+            format!("selftest_spin={spin}"),
+        ]);
+        insmod.args(extra_args.split_whitespace());
+        if !var(env, "BERINGIA_TRACE").is_empty() {
+            insmod.arg(format!("trace={}", var(env, "BERINGIA_TRACE")));
+        }
+        insmod.status().map(|s| s.code().unwrap_or(1)).unwrap_or(1)
+    };
+    lock.release();
+
     let dmesg = sys.text("dmesg", [] as [&str; 0]).unwrap_or_default();
     let since: Vec<&str> = dmesg.lines().skip_while(|l| !l.contains(&mark)).collect();
-    for l in since.iter().filter(|l| l.contains(&format!("{prefix} "))) {
+    for l in since
+        .iter()
+        .filter(|l| l.contains("beringia:") || l.contains("selftest"))
+    {
         println!("{l}");
     }
     let warn = since
@@ -89,7 +115,9 @@ pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32) -> Result
                 .any(|k| l.contains(k))
         })
         .count();
-    sys.quiet("rmmod", [var(env, "BERINGIA_HOST_MOD")]);
+    if !use_ioctl {
+        sys.quiet("rmmod", ["beringia_host"]);
+    }
     let mut user_fail = 0;
     if user {
         let mut outs = Vec::new();
@@ -113,7 +141,7 @@ pub fn selftest(env: &Env, sys: &Sys, secs: u32, ncpu: u32, spin: u32) -> Result
         }
     }
     println!(
-        "insmod rc={rc}, kernel warnings: {warn}{}",
+        "selftest rc={rc} (instances={instances}, cpus={ncpu}, secs={secs}), kernel warnings: {warn}{}",
         if user {
             format!(", user check failures: {user_fail}")
         } else {
@@ -132,9 +160,7 @@ fn contains_put(l: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// The host module is built as the tree's owner (common::build_modules), not by a `make` of its own as root: the
-    /// selftest of job 20261214-191942 left root-owned objects in native/linux/host, and the owner's next build failed
-    /// ("opening dependency file ./.net.o.d: Permission denied", job 20261214-205326).
+    /// The host module is built as the tree's owner (common::build_modules), not by a `make` of its own as root.
     #[test]
     fn the_modules_are_built_as_the_trees_owner() {
         let src = include_str!("selftest.rs");

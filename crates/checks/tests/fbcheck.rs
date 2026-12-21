@@ -41,17 +41,18 @@ fn base_colours(x: usize, y: usize) -> (u8, u8, u8) {
     }
 }
 
-/// A machine root with instance `sfx`'s framebuffer: its geometry and its bytes (None: not there).
-fn sysroot(raw: Option<&[u8]>, geometry: Option<&str>, sfx: &str) -> PathBuf {
+/// A machine root with instance `id`'s framebuffer: its geometry and its bytes (None: not there).
+fn sysroot(raw: Option<&[u8]>, geometry: Option<&str>, id: u32) -> PathBuf {
     let root = dir("fbroot");
-    let misc = root.join(format!("sys/class/misc/beringia-fb{sfx}"));
-    fs::create_dir_all(&misc).unwrap();
-    fs::create_dir_all(root.join("dev")).unwrap();
+    let cls = root.join(format!("sys/class/beringia/beringia{id}-fb"));
+    fs::create_dir_all(&cls).unwrap();
+    let devdir = root.join(format!("dev/beringia/{id}"));
+    fs::create_dir_all(&devdir).unwrap();
     if let Some(g) = geometry {
-        fs::write(misc.join("geometry"), g).unwrap();
+        fs::write(cls.join("geometry"), g).unwrap();
     }
     if let Some(r) = raw {
-        fs::write(root.join(format!("dev/beringia-fb{sfx}")), r).unwrap();
+        fs::write(devdir.join("fb"), r).unwrap();
     }
     root
 }
@@ -68,7 +69,7 @@ fn fb(root: &Path, instance: &str, args: &[&str]) -> (i32, String, String) {
 }
 
 fn grab_fake(base: &Path, raw: &[u8]) -> (i32, String, String) {
-    let root = sysroot(Some(raw), Some(&geometry()), "");
+    let root = sysroot(Some(raw), Some(&geometry()), 0);
     fb(&root, "", &["grab", base.to_str().unwrap()])
 }
 
@@ -134,11 +135,11 @@ fn the_instance_and_the_framebuffer() {
     let out = d.join("x");
     let out = out.to_str().unwrap();
     let raw = framebuffer(base_colours, 0);
-    // instance 1's device, instance 0's under its plain name; 00 is instance 0
-    let one = sysroot(Some(&raw), Some(&geometry()), "1");
+    // instance 1's device, instance 0's under /dev/beringia/0/fb; 00 is instance 0
+    let one = sysroot(Some(&raw), Some(&geometry()), 1);
     assert_eq!(fb(&one, "1", &["grab", out]).0, 0);
     assert_eq!(fb(&one, "01", &["grab", out]).0, 0);
-    let zero = sysroot(Some(&raw), Some(&geometry()), "");
+    let zero = sysroot(Some(&raw), Some(&geometry()), 0);
     assert_eq!(fb(&zero, "00", &["grab", out]).0, 0);
     // a bad instance stops any command, as fbshot.py's import did
     assert_eq!(
@@ -147,25 +148,25 @@ fn the_instance_and_the_framebuffer() {
     );
     assert_eq!(fb(&zero, "-1", &["grab", out]).2, "not an instance number: -1\n");
     // the framebuffer's faults
-    let r = fb(&sysroot(Some(&raw), None, ""), "", &["grab", out]);
+    let r = fb(&sysroot(Some(&raw), None, 0), "", &["grab", out]);
     assert_eq!(
         r,
         (
             1,
             String::new(),
-            "fbcheck: [Errno 2] No such file or directory: '/sys/class/misc/beringia-fb/geometry'\n".into()
+            "fbcheck: [Errno 2] No such file or directory: '/sys/class/beringia/beringia0-fb/geometry'\n".into()
         )
     );
-    let r = fb(&sysroot(Some(&raw), Some("4 4 20 rgb565\n"), ""), "", &["grab", out]);
+    let r = fb(&sysroot(Some(&raw), Some("4 4 20 rgb565\n"), 0), "", &["grab", out]);
     assert_eq!(r.2, "unsupported pixel format rgb565\n");
-    let r = fb(&sysroot(Some(&raw), Some("4 4 20\n"), ""), "", &["grab", out]);
+    let r = fb(&sysroot(Some(&raw), Some("4 4 20\n"), 0), "", &["grab", out]);
     assert_eq!(r.2, "fbcheck: not enough values to unpack (expected 4, got 3)\n");
-    let r = fb(&sysroot(Some(&raw[..50]), Some(&geometry()), ""), "", &["grab", out]);
-    assert_eq!((r.0, r.2.as_str()), (1, "short read from /dev/beringia-fb\n"));
-    let r = fb(&sysroot(None, Some(&geometry()), ""), "", &["grab", out]);
+    let r = fb(&sysroot(Some(&raw[..50]), Some(&geometry()), 0), "", &["grab", out]);
+    assert_eq!((r.0, r.2.as_str()), (1, "short read from /dev/beringia/0/fb\n"));
+    let r = fb(&sysroot(None, Some(&geometry()), 0), "", &["grab", out]);
     assert_eq!(
         r.2,
-        "fbcheck: [Errno 2] No such file or directory: '/dev/beringia-fb'\n"
+        "fbcheck: [Errno 2] No such file or directory: '/dev/beringia/0/fb'\n"
     );
     std::env::remove_var("BERINGIA_TEST_SYSROOT");
     std::env::remove_var("BERINGIA_INSTANCE");
@@ -179,7 +180,7 @@ fn errors_in_the_pythons_words() {
     let a = d.join("a");
     let small = d.join("small");
     beringia_shots::png_write(&d.join("small.png"), &[0; 16], 2, 2, 8).unwrap();
-    let root = sysroot(Some(&framebuffer(base_colours, 0)), Some(&geometry()), "");
+    let root = sysroot(Some(&framebuffer(base_colours, 0)), Some(&geometry()), 0);
     fb(&root, "", &["grab", a.to_str().unwrap()]);
     std::env::remove_var("BERINGIA_TEST_SYSROOT");
     let (a, small) = (a.to_str().unwrap(), small.to_str().unwrap());

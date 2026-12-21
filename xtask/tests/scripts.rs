@@ -965,7 +965,7 @@ mod chan_mux_place {
     fn boot_makes_the_directory_the_command_falls_back_to() {
         assert!(read("crates/cli/src/run/boot.rs").contains("format!(\"{}/mux-{uid}\", var(env, \"BERINGIA_STATE\"))"));
         assert!(
-            read("crates/core/src/rules.rs").contains("r.set(\"BERINGIA_STATE\", format!(\"/run/beringia{sfx}\"));")
+            read("crates/core/src/rules.rs").contains("r.set(\"BERINGIA_STATE\", format!(\"/run/beringia/{bi}\"));")
         );
     }
 

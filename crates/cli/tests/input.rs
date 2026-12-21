@@ -321,12 +321,9 @@ fn where_the_device_is() {
         out(&input_env(args, &e))
     };
     let missing = |dev: &str| {
-        format!(
-            "beringia input: no input device {dev}; /dev/beringia-input (instance N: /dev/beringia-inputN) exists \
-             while beringia_host.ko (beringia_hostN.ko) is loaded\n"
-        )
+        format!("beringia input: no input device {dev}; /dev/beringia/<N>/input exists while instance N is active\n")
     };
-    let i0 = "/dev/beringia-input";
+    let i0 = "/dev/beringia/0/input";
     assert_eq!(run(&["input", "key", "a"], &[]), (Some(1), String::new(), missing(i0)));
     assert_eq!(run(&["input", "key", "a"], &[("BERINGIA_INSTANCE", "")]).2, missing(i0));
     assert_eq!(
@@ -335,15 +332,15 @@ fn where_the_device_is() {
     );
     assert_eq!(
         run(&["input", "key", "a"], &[("BERINGIA_INSTANCE", "01")]).2,
-        missing("/dev/beringia-input1")
+        missing("/dev/beringia/1/input")
     );
     assert_eq!(
         run(&["input", "-i", "2", "key", "a"], &[("BERINGIA_INSTANCE", "x")]).2,
-        missing("/dev/beringia-input2")
+        missing("/dev/beringia/2/input")
     );
     assert_eq!(
         run(&["-i", "3", "input", "key", "a"], &[]).2,
-        missing("/dev/beringia-input3")
+        missing("/dev/beringia/3/input")
     );
     assert_eq!(run(&["-i", "3", "input", "-n", "-i", "4", "key", "a"], &[]).0, Some(0));
     assert_eq!(
@@ -364,7 +361,7 @@ fn where_the_device_is() {
             &[("BERINGIA_INPUT_DEV", ""), ("BERINGIA_INSTANCE", "1")]
         )
         .2,
-        missing("/dev/beringia-input1")
+        missing("/dev/beringia/1/input")
     );
     let bad = (Some(1), String::new(), "not an instance number: x\n".to_string());
     assert_eq!(run(&["input", "-n", "key", "a"], &[("BERINGIA_INSTANCE", "x")]), bad);
@@ -379,20 +376,21 @@ fn where_the_device_is() {
         "not an instance number: -1\n"
     );
     // a file where the device should be is refused, and never written
-    fs::write(root.join("dev/beringia-input"), b"").unwrap();
+    fs::create_dir_all(root.join("dev/beringia/0")).unwrap();
+    fs::write(root.join("dev/beringia/0/input"), b"").unwrap();
     assert_eq!(
         run(&["input", "key", "a"], &[]),
         (
             Some(1),
             String::new(),
-            "beringia input: /dev/beringia-input is not a character device (is beringia_host loaded? remove the \
+            "beringia input: /dev/beringia/0/input is not a character device (is beringia_host loaded? remove the \
              file)\n"
                 .into()
         )
     );
-    assert_eq!(fs::read(root.join("dev/beringia-input")).unwrap(), b"");
+    assert_eq!(fs::read(root.join("dev/beringia/0/input")).unwrap(), b"");
     // nor created
-    assert!(!root.join("dev/beringia-input1").exists());
+    assert!(!root.join("dev/beringia/1/input").exists());
     // a directory: the error as Python words it
     let d = root.join("adir");
     fs::create_dir_all(&d).unwrap();
@@ -419,15 +417,14 @@ fn state_prints_the_hosts_counters() {
         (
             Some(1),
             "beringia input: host stats unavailable: [Errno 2] No such file or directory: \
-             '/sys/class/misc/beringia-input/stats'\n"
+             '/sys/class/beringia/beringia0-input/stats'\n"
                 .into(),
             String::new()
         )
     );
-    let stats = root.join("sys/class/misc/beringia-input");
+    let stats = root.join("sys/class/beringia/beringia1-input");
     fs::create_dir_all(&stats).unwrap();
     fs::write(stats.join("stats"), "queued 3 dropped 0 coalesced 1\r\n").unwrap();
-    // instance 0's counters whatever the device, as the script read them
     let o = run(&["input", "-i", "1", "STATE", "extra"]);
     assert_eq!(o, (Some(0), "queued 3 dropped 0 coalesced 1\n".into(), String::new()));
     let _ = fs::remove_dir_all(&root);

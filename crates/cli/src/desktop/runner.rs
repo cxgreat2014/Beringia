@@ -74,14 +74,7 @@ pub fn again_as_root() -> Result<(), String> {
 fn state_dir(instance: u32) -> PathBuf {
     match std::env::var("BERINGIA_STATE_DIR") {
         Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => PathBuf::from(format!(
-            "/run/beringia{}",
-            if instance > 0 {
-                instance.to_string()
-            } else {
-                String::new()
-            }
-        )),
+        _ => PathBuf::from(format!("/run/beringia/{instance}")),
     }
 }
 
@@ -109,20 +102,11 @@ fn entry_exists() -> Result<(), String> {
 }
 
 fn modules_loaded(instance: u32) -> bool {
-    let sfx = if instance > 0 {
-        instance.to_string()
-    } else {
-        String::new()
-    };
-    let p = std::env::var("BERINGIA_PROC_MODULES")
+    let sysfs = std::env::var("BERINGIA_SYSFS")
         .ok()
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| "/proc/modules".into());
-    let names = [format!("beringia_host{sfx}"), format!("beringia_xnu{sfx}")];
-    std::fs::read_to_string(p)
-        .unwrap_or_default()
-        .lines()
-        .any(|l| names.iter().any(|n| l.split(' ').next() == Some(n)))
+        .unwrap_or_else(|| "/sys".into());
+    Path::new(&format!("{sysfs}/class/beringia/inst{instance}")).is_dir()
 }
 
 fn pid_alive(pid: i32) -> bool {

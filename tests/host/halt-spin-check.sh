@@ -23,14 +23,15 @@ cpu=${1:-}
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 hp=/sys/module/beringia_host/parameters
 xp=/sys/module/beringia_xnu/parameters
+inst=/sys/class/beringia/inst${BERINGIA_INSTANCE:-0}
 spin=$xp/debug_halt_spin
 nmis=$hp/wedge_nmis
-[ -w "$spin" ] && [ -w "$xp/shutdown" ] || { echo "no $spin or $xp/shutdown: no run, or an older loader" >&2; exit 2; }
+[ -w "$spin" ] && [ -w "$inst/shutdown" ] || { echo "no $spin or $inst/shutdown: no run, or an older loader" >&2; exit 2; }
 [ -w "$nmis" ] || { echo "no $nmis: a host module without the watch's diagnostic NMIs" >&2; exit 2; }
-[ "$(cat "$xp/state")" = running ] || { echo "XNU is not running (state $(cat "$xp/state"))" >&2; exit 2; }
+[ "$(awk '{print $1}' "$inst/state")" = running ] || { echo "XNU is not running (state $(cat "$inst/state"))" >&2; exit 2; }
 wsecs=$(cat "$hp/wedge_secs" 2>/dev/null)
 [[ $wsecs =~ ^[1-9][0-9]*$ ]] || { echo "the watch is off (wedge_secs '$wsecs')" >&2; exit 2; }
-ncpus=$(cat "$xp/ncpus" 2>/dev/null)
+ncpus=$(sed -n 's/.*ncpus=\([0-9]*\).*/\1/p' "$inst/cpus" 2>/dev/null)
 [[ $ncpus =~ ^[1-9][0-9]*$ ]] && [ "$cpu" -lt "$ncpus" ] || { echo "cpu $cpu: the run has '$ncpus' CPU(s)" >&2; exit 2; }
 halt_wait=${HALT_CHECK_WAIT:-180}
 
@@ -56,9 +57,9 @@ echo "$marker" > /dev/kmsg
 armed=1
 echo 3 > "$nmis"
 echo "$cpu" > "$spin"
-echo 1 > "$xp/shutdown"
+echo 1 > "$inst/shutdown"
 t=0
-until [ "$(cat "$xp/state")" = halted ]; do
+until [ "$(awk '{print $1}' "$inst/state")" = halted ]; do
 	[ "$t" -lt "$halt_wait" ] || { echo "XNU did not halt within $halt_wait s of the shutdown request" >&2; exit 2; }
 	sleep 1; t=$((t + 1))
 done

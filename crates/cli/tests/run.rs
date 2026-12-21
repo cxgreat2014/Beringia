@@ -97,14 +97,27 @@ impl Machine {
         self.dir.join(rel)
     }
 
-    fn load(&self, module: &str, params: &[(&str, &str)]) {
-        let mut m = fs::read_to_string(self.p("root/proc/modules")).unwrap();
-        m.push_str(&format!("{module} 16384 0 - Live 0x0\n"));
-        fs::write(self.p("root/proc/modules"), m).unwrap();
-        let d = self.p(&format!("root/sys/module/{module}/parameters"));
+    fn load_inst(&self, id: u32, cpus: &str, disk: Option<&str>) {
+        // Ensure resident modules appear loaded
+        let m = fs::read_to_string(self.p("root/proc/modules")).unwrap_or_default();
+        if !m.contains("beringia_host ") {
+            let mut m = m;
+            m.push_str("beringia_host 16384 0 - Live 0x0\nberingia_xnu 16384 0 - Live 0x0\n");
+            fs::write(self.p("root/proc/modules"), m).unwrap();
+        }
+        let d = self.p(&format!("root/sys/class/beringia/inst{id}"));
         fs::create_dir_all(&d).unwrap();
-        for (k, v) in params {
-            fs::write(d.join(k), format!("{v}\n")).unwrap();
+        fs::write(d.join("state"), "running halt_reason=0 uptime_ns=1\n").unwrap();
+        fs::write(d.join("cpus"), format!("{cpus}\n")).unwrap();
+        fs::write(
+            d.join("mem"),
+            "low_pa=0x20000000 low_size=268435456 total_ram=0 ranges=2\n",
+        )
+        .unwrap();
+        if let Some(disk_path) = disk {
+            let st = self.p(&format!("root/run/beringia/{id}"));
+            fs::create_dir_all(&st).unwrap();
+            fs::write(st.join("disk"), format!("{disk_path}\n")).unwrap();
         }
     }
 
@@ -173,8 +186,17 @@ fn a_boot_loads_both_modules_with_the_runs_share() {
     let log = m.log();
     let insmods: Vec<&str> = log.lines().filter(|l| l.starts_with("insmod ")).collect();
     assert_eq!(insmods.len(), 2, "{log}");
-    assert!(insmods[0].contains("/native/linux/host/beringia_host.ko carve=0x20000000:0xc0000000,0x200000000:0x140000000 linux_cpu=1 ncpus=8 trace="), "{log}");
-    assert!(insmods[1].contains("/native/linux/loader/beringia_xnu.ko kernel=/lib/firmware/beringia/kernel linux_cpu=1 ncpus=8 boot_args=\"-v keepsyms=1\""), "{log}");
+    assert!(
+        insmods[0].contains("/native/linux/host/beringia_host.ko carve=0x20000000:0xc0000000,0x200000000:0x140000000"),
+        "{log}"
+    );
+    assert!(insmods[1].ends_with("/native/linux/loader/beringia_xnu.ko"), "{log}");
+    assert!(
+        log.contains(
+            "ctl create id=0 ncpus=8 first_linux_cpu=1 ram=0 low=0 kernel=/lib/firmware/beringia/kernel disk= boot_uuid= boot_args=\"-v keepsyms=1\""
+        ),
+        "{log}"
+    );
     assert_eq!(
         fs::read_to_string(m.p("root/lib/firmware/beringia/kernel")).unwrap(),
         "a kernel"
@@ -184,17 +206,20 @@ fn a_boot_loads_both_modules_with_the_runs_share() {
     for k in [
         "run_id=",
         "carve=0x20000000:0xc0000000,0x200000000:0x140000000",
-        "ram=<none>",
+        "ram=<pool default>",
         "disk=<none>",
         "dsmos_key=none",
-        "linux_cpu=1",
+        "linux_cpu=auto",
         "ncpus=8",
         "vmbus_moved=",
     ] {
         assert!(meta.contains(k), "{k} in {meta}");
     }
     let kmsg = fs::read_to_string(m.p("root/dev/kmsg")).unwrap();
-    assert!(kmsg.starts_with("beringia: run ") && kmsg.contains(" begins"), "{kmsg}");
+    assert!(
+        kmsg.starts_with("beringia0: run ") && kmsg.contains(" begins"),
+        "{kmsg}"
+    );
     assert!(
         log.contains(
             "sysctl -qw kernel.softlockup_panic=1 kernel.softlockup_all_cpu_backtrace=1 kernel.panic_on_rcu_stall=1"
@@ -254,41 +279,37 @@ fn the_armed_marker_has_the_watchdogs_keys() {
         .unwrap_or_else(|| panic!("{stop}"));
     let (tree, cmd) = rest.split_once(' ').unwrap();
     assert_eq!(tree, m.p("repo").display().to_string(), "the tree the run booted from");
-    assert_eq!(cmd, format!("{} stop --run", env!("CARGO_BIN_EXE_beringia")));
+    assert_eq!(cmd, format!("{} -i 1 stop --run", env!("CARGO_BIN_EXE_beringia")));
     let log = m.log();
-    assert!(log.contains("beringia_host1.ko carve=0x30000000:0x10000000,0x90000000:0x50000000,0x2a0000000:0xa0000000 linux_cpu=5 ncpus=4"), "{log}");
+    assert!(
+        log.contains("beringia_host.ko carve=0x20000000:0xc0000000,0x200000000:0x140000000"),
+        "{log}"
+    );
+    assert!(log.contains("ctl create id=1 ncpus=4 first_linux_cpu=1 "), "{log}");
 }
 
 #[test]
 fn boot_refuses_while_the_instances_modules_are_loaded() {
     let m = Machine::new("loaded");
-    m.load("beringia_xnu", &[("linux_cpu", "1"), ("ncpus", "8")]);
+    m.load_inst(0, "ncpus=8 first_linux_cpu=1 mask=0x1fe", None);
     let o = m.run(&["boot", "0"], &[]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(text(&o).contains("error: a run of instance 0 is still active (beringia_host or beringia_xnu is loaded; end it with beringia stop --run)"), "{}", text(&o));
+    assert!(
+        text(&o)
+            .contains("error: a run of instance 0 is still active (inst0 is active; end it with beringia stop --run)"),
+        "{}",
+        text(&o)
+    );
     assert!(!m.log().contains("insmod"));
 }
 
 #[test]
-fn boot_refuses_when_another_instance_has_the_cpus_or_memory() {
+fn boot_refuses_when_another_instance_has_the_explicit_cpus() {
     let m = Machine::new("others");
-    m.load("beringia_xnu1", &[("linux_cpu", "3"), ("ncpus", "4")]);
-    let o = m.run(&["boot", "0"], &[]);
+    m.load_inst(1, "ncpus=4 first_linux_cpu=3 mask=0x78", None);
+    let o = m.run(&["boot", "0", "--linux-cpu", "1"], &[]);
     assert_eq!(o.status.code(), Some(1));
-    assert!(
-        text(&o).contains("error: instance 1 (beringia_xnu1) runs on Linux CPUs 3-6; this run wants 1-8"),
-        "{}",
-        text(&o)
-    );
-    let m = Machine::new("others-mem");
-    m.load("beringia_host1", &[("carve", "0x30000000:0x10000000")]);
-    let o = m.run(&["boot", "0"], &[]);
-    assert_eq!(o.status.code(), Some(1));
-    assert!(
-        text(&o).contains("error: instance 1 (beringia_host1) holds memory this run needs"),
-        "{}",
-        text(&o)
-    );
+    assert!(text(&o).contains("Linux CPUs 1-8 already in use"), "{}", text(&o));
 }
 
 #[test]
@@ -305,7 +326,7 @@ fn an_interrupted_boot_leaves_nothing_behind() {
     );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     assert!(
-        text(&o).contains("error: loading the modules failed; watchdog disarmed"),
+        text(&o).contains("error: creating the instance failed; watchdog disarmed"),
         "{}",
         text(&o)
     );
@@ -360,9 +381,18 @@ fn stop_ends_the_run_and_disarms() {
         "{out}"
     );
     assert!(String::from_utf8_lossy(&o.stdout).ends_with("stopped\n"), "{out}");
-    assert_eq!(fs::read_to_string(m.p("root/proc/modules")).unwrap(), "");
+    assert!(!m.p("root/sys/class/beringia/inst0").exists(), "instance destroyed");
+    // resident modules remain loaded by default until `beringia host unload` or `stop --run --unload`
+    assert!(fs::read_to_string(m.p("root/proc/modules"))
+        .unwrap()
+        .contains("beringia_host"));
     assert!(rd.join("armed.stopped").exists() && rd.join("dmesg-stop.txt").exists());
     assert!(!m.p("win/run.lock").exists() && !m.p("win/run/last").exists());
+
+    // explicit host unload cleans up resident modules
+    let o = m.run(&["host", "unload"], &env);
+    assert!(o.status.success(), "{}", text(&o));
+    assert_eq!(fs::read_to_string(m.p("root/proc/modules")).unwrap(), "");
 }
 
 #[test]
@@ -373,13 +403,13 @@ fn stop_keeps_the_run_armed_while_a_module_stays() {
         ("BERINGIA_WIN_DIR", win.as_str()),
         ("BERINGIA_WIN_DIR_ANY", "1"),
         ("FAKE_STATE", "halted"),
-        ("FAKE_RMMOD_FAIL", "beringia_host"),
+        ("FAKE_CTL_FAIL", "destroy"),
     ];
     assert!(m.run(&["boot", "0"], &env).status.success());
     let o = m.run(&["stop", "--run"], &env);
     assert_eq!(o.status.code(), Some(1));
     assert!(
-        text(&o).contains("error: the modules of instance 0 are still loaded (beringia_host ) - the run stays armed"),
+        text(&o).contains("error: instance 0 is still active - the run stays armed"),
         "{}",
         text(&o)
     );
@@ -397,8 +427,11 @@ fn a_boot_hands_the_loader_the_disks_volume_group() {
     let o = m.run(&["boot", "0"], &[("BERINGIA_DISK", disk.as_str())]);
     assert!(o.status.success(), "{}", text(&o));
     let log = m.log();
-    let xnu = log.lines().find(|l| l.contains("beringia_xnu.ko")).unwrap_or_default();
-    assert!(xnu.contains(" boot_uuid=7299f3a4-0ad5-40ee-acc2-aa47cb3affeb"), "{log}");
+    let create = log.lines().find(|l| l.starts_with("ctl create ")).unwrap_or_default();
+    assert!(
+        create.contains(" boot_uuid=7299f3a4-0ad5-40ee-acc2-aa47cb3affeb"),
+        "{log}"
+    );
     let meta = fs::read_to_string(run_dir(&m).join("meta.txt")).unwrap();
     assert!(
         meta.contains("boot_uuid=7299f3a4-0ad5-40ee-acc2-aa47cb3affeb"),
@@ -415,7 +448,7 @@ fn a_boot_hands_the_loader_the_disks_volume_group() {
     let disk = m.p("disk.img").display().to_string();
     let o = m.run(&["boot", "0"], &[("BERINGIA_DISK", disk.as_str())]);
     assert!(o.status.success(), "{}", text(&o));
-    assert!(!m.log().contains("boot_uuid="), "{}", m.log());
+    assert!(m.log().contains(" boot_uuid= "), "{}", m.log());
     assert!(
         text(&o).contains("no boot volume group (the system volume 'Macintosh HD' is in no volume group)"),
         "{}",
@@ -460,9 +493,10 @@ fn disk_copy_keeps_at_most_keep_copies_and_never_a_loaded_runs() {
             .unwrap();
     }
     // the oldest is the disk of a loaded run: kept, and not counted
-    m.load(
-        "beringia_xnu",
-        &[("disk", &runs.join("20261201-000001/system.img").display().to_string())],
+    m.load_inst(
+        0,
+        "ncpus=4 first_linux_cpu=1 mask=0x1e",
+        Some(&runs.join("20261201-000001/system.img").display().to_string()),
     );
     let o = m.run(&["disk", "copy", "20261214-120000"], &env);
     assert!(o.status.success(), "{}", text(&o));
@@ -552,7 +586,7 @@ fn console_check_is_a_command() {
     fs::create_dir_all(&rd).unwrap();
     fs::write(
         rd.join("console.log"),
-        "beringia: run 20261213-000000 begins\nberingia: run 20261214-120000 begins\n",
+        "beringia0: run 20261213-000000 begins\nberingia0: run 20261214-120000 begins\n",
     )
     .unwrap();
     let o = m.run(&["console-check", rd.to_str().unwrap(), "20261214-120000"], &[]);
@@ -715,7 +749,11 @@ mod system_disk {
         assert_eq!(o.status.code(), Some(2));
         assert!(text(&o).contains("--yes"), "{}", text(&o));
         assert!(disk.exists());
-        m.load("beringia_xnu", &[("disk", &disk.display().to_string())]);
+        m.load_inst(
+            0,
+            "ncpus=4 first_linux_cpu=1 mask=0x1e",
+            Some(&disk.display().to_string()),
+        );
         let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
         assert_eq!(o.status.code(), Some(1));
         assert!(
@@ -737,7 +775,11 @@ mod system_disk {
             .status
             .success());
         let disk = m.p("work/system/macos.img");
-        m.load("beringia_xnu", &[("disk", &disk.display().to_string())]);
+        m.load_inst(
+            0,
+            "ncpus=4 first_linux_cpu=1 mask=0x1e",
+            Some(&disk.display().to_string()),
+        );
         let o = m.run(&["disk", "copy", "20261217-130000-i1"], &env(&g, &[]));
         assert!(!o.status.success(), "{}", text(&o));
         assert!(
@@ -762,8 +804,8 @@ mod system_disk {
             .status
             .success());
         let disk = m.p("work/system/macos.img");
-        fs::create_dir_all(m.p("root/run/beringia")).unwrap();
-        let lock = fs::File::create(m.p("root/run/beringia/experiment.lock")).unwrap();
+        fs::create_dir_all(m.p("root/run/beringia/0")).unwrap();
+        let lock = fs::File::create(m.p("root/run/beringia/0/experiment.lock")).unwrap();
         // SAFETY: flock on a descriptor this test holds
         assert_eq!(
             unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },

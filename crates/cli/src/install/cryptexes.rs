@@ -293,7 +293,7 @@ fn restore(
     };
     let stop_it = || me(&["stop", "--run"], &[], &w.join("stop.log"));
     let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
-    let xnu_mod = var(env, "BERINGIA_XNU_MOD").to_string();
+    let bi: u32 = crate::run::common::num(env, "bi", 0);
     let mut n = 0;
     while !guest("30", &["/usr/bin/true"], None) {
         n += 1;
@@ -301,7 +301,7 @@ fn restore(
             stop_it();
             return Err(format!("XNU panicked in the bootstrap (run {run_id})"));
         }
-        if !sys.exists(format!("/sys/module/{xnu_mod}")) {
+        if !machine::active(sys, bi) {
             return Err(format!("the bootstrap ended by itself (run {run_id})"));
         }
         if n >= 60 {

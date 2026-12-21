@@ -133,10 +133,10 @@ fn in_order(log: &str, lines: &[&str]) {
 }
 
 const DNSMASQ0: &str = "dnsmasq --interface=beringia0 --bind-interfaces --except-interface=lo \
---pid-file=/run/beringia/dnsmasq.pid --dhcp-range=192.168.77.10,192.168.77.50,12h \
+--pid-file=/run/beringia/0/dnsmasq.pid --dhcp-range=192.168.77.10,192.168.77.50,12h \
 --dhcp-option=option:router,192.168.77.1 --dhcp-option=option:dns-server,192.168.77.1 \
---dhcp-leasefile=/run/beringia/dnsmasq.leases --dhcp-authoritative --log-dhcp \
---log-facility=/run/beringia/dnsmasq.log";
+--dhcp-leasefile=/run/beringia/0/dnsmasq.leases --dhcp-authoritative --log-dhcp \
+--log-facility=/run/beringia/0/dnsmasq.log";
 
 #[test]
 fn up_gives_the_link_its_address_dhcp_forwarding_and_nat() {
@@ -145,7 +145,7 @@ fn up_gives_the_link_its_address_dhcp_forwarding_and_nat() {
     assert!(o.status.success(), "{}{}", out(&o), err(&o));
     assert!(
         out(&o).contains(
-            "beringia0 192.168.77.1/24, NAT via eth0, DHCP 192.168.77.10-50 (leases /run/beringia/dnsmasq.leases)"
+            "beringia0 192.168.77.1/24, NAT via eth0, DHCP 192.168.77.10-50 (leases /run/beringia/0/dnsmasq.leases)"
         ),
         "{}",
         out(&o)
@@ -177,7 +177,7 @@ fn up_gives_the_link_its_address_dhcp_forwarding_and_nat() {
         "no Windows folders without their prepare: {log}"
     );
     assert_eq!(fs::read_to_string(m.saved()).unwrap(), "0\n");
-    assert!(m.m("/run/beringia").is_dir());
+    assert!(m.m("/run/beringia/0").is_dir());
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn instance_1_has_its_own_device_prefix_table_and_state() {
     assert!(o.status.success(), "{}{}", out(&o), err(&o));
     assert!(
         out(&o).contains(
-            "beringia1 192.168.78.1/24, NAT via eth0, DHCP 192.168.78.10-50 (leases /run/beringia1/dnsmasq.leases)"
+            "beringia1 192.168.78.1/24, NAT via eth0, DHCP 192.168.78.10-50 (leases /run/beringia/1/dnsmasq.leases)"
         ),
         "{}",
         out(&o)
@@ -209,7 +209,7 @@ fn instance_1_has_its_own_device_prefix_table_and_state() {
     let log = m.log();
     for l in [
         "ip link set beringia1 up",
-        "--pid-file=/run/beringia1/dnsmasq.pid",
+        "--pid-file=/run/beringia/1/dnsmasq.pid",
         "--dhcp-range=192.168.78.10,192.168.78.50,12h",
         "nft delete table ip beringia1\n",
         "table ip beringia1 {",
@@ -249,8 +249,8 @@ fn without_a_default_route_the_link_reaches_the_host_only() {
 #[test]
 fn the_windows_folders_start_with_the_network_and_stop_with_it() {
     let m = Machine::new("share");
-    fs::create_dir_all(m.m("/run/beringia/share")).unwrap();
-    fs::write(m.m("/run/beringia/share/smb.conf"), "[global]\n").unwrap();
+    fs::create_dir_all(m.m("/run/beringia/0/share")).unwrap();
+    fs::write(m.m("/run/beringia/0/share/smb.conf"), "[global]\n").unwrap();
     assert!(m.run(&["net", "up"], &[]).status.success());
     in_order(&m.log(), &["nft -f -\n", "share up instance=0\n"]);
     assert!(m.run(&["net", "down"], &[]).status.success());
@@ -270,8 +270,8 @@ fn dnsmasq(m: &Machine, comm: &str) -> std::process::Child {
     let pid = child.id();
     fs::create_dir_all(m.m(&format!("/proc/{pid}"))).unwrap();
     fs::write(m.m(&format!("/proc/{pid}/comm")), format!("{comm}\n")).unwrap();
-    fs::create_dir_all(m.m("/run/beringia")).unwrap();
-    fs::write(m.m("/run/beringia/dnsmasq.pid"), format!("{pid}\n")).unwrap();
+    fs::create_dir_all(m.m("/run/beringia/0")).unwrap();
+    fs::write(m.m("/run/beringia/0/dnsmasq.pid"), format!("{pid}\n")).unwrap();
     child
 }
 
@@ -296,7 +296,7 @@ fn down_stops_dnsmasq_removes_nat_and_puts_forwarding_back() {
     let o = m.run(&["net", "down"], &[]);
     assert!(o.status.success(), "{}{}", out(&o), err(&o));
     assert!(ended(&mut d), "dnsmasq was not stopped");
-    assert!(!m.m("/run/beringia/dnsmasq.pid").exists());
+    assert!(!m.m("/run/beringia/0/dnsmasq.pid").exists());
     in_order(
         &m.log(),
         &[
@@ -332,7 +332,7 @@ fn a_pid_file_that_names_another_program_kills_nothing() {
     let o = m.run(&["net", "down"], &[]);
     assert!(o.status.success(), "{}{}", out(&o), err(&o));
     assert!(d.try_wait().unwrap().is_none(), "another program was killed");
-    assert!(!m.m("/run/beringia/dnsmasq.pid").exists());
+    assert!(!m.m("/run/beringia/0/dnsmasq.pid").exists());
     let _ = d.kill();
     let _ = d.wait();
 }

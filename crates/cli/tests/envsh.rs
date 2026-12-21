@@ -383,7 +383,7 @@ mod hosted_cpus {
             .parse()
             .unwrap();
         let want = (all / 2).clamp(1, 8);
-        assert_eq!(cpus(&[]), format!("{want} {want} 1"));
+        assert_eq!(cpus(&[]), format!("{want} {want} auto"));
     }
 
     /// Text over the shell scripts: none may default the count itself.
@@ -408,16 +408,16 @@ mod hosted_cpus {
 
     #[test]
     fn a_single_run_has_all_of_them() {
-        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8")]), "8 8 1");
+        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8")]), "8 8 auto");
         assert_eq!(cpus(&[("BERINGIA_NCPUS", "6"), ("BERINGIA_LINUX_CPU", "3")]), "6 6 3");
     }
 
     #[test]
     fn each_instance_has_an_equal_part_one_after_the_other() {
-        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8"), ("BERINGIA_INSTANCE", "0")]), "8 4 1");
-        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8"), ("BERINGIA_INSTANCE", "1")]), "8 4 5");
-        assert_eq!(cpus(&[("BERINGIA_NCPUS", "6"), ("BERINGIA_INSTANCE", "1")]), "6 3 4");
-        assert_eq!(cpus(&[("BERINGIA_NCPUS", "1"), ("BERINGIA_INSTANCE", "1")]), "1 1 2");
+        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8"), ("BERINGIA_INSTANCE", "0")]), "8 4 auto");
+        assert_eq!(cpus(&[("BERINGIA_NCPUS", "8"), ("BERINGIA_INSTANCE", "1")]), "8 4 auto");
+        assert_eq!(cpus(&[("BERINGIA_NCPUS", "6"), ("BERINGIA_INSTANCE", "1")]), "6 3 auto");
+        assert_eq!(cpus(&[("BERINGIA_NCPUS", "1"), ("BERINGIA_INSTANCE", "1")]), "1 1 auto");
     }
 
     #[test]
@@ -428,7 +428,7 @@ mod hosted_cpus {
                 ("BERINGIA_INSTANCE", "1"),
                 ("BERINGIA_NCPUS_1", "2")
             ]),
-            "8 2 5"
+            "8 2 auto"
         );
         assert_eq!(
             cpus(&[
@@ -440,12 +440,13 @@ mod hosted_cpus {
         );
     }
 
-    /// Text: boot.rs takes the run's count and the instance's part from the rules (a boot is needed to run it).
+    /// Text: boot.rs takes the run's count from the rules or CLI overrides (a boot is needed to run it).
     #[test]
     fn boot_uses_the_runs_count_and_the_instances_parts() {
         let boot = read("crates/cli/src/run/boot.rs");
-        assert!(boot.contains("let count: u32 = num(env, \"BERINGIA_RUN_NCPUS\", 1);"));
-        assert!(boot.contains("rules::instance_cpus(i, ncpus"));
+        assert!(
+            boot.contains("let count: u32 = ov.cpus.unwrap_or_else(|| num(env, \"BERINGIA_RUN_NCPUS\", 1)).max(1);")
+        );
         assert!(!boot.contains("1 + 4 * i"));
     }
 }
@@ -473,7 +474,7 @@ mod halt_report {
     }
 
     fn log(lines: &[&str]) -> String {
-        log_as("beringia:", false, lines)
+        log_as("beringia0:", false, lines)
     }
 
     /// beringia_panicked on a log file with `text`, from a copy of scripts/lib without the machine's local.env.
@@ -519,8 +520,8 @@ mod halt_report {
 
     #[test]
     fn a_console_copy_with_cr_line_ends() {
-        assert!(panicked(&log_as("beringia:", true, &[BEGIN, PANIC_MSG, PANIC])));
-        assert!(!panicked(&log_as("beringia:", true, &[BEGIN, PANIC, BEGIN, HALT])));
+        assert!(panicked(&log_as("beringia0:", true, &[BEGIN, PANIC_MSG, PANIC])));
+        assert!(!panicked(&log_as("beringia0:", true, &[BEGIN, PANIC, BEGIN, HALT])));
     }
 
     #[test]

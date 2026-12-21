@@ -123,8 +123,8 @@ mod disk_io {
                 );
             }
         }
-        assert!(read("native/linux/loader/hostcalls.c").contains("bh_disk_rw(ldr.disk_file"));
-        assert!(read("native/linux/loader/main.c").contains("bh_disk_open(disk"));
+        assert!(read("native/linux/loader/hostcalls.c").contains("bh_disk_rw(l->disk_file"));
+        assert!(read("native/linux/loader/main.c").contains("bh_disk_open(disk_path"));
     }
 
     /// Text: setting up the loop devices needs root and a disk image.
@@ -197,7 +197,7 @@ mod audio_host {
         let text = read("native/linux/loader/hostcalls.c");
         assert!(text.contains("case BERINGIA_CALL_AUDIO_WRITE:"));
         let call = body(&text, "static long ldr_audio(");
-        assert!(call.contains("bh_audio_write(NULL, 0)")); // (0, 0): the stream restarts
+        assert!(call.contains("bh_audio_write(l->inst, NULL, 0)")); // (0, 0): the stream restarts
         assert!(call.contains("% BERINGIA_AUDIO_FRAME_BYTES"));
         assert!(call.contains("(a1 & 4095) + a2 > 4096"));
     }
@@ -226,7 +226,7 @@ mod audio_host {
         let audio = read("native/linux/host/audio.c");
         let write = body(&audio, "long bh_audio_write(");
         assert!(
-            Regex::new(r"if \(!a->open\) \{\s*a->ring\.dropped \+= len;\s*ret = len;")
+            Regex::new(r"if \(!a->open\) \{\s*a->ring\.dropped \+= len;\s*ret = \(long\)len;")
                 .unwrap()
                 .is_match(write)
         );
@@ -237,10 +237,10 @@ mod audio_host {
         assert!(Regex::new(r"bh-c := .*\baudio\b")
             .unwrap()
             .is_match(&read("native/linux/host/Kbuild")));
-        assert!(read("native/linux/host/audio.c").contains("BH_DEV_NAME(\"beringia-audio\")"));
-        let main = read("native/linux/host/main.c");
-        assert!(main.contains("bh_audio_init()"));
-        assert!(main.contains("bh_audio_exit()"));
+        assert!(read("native/linux/host/audio.c").contains("BH_AUDIO_NAME"));
+        let ctl = read("native/linux/host/ctl.c");
+        assert!(ctl.contains("bh_audio_init(inst)"));
+        assert!(ctl.contains("bh_audio_exit(inst)"));
     }
 
     #[test]
@@ -253,8 +253,8 @@ mod audio_host {
 
     #[test]
     fn the_run_gives_the_device_to_the_trees_owner_and_ends_its_reader() {
-        assert!(read("crates/cli/src/run/boot.rs").contains("\"beringia-audio\","));
-        assert!(read("native/linux/loader/main.c").contains("bh_audio_hangup();"));
+        assert!(read("crates/cli/src/run/boot.rs").contains("\"audio\""));
+        assert!(read("native/linux/loader/main.c").contains("bh_audio_hangup(inst);"));
     }
 }
 

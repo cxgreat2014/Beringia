@@ -56,15 +56,15 @@ fn sample(tmp: &Path, frames: &Path, steps: &[(u32, Option<Vec<u8>>)]) -> (Vec<S
     ];
     for (i, (t, raw)) in steps.iter().enumerate() {
         let root = tmp.join(format!("root{i}"));
-        fs::create_dir_all(root.join("sys/class/misc/beringia-fb")).unwrap();
-        fs::create_dir_all(root.join("dev")).unwrap();
+        fs::create_dir_all(root.join("sys/class/beringia/beringia0-fb")).unwrap();
+        fs::create_dir_all(root.join("dev/beringia/0")).unwrap();
         fs::write(
-            root.join("sys/class/misc/beringia-fb/geometry"),
+            root.join("sys/class/beringia/beringia0-fb/geometry"),
             format!("{W} {H} {STRIDE} xrgb8888\n"),
         )
         .unwrap();
         if let Some(raw) = raw {
-            fs::write(root.join("dev/beringia-fb"), raw).unwrap();
+            fs::write(root.join("dev/beringia/0/fb"), raw).unwrap();
         }
         lines.push(format!(
             "BERINGIA_TEST_SYSROOT={} screen_sample \"$DIR\" {t}; echo \"$fbres\"",

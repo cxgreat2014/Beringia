@@ -34,7 +34,7 @@
   },
   "BERINGIA_AUDIO_DEV": {
    "exported": false,
-   "value": "/dev/beringia-audio1"
+   "value": "/dev/beringia/1/audio"
   },
   "BERINGIA_AUDK": {
    "exported": false,
@@ -50,7 +50,11 @@
   },
   "BERINGIA_CHAN_DEV": {
    "exported": false,
-   "value": "/dev/beringia-chan1"
+   "value": "/dev/beringia/1/chan"
+  },
+  "BERINGIA_CTL_DEV": {
+   "exported": false,
+   "value": "/dev/beringia-ctl"
   },
   "BERINGIA_DROIDVM": {
    "exported": false,
@@ -62,11 +66,11 @@
   },
   "BERINGIA_FB_DEV": {
    "exported": false,
-   "value": "/dev/beringia-fb1"
+   "value": "/dev/beringia/1/fb"
   },
   "BERINGIA_FB_GEOMETRY": {
    "exported": false,
-   "value": "/sys/class/misc/beringia-fb1/geometry"
+   "value": "/sys/class/beringia/beringia1-fb/geometry"
   },
   "BERINGIA_FSD": {
    "exported": true,
@@ -74,7 +78,7 @@
   },
   "BERINGIA_FS_DEV": {
    "exported": false,
-   "value": "/dev/beringia-fs1"
+   "value": "/dev/beringia/1/fs"
   },
   "BERINGIA_GOLDEN": {
    "exported": true,
@@ -86,11 +90,11 @@
   },
   "BERINGIA_GPU_DEV": {
    "exported": false,
-   "value": "/dev/beringia-gpu1"
+   "value": "/dev/beringia/1/gpu"
   },
   "BERINGIA_HOST_MOD": {
    "exported": false,
-   "value": "beringia_host1"
+   "value": "beringia_host"
   },
   "BERINGIA_IIG": {
    "exported": false,
@@ -98,7 +102,7 @@
   },
   "BERINGIA_INPUT_DEV": {
    "exported": false,
-   "value": "/dev/beringia-input1"
+   "value": "/dev/beringia/1/input"
   },
   "BERINGIA_INSTANCE": {
    "exported": true,
@@ -106,7 +110,11 @@
   },
   "BERINGIA_INSTANCES": {
    "exported": false,
-   "value": "2"
+   "value": "64"
+  },
+  "BERINGIA_INST_SYSFS": {
+   "exported": false,
+   "value": "/sys/class/beringia/inst1"
   },
   "BERINGIA_JOBS": {
    "exported": true,
@@ -154,11 +162,11 @@
   },
   "BERINGIA_RUN_CARVE": {
    "exported": false,
-   "value": "0x30000000:0x10000000,0x90000000:0x50000000,0x2a0000000:0xa0000000"
+   "value": "0x20000000:0xc0000000,0x200000000:0x140000000"
   },
   "BERINGIA_RUN_LINUX_CPU": {
    "exported": false,
-   "value": "5"
+   "value": "auto"
   },
   "BERINGIA_RUN_NCPUS": {
    "exported": false,
@@ -178,7 +186,7 @@
   },
   "BERINGIA_STATE": {
    "exported": false,
-   "value": "/run/beringia1"
+   "value": "/run/beringia/1"
   },
   "BERINGIA_TOOLCHAIN": {
    "exported": false,
@@ -210,7 +218,7 @@
   },
   "BERINGIA_XNU_MOD": {
    "exported": false,
-   "value": "beringia_xnu1"
+   "value": "beringia_xnu"
   },
   "BERINGIA_XNU_SRC": {
    "exported": false,

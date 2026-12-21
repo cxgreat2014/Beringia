@@ -46,11 +46,18 @@ fn runner(d: &Dir, args: &[&str], extra: &[(&str, &str)]) -> Output {
         .env_remove("BERINGIA_INSTANCE")
         .env("BERINGIA_STATE_DIR", d.p("state"))
         .env("BERINGIA_DESKTOP_SCRIPT", d.p("fake-desktop.sh"))
-        .env("BERINGIA_PROC_MODULES", d.p("proc_modules"));
+        .env("BERINGIA_SYSFS", d.p("sys"));
     for (k, v) in extra {
         c.env(k, v);
     }
     c.output().unwrap()
+}
+
+fn mark_inst(d: &Dir, inst: u32) {
+    d.write(
+        &format!("sys/class/beringia/inst{inst}/state"),
+        "running halt_reason=0 uptime_ns=1\n",
+    );
 }
 
 fn events(o: &Output) -> Vec<serde_json::Value> {
@@ -123,7 +130,7 @@ echo "==> macOS is up (run 20261211-120000). Close the viewer""#,
 #[test]
 fn duplicate_start_rejected_when_already_running_and_status_reports_it() {
     let d = Dir::new("dup");
-    d.write("proc_modules", "beringia_host 1000 0 - Live 0x0\n");
+    mark_inst(&d, 0);
     d.write("state/desktop.pid", &format!("{}\n", std::process::id()));
     d.write(
         "state/status.json",
@@ -206,12 +213,15 @@ fn a_run_ended_on_request_is_not_a_failure() {
 }
 
 /// A stand-in for the two commands the forced stop runs (BERINGIA_FORCE_SCRIPT): it writes each call and its instance
-/// to `force.log`, and `stop --run` unloads the stand-in modules unless told to fail.
+/// to `force.log`, and `stop --run` removes the stand-in instance sysfs directory unless told to fail.
 fn force_script(d: &Dir, fail: bool) -> String {
     let then = if fail {
         "exit 1".to_string()
     } else {
-        format!("if [ \"$1\" = stop ]; then : > {}; fi", d.p("proc_modules").display())
+        format!(
+            "if [ \"$1\" = stop ]; then rm -rf {}/sys/class/beringia/inst${{BERINGIA_INSTANCE:-0}}; fi",
+            d.0.display()
+        )
     };
     d.script(
         "force.sh",
@@ -224,15 +234,13 @@ fn force_script(d: &Dir, fail: bool) -> String {
     .to_string()
 }
 
-const LOADED: &str = "beringia_xnu 397312 0 - Live 0x0\nberingia_host 1609728 4 - Live 0x0\n";
-
 /// A desktop run that was killed left macOS running: stop ends the run itself, then takes its network down (the
 /// desktop does that after the harvest, and it is gone). Before 2026-12-17 it printed "stopped" over a running XNU,
 /// and the run's dnsmasq held the address at the next boot (runq 20261217-085949-login-swap-image).
 #[test]
 fn stop_ends_a_run_whose_desktop_died_and_takes_its_network_down() {
     let d = Dir::new("forced");
-    d.write("proc_modules", LOADED);
+    mark_inst(&d, 0);
     d.script("fake-desktop.sh", "exit 0");
     let f = force_script(&d, false);
     let o = runner(&d, &["stop", "--json"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
@@ -249,7 +257,7 @@ fn stop_ends_a_run_whose_desktop_died_and_takes_its_network_down() {
 #[test]
 fn a_run_that_cannot_be_ended_is_an_error_and_keeps_its_network() {
     let d = Dir::new("force-fails");
-    d.write("proc_modules", LOADED);
+    mark_inst(&d, 0);
     d.script("fake-desktop.sh", "exit 0");
     let f = force_script(&d, true);
     let o = runner(&d, &["stop", "--json"], &[("BERINGIA_FORCE_SCRIPT", &f)]);
@@ -270,10 +278,7 @@ fn a_run_that_cannot_be_ended_is_an_error_and_keeps_its_network() {
 #[test]
 fn stop_of_an_instance_ends_that_instance() {
     let d = Dir::new("instance-1");
-    d.write(
-        "proc_modules",
-        "beringia_xnu1 397312 0 - Live 0x0\nberingia_host1 1609728 4 - Live 0x0\n",
-    );
+    mark_inst(&d, 1);
     d.script(
         "fake-desktop.sh",
         &format!(
@@ -323,7 +328,7 @@ fn stop_ends_a_side_left_without_a_run() {
 #[test]
 fn a_stale_desktop_pid_is_neither_signalled_nor_waited_for() {
     let d = Dir::new("stale-pid");
-    d.write("proc_modules", LOADED);
+    mark_inst(&d, 0);
     // the entry fails, as the real one does when it has no run to ask: stop then signals the pid it has
     d.script("fake-desktop.sh", "exit 1");
     let mut other = Command::new("sleep").arg("60").spawn().unwrap();
@@ -384,22 +389,20 @@ struct Phases {
     d: Dir,
 }
 
-const BOTH: &str = "beringia_host 1 0 - Live 0x0\nberingia_xnu 1 0 - Live 0x0\n";
-
 impl Phases {
     fn new(name: &str) -> Phases {
         let d = Dir::new(&format!("ph-{name}"));
-        d.write("modules", BOTH);
+        mark_inst(&d, 0);
         let p = Phases { d };
         p.stats(
-            "beringia-chan",
+            "beringia0-chan",
             "open 0 hung_up 0 resets_guest 0 dropped 0 guest_calls 1",
         );
         p
     }
     fn stats(&self, dev: &str, line: &str) {
         self.d
-            .write(&format!("sys/class/misc/{dev}/stats"), &format!("{line}\n"));
+            .write(&format!("sys/class/beringia/{dev}/stats"), &format!("{line}\n"));
     }
     fn run(&self, guest: &str, timeout: &str, instance: Option<&str>) -> (i32, Vec<(String, String)>, String) {
         self.run_with(guest, timeout, instance, &[])
@@ -475,7 +478,7 @@ fn a_phase_without_its_signal_is_not_printed_and_fails_at_the_timeout() {
 #[test]
 fn no_modules_no_phase() {
     let p = Phases::new("nomod");
-    p.d.write("modules", "beringia_host 1 0 - Live 0x0\nnvme 1 0 - Live 0x0\n");
+    std::fs::remove_dir_all(p.d.p("sys/class/beringia/inst0")).unwrap();
     let (rc, got, _) = p.run("echo kernel; echo windowserver; echo login; echo desktop", "1", None);
     assert_eq!((rc, got), (1, ps(&[("modules", "failed")])));
 }
@@ -525,7 +528,7 @@ fn only_the_next_phase_counts() {
 fn the_run_ending_and_a_halted_xnu_are_said() {
     let p = Phases::new("ended");
     let (rc, got, out) = p.run(
-        "echo kernel; sleep 0.3; : > \"$BERINGIA_PROC_MODULES\"; sleep 30",
+        "echo kernel; sleep 0.3; rm -rf \"$BERINGIA_SYSFS/class/beringia/inst0\"; sleep 30",
         "20",
         None,
     );
@@ -538,7 +541,7 @@ fn the_run_ending_and_a_halted_xnu_are_said() {
     );
     assert!(out.contains("the run ended"));
     let p = Phases::new("halted");
-    p.d.write("sys/module/beringia_xnu/parameters/state", "halted\n");
+    p.d.write("sys/class/beringia/inst0/state", "halted halt_reason=0 uptime_ns=1\n");
     let (rc, got, out) = p.run("sleep 30", "20", None);
     assert_eq!((rc, got), (2, ps(&[("modules", "done"), ("kernel", "failed")])));
     assert!(out.contains("XNU halted"));
@@ -552,7 +555,7 @@ fn the_kernel_is_seen_from_the_channels_driver_not_asked_of_macos() {
         "open 0 hung_up 0 dropped 0",
         "",
     ] {
-        p.stats("beringia-chan", line);
+        p.stats("beringia0-chan", line);
         let (rc, got, _) = p.run(
             "touch \"$D/asked\"; echo windowserver; echo login; echo desktop",
             "1",
@@ -575,13 +578,10 @@ fn another_instance_has_its_own_modules_and_channel() {
     let p = Phases::new("inst1");
     let (rc, got, _) = p.run("echo windowserver", "1", Some("1"));
     assert_eq!((rc, got), (1, ps(&[("modules", "failed")])));
-    p.d.write(
-        "modules",
-        "beringia_host1 1 0 - Live 0x0\nberingia_xnu1 1 0 - Live 0x0\n",
-    );
+    mark_inst(&p.d, 1);
     let (rc, got, _) = p.run("echo windowserver", "1", Some("1"));
     assert_eq!((rc, got), (1, ps(&[("modules", "done"), ("kernel", "failed")])));
-    p.stats("beringia-chan1", "open 0 guest_calls 3");
+    p.stats("beringia1-chan", "open 0 guest_calls 3");
     let (rc, _, _) = p.run(
         "echo kernel; echo windowserver; echo login; echo desktop",
         "20",
@@ -691,9 +691,9 @@ mod self_setup {
     #[test]
     fn the_wait_ends_when_the_run_does() {
         let p = Phases::new("setup-ends");
-        // the user closes the window in the middle of macOS's setup: the run is stopped, the modules go
+        // the user closes the window in the middle of macOS's setup: the run is stopped, the instance goes
         let (rc, got, out) = p.run_with(
-            "echo windowserver; echo setup; sleep 1; : > $D/modules; sleep 20",
+            "echo windowserver; echo setup; sleep 1; rm -rf \"$BERINGIA_SYSFS/class/beringia/inst0\"; sleep 20",
             "1",
             None,
             &OWN,

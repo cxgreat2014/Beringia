@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! The hosted XNU's framebuffer (/dev/beringia-fb, beringia_xnu.ko fb=WxH; instance N's /dev/beringia-fbN,
-//! docs/adr/0009-two-instances.md) as a screenshot (was tools/debug/fbshot.py). The device is root-only (it shows
-//! whatever macOS displays); its pixels are XRGB8888 (B, G, R, X bytes), its geometry
-//! /sys/class/misc/beringia-fb[N]/geometry ("WIDTH HEIGHT STRIDE xrgb8888"). A screenshot is beringia-shots' lossless
+//! The hosted XNU's framebuffer (`/dev/beringia/<N>/fb`, geometry `/sys/class/beringia/beringia<N>-fb/geometry`;
+//! docs/adr/0019-dynamic-multi-instance.md) as a screenshot (was tools/debug/fbshot.py). The device is root-only (it shows
+//! whatever macOS displays); its pixels are XRGB8888 (B, G, R, X bytes). A screenshot is beringia-shots' lossless
 //! PNG (R, G, B and the X byte as alpha, no row padding); a series also keeps DIR/frames.tsv (clock epoch_ms), where a
 //! screenshot with the pixels and the size of the series' last line is that line alone, "=prev", and no file, also when
 //! each screenshot is its own process.
@@ -23,18 +22,9 @@ pub struct Grab {
     pub bgra: Vec<u8>,
 }
 
-fn suffix(instance: u32) -> String {
-    if instance == 0 {
-        String::new()
-    } else {
-        instance.to_string()
-    }
-}
-
 /// Instance `instance`'s framebuffer now.
 pub fn grab(sys: &Sys, instance: u32) -> Result<Grab, String> {
-    let sfx = suffix(instance);
-    let geometry = format!("/sys/class/misc/beringia-fb{sfx}/geometry");
+    let geometry = format!("/sys/class/beringia/beringia{instance}-fb/geometry");
     let text = sys.read(&geometry).map_err(|e| format!("{geometry}: {e}"))?;
     let f: Vec<&str> = text.split_whitespace().collect();
     let [w, h, stride, format] = f[..] else {
@@ -48,7 +38,7 @@ pub fn grab(sys: &Sys, instance: u32) -> Result<Grab, String> {
     if width == 0 || height == 0 || (stride as u64) < width as u64 * 4 {
         return Err(format!("{geometry}: {text:?}"));
     }
-    let dev = format!("/dev/beringia-fb{sfx}");
+    let dev = format!("/dev/beringia/{instance}/fb");
     let mut bgra = vec![0u8; stride as usize * height as usize];
     File::open(sys.path(&dev))
         .and_then(|mut f| f.read_exact(&mut bgra))

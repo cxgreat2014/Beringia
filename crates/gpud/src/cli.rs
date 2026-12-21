@@ -6,12 +6,16 @@
 //! beringia-gpud [ADDRESS:]PORT LOADER ICD_JSON [CACHE_DIR]                        TCP, exactly as xm2v-server
 //! ```
 //!
-//! The instance is -i's, else BERINGIA_INSTANCE's, else 0, read as strtol(3) reads it (so "x" is 0); its device has no
-//! suffix for instance 0 and the number from 1 on (native/linux/host/include/beringia/gpu_dev.h, BERINGIA_GPU_DEVICE;
-//! docs/adr/0009-two-instances.md).
+//! The instance is -i's, else BERINGIA_INSTANCE's, else 0, read as strtol(3) reads it (so "x" is 0); its device is
+//! `/dev/beringia/<N>/gpu` (docs/adr/0019-dynamic-multi-instance.md).
 
-/// The device of instance 0; instance N's is this with N appended.
-pub const GPU_DEVICE: &str = "/dev/beringia-gpu";
+/// Maximum instance number supported by the host module (0..=63).
+pub const MAX_INSTANCE: i64 = 63;
+
+/// Per-instance GPU ring device path (ADR 0019).
+pub fn gpu_device(instance: u32) -> String {
+    format!("/dev/beringia/{instance}/gpu")
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -31,7 +35,7 @@ pub enum Mode {
 pub enum Error {
     /// The line does not fit either form: print the usage, exit 2.
     Usage,
-    /// The instance is not 0 to 9 (as given).
+    /// The instance is not 0 to 63 (as given).
     Instance(String),
 }
 
@@ -103,19 +107,14 @@ pub fn parse(args: &[String], env_instance: Option<&str>) -> Result<Mode, Error>
     }
     let given = inst.filter(|s| !s.is_empty());
     let n = given.as_deref().map(strtol).unwrap_or(0);
-    if device.is_none() && !(0..=9).contains(&n) {
+    if device.is_none() && !(0..=MAX_INSTANCE).contains(&n) {
         return Err(Error::Instance(given.unwrap_or_default()));
     }
-    let device = device.unwrap_or_else(|| {
-        if n > 0 {
-            format!("{GPU_DEVICE}{n}")
-        } else {
-            GPU_DEVICE.to_string()
-        }
-    });
+    let inst_u32 = n.clamp(0, MAX_INSTANCE) as u32;
+    let device = device.unwrap_or_else(|| gpu_device(inst_u32));
     Ok(Mode::Ring {
         device,
-        instance: n.clamp(0, 9) as u32,
+        instance: inst_u32,
         loader: rest[0].clone(),
         icd: rest[1].clone(),
         cache: rest.get(2).cloned(),
@@ -152,7 +151,7 @@ mod tests {
         assert_eq!(
             m,
             Mode::Ring {
-                device: "/dev/beringia-gpu".into(),
+                device: "/dev/beringia/0/gpu".into(),
                 instance: 0,
                 loader: "L".into(),
                 icd: "I".into(),
@@ -165,9 +164,9 @@ mod tests {
     fn instance_from_the_flag_or_the_environment() {
         let m = parse(&args(&["gpud", "-i", "1", "L", "I", "C"]), Some("0")).unwrap();
         assert!(matches!(m, Mode::Ring { ref device, instance: 1, ref cache, .. }
-            if device == "/dev/beringia-gpu1" && cache.as_deref() == Some("C")));
-        let m = parse(&args(&["gpud", "L", "I"]), Some("2")).unwrap();
-        assert!(matches!(m, Mode::Ring { ref device, instance: 2, .. } if device == "/dev/beringia-gpu2"));
+            if device == "/dev/beringia/1/gpu" && cache.as_deref() == Some("C")));
+        let m = parse(&args(&["gpud", "L", "I"]), Some("12")).unwrap();
+        assert!(matches!(m, Mode::Ring { ref device, instance: 12, .. } if device == "/dev/beringia/12/gpu"));
     }
 
     #[test]
@@ -182,8 +181,8 @@ mod tests {
         assert_eq!(parse(&args(&["gpud", "L", "I", "C", "X"]), None), Err(Error::Usage));
         assert_eq!(parse(&args(&["gpud", "-x", "L", "I"]), None), Err(Error::Usage));
         assert_eq!(
-            parse(&args(&["gpud", "-i", "10", "L", "I"]), None),
-            Err(Error::Instance("10".into()))
+            parse(&args(&["gpud", "-i", "64", "L", "I"]), None),
+            Err(Error::Instance("64".into()))
         );
     }
 }

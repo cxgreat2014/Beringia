@@ -92,7 +92,7 @@ const KEYS: &[Key] = &[
         "instance",
         Check::Int {
             lo: 0,
-            hi: 1,
+            hi: 63,
             multiple_of: None,
         },
         Default::Int(0),

@@ -1,3 +1,3 @@
 {
- "error": "error: BERINGIA_INSTANCE=2: want 0 or 1 (docs/adr/0009-two-instances.md)"
+ "error": "error: BERINGIA_INSTANCE=64: want 0..63 (docs/adr/0019-dynamic-multi-instance.md)"
 }

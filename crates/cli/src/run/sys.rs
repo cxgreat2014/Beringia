@@ -40,6 +40,11 @@ impl Sys {
         self.root_user
     }
 
+    /// Whether this machine is a test sysroot (`BERINGIA_TEST_SYSROOT`).
+    pub fn is_test(&self) -> bool {
+        self.root != Path::new("/")
+    }
+
     /// A path as this program opens it: the machine's own places (/proc, /sys, /dev, /run, /lib/firmware,
     /// /mnt/wsl) under the root; any other path (the user's: runs, images, the Windows side) as it is.
     pub fn path(&self, p: impl AsRef<Path>) -> PathBuf {

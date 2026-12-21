@@ -47,21 +47,19 @@ beringia_share() { local s; s=$(_beringia_of "$1" BERINGIA_RUN_CARVE) && [ -n "$
 # beringia_instance_cpus N: instance N's Linux CPUs as FIRST:COUNT, as its run has them.
 beringia_instance_cpus() { echo "$(_beringia_of "$1" BERINGIA_RUN_LINUX_CPU):$(_beringia_of "$1" BERINGIA_RUN_NCPUS)"; }
 
-# The module names of the instances that have a module loaded, one "N MODULE" per line.
+# Active instance IDs discovered under /sys/class/beringia/inst<N>, one "N inst<N>" per line.
 beringia_loaded() {
-	local m _
-	while read -r m _; do
-		case $m in
-		beringia_host|beringia_xnu) echo "0 $m" ;;
-		beringia_host[1-9]) echo "${m#beringia_host} $m" ;;
-		beringia_xnu[1-9]) echo "${m#beringia_xnu} $m" ;;
-		esac
-	done < /proc/modules
+	local d n
+	for d in /sys/class/beringia/inst[0-9]*; do
+		[ -d "$d" ] || continue
+		n=${d##*/inst}
+		echo "$n inst$n"
+	done
 	return 0
 }
-# Whether this instance has a module loaded; whether another one has. (Not `beringia_loaded | grep -q`: under pipefail,
+# Whether this instance is active; whether another one is. (Not `beringia_loaded | grep -q`: under pipefail,
 # grep's early exit can end the function with SIGPIPE, and 141 would read as "no".)
-beringia_active() { local l; l=$(beringia_loaded); grep -q "^$bi " <<< "$l"; }
+beringia_active() { [ -d "/sys/class/beringia/inst$bi" ]; }
 beringia_others_active() { local l; l=$(beringia_loaded); grep -q -v -e "^$bi " -e '^$' <<< "$l"; }
 # BASE:SIZE,... as "START END" lines (bytes).
 beringia_ranges() {
@@ -70,34 +68,25 @@ beringia_ranges() {
 	for r in $1; do [ -n "$r" ] && echo "$((${r%%:*})) $((${r%%:*} + ${r#*:}))"; done
 	return 0
 }
-# beringia_check_others FIRST COUNT [CARVE]: refuse (die) when another loaded instance has one of the Linux CPUs
-# FIRST..FIRST+COUNT-1 (its loader's linux_cpu and ncpus) or memory in CARVE (its host module's carve=). The other
-# instances' CPUs are left in BERINGIA_OTHER_CPUS ("FIRST:COUNT" each). Callers hold the machine's boot lock, so no
-# other instance is between its two insmods.
+# beringia_check_others FIRST COUNT [CARVE]: record other active instances' Linux CPUs in BERINGIA_OTHER_CPUS
+# ("FIRST:COUNT" each). With dynamic multi-instance (ADR 0019), the host kernel module arbitrates CPU and memory pool
+# allocation atomically inside BERINGIA_CTL_CREATE.
 beringia_check_others() {
-	local first=$1 count=$2 carve=${3:-} i m c f n a1 a2 b1 b2 l
+	local first=$1 count=$2 d n f c
 	BERINGIA_OTHER_CPUS=()
-	l=$(beringia_loaded)
-	while read -r i m; do
-		[ -n "$i" ] && [ "$i" != "$bi" ] || continue
-		case $m in
-		beringia_host*)
-			[ -n "$carve" ] || continue
-			c=$(cat "/sys/module/$m/parameters/carve" 2>/dev/null || true)
-			while read -r a1 a2; do
-				while read -r b1 b2; do
-					[ "$a1" -ge "$b2" ] || [ "$b1" -ge "$a2" ] || die "instance $i ($m) holds memory this run" \
-						"needs ($c; this run: $carve): share the machine with BERINGIA_INSTANCE=0 and 1"
-				done < <(beringia_ranges "$c")
-			done < <(beringia_ranges "$carve") ;;
-		beringia_xnu*)
-			f=$(cat "/sys/module/$m/parameters/linux_cpu" 2>/dev/null || echo -1)
-			n=$(cat "/sys/module/$m/parameters/ncpus" 2>/dev/null || echo 0)
-			[ "$f" -ge $((first + count)) ] || [ $((f + n)) -le "$first" ] ||
-				die "instance $i ($m) runs on Linux CPUs $f-$((f + n - 1)); this run wants $first-$((first + count - 1))"
-			BERINGIA_OTHER_CPUS+=("$f:$n") ;;
-		esac
-	done <<< "$l"
+	for d in /sys/class/beringia/inst[0-9]*; do
+		[ -d "$d" ] || continue
+		n=${d##*/inst}
+		[ "$n" != "$bi" ] || continue
+		c=$(sed -n 's/.*ncpus=\([0-9]*\).*/\1/p' "$d/cpus" 2>/dev/null || echo 0)
+		f=$(sed -n 's/.*first_linux_cpu=\([0-9]*\).*/\1/p' "$d/cpus" 2>/dev/null || echo -1)
+		if [ "$c" -gt 0 ] && [ "$f" -ge 0 ]; then
+			if [ "$first" != "auto" ] && [ "$first" -lt $((f + c)) ] && [ $((first + count)) -gt "$f" ]; then
+				die "instance $n (inst$n) runs on Linux CPUs $f-$((f + c - 1)); this run wants $first-$((first + count - 1))"
+			fi
+			BERINGIA_OTHER_CPUS+=("$f:$c")
+		fi
+	done
 	return 0
 }
 # beringia_panicked [LOG]: whether this instance's run logged an XNU panic: the loader's "XNU PANIC" line
@@ -117,11 +106,14 @@ beringia_disk_id() {
 	p=$(realpath -e "$1" 2>/dev/null) || return 1
 	if [ -b "$p" ]; then stat -L -c 'b %t:%T' "$p"; else stat -L -c 'f %d:%i' "$p"; fi
 }
-# beringia_disk_in_use PATH: whether a loaded loader, of any instance, has that disk (its disk= parameter).
+# beringia_disk_in_use PATH: whether any active instance uses that disk (recorded in /run/beringia/<N>/disk).
 beringia_disk_in_use() {
-	local id p d
+	local id p d n
 	id=$(beringia_disk_id "$1") || return 1
-	for p in /sys/module/beringia_xnu*/parameters/disk; do
+	for d in /sys/class/beringia/inst[0-9]*; do
+		[ -d "$d" ] || continue
+		n=${d##*/inst}
+		p=/run/beringia/$n/disk
 		[ -r "$p" ] || continue
 		d=$(cat "$p" 2>/dev/null) || continue
 		[ -n "$d" ] && [ "$(beringia_disk_id "$d" 2>/dev/null)" = "$id" ] && return 0

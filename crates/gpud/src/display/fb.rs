@@ -44,12 +44,7 @@ impl FbSource {
         if off == Some(true) {
             return;
         }
-        let sfx = if instance > 0 {
-            instance.to_string()
-        } else {
-            String::new()
-        };
-        let geom = format!("/sys/class/misc/beringia-fb{sfx}/geometry");
+        let geom = format!("/sys/class/beringia/beringia{instance}-fb/geometry");
         let Ok(g) = std::fs::read_to_string(&geom) else { return };
         let w: Vec<&str> = g.split_whitespace().collect();
         let (Some(width), Some(height), Some(stride)) = (
@@ -62,7 +57,7 @@ impl FbSource {
         if w.get(3) != Some(&"xrgb8888") {
             return;
         }
-        let path = format!("/dev/beringia-fb{sfx}");
+        let path = format!("/dev/beringia/{instance}/fb");
         let c = CString::new(path.as_str()).unwrap_or_default();
         // SAFETY: open and a read-only shared mapping of the device
         unsafe {

@@ -1,57 +1,75 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! `beringia boot [SECONDS]`: build (unless BERINGIA_NO_BUILD=1), load and boot the hosted XNU, as root. XNU keeps
-//! running after this returns; `beringia stop --run` unloads it and disarms the watchdog. Moved from
-//! scripts/run/boot.sh (migration step 5), step for step; the settings are the configuration's (docs/usage.md):
-//! BERINGIA_CARVE (the memmap= reservations), BERINGIA_RAM, BERINGIA_BOOT_ARGS, BERINGIA_WIN_DIR (the run directory
-//! and the watchdog's marker), BERINGIA_WATCH_MINUTES, BERINGIA_FAILFAST and BERINGIA_STALL_SECS, BERINGIA_TRACE,
-//! BERINGIA_OSK_FILE, BERINGIA_FB, BERINGIA_GOLDEN, BERINGIA_DISK, BERINGIA_RAMDISK, BERINGIA_RUN_ID, BERINGIA_NOTE,
-//! BERINGIA_INSTANCE.
+//! `beringia boot [SECONDS]`: build (unless `BERINGIA_NO_BUILD=1`), ensure the resident `beringia_host.ko` +
+//! `beringia_xnu.ko` pair is loaded, and create + boot hosted XNU instance `N` via `/dev/beringia-ctl` (ADR 0019).
+//! XNU keeps running after this returns; `beringia stop --run` shuts down and destroys the instance and disarms the
+//! watchdog.
 //!
-//! One run per instance at a time: boot and stop serialize on the instance's run.lock, and a boot refuses to start
-//! while the modules of an earlier run of the instance are still loaded, or while another instance uses some of the
-//! same memory or CPUs. Every distribution of the WSL VM shares one kernel and its carve-outs but has its own /run, so
-//! with BERINGIA_WIN_DIR a run also holds the directory $BERINGIA_WIN_DIR/run.lock (instance 1: run1.lock), taken
-//! atomically with mkdir, from here until stop.
+//! One run per instance at a time: boot and stop serialize on the instance's `/run/beringia/<N>/run.lock`, and a boot
+//! refuses while instance `N` is already active (`/sys/class/beringia/inst<N>`). Every distribution of the WSL VM
+//! shares one kernel and its carve-outs but has its own `/run`, so with `BERINGIA_WIN_DIR` a run also holds
+//! `$BERINGIA_WIN_DIR/run[N].lock` until stop.
 use std::fs;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
+use beringia_abi::{beringia_ctl_create, BERINGIA_CPU_AUTO, BERINGIA_CREATE_F_HAVE_OSK};
 use beringia_core::rules;
 use beringia_core::Env;
 
 use super::common::{build_modules, install, log, num, owner, prep_mark, var};
+use super::ctl;
 use super::lock::{wait_secs, Flock, Taken, WinLock};
 use super::sys::Sys;
 use super::{disk, host_settings, machine};
 
-/// The devices the modules make, which a regular file at their path would shadow.
-const DEVICES: [&str; 6] = [
-    "beringia-gpu",
-    "beringia-fb",
-    "beringia-input",
-    "beringia-chan",
-    "beringia-fs",
-    "beringia-audio",
-];
+/// Per-instance char devices created under `/dev/beringia/<N>/`, which a stale regular file would shadow.
+const DEVICES: [&str; 6] = ["gpu", "fb", "input", "chan", "fs", "audio"];
 
-pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
+/// Optional CLI overrides for `beringia boot`.
+#[derive(Debug, Default, Clone)]
+pub struct BootOverrides {
+    pub cpus: Option<u32>,
+    pub linux_cpu: Option<u32>,
+    pub ram: Option<String>,
+    pub low_ram: Option<String>,
+}
+
+fn parse_fb(fb: &str) -> Result<(u32, u32), String> {
+    let (w, h) = fb
+        .split_once('x')
+        .or_else(|| fb.split_once('X'))
+        .ok_or_else(|| format!("BERINGIA_FB={fb}: want WxH"))?;
+    let w: u32 = w.trim().parse().map_err(|_| format!("BERINGIA_FB={fb}: bad width"))?;
+    let h: u32 = h.trim().parse().map_err(|_| format!("BERINGIA_FB={fb}: bad height"))?;
+    Ok((w, h))
+}
+
+fn read_osk_64(path: &str) -> Result<[u8; 64], String> {
+    let raw = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let trimmed = match raw.iter().rposition(|&b| b != b'\n' && b != b'\r') {
+        Some(end) => &raw[..=end],
+        None => &[],
+    };
+    if trimmed.len() != 64 {
+        return Err(format!("DSMOS key file {path} is {} bytes (want 64)", trimmed.len()));
+    }
+    let mut out = [0u8; 64];
+    out.copy_from_slice(trimmed);
+    Ok(out)
+}
+
+pub fn boot(env: &Env, sys: &Sys, secs: u64, ov: &BootOverrides) -> Result<(), String> {
     if !sys.is_root() {
         return Err("run as root (wsl -u root)".into());
     }
-    let carve = var(env, "BERINGIA_RUN_CARVE").to_string();
-    if var(env, "BERINGIA_CARVE").is_empty() && carve.is_empty() {
+    let carve = var(env, "BERINGIA_CARVE").to_string();
+    let pool_ram = var(env, "BERINGIA_RAM").to_string();
+    if carve.is_empty() && pool_ram.is_empty() && !machine::module_loaded(sys, "beringia_host") {
         return Err("set BERINGIA_CARVE to the memmap= reservations (docs/setup/wsl2.md)".into());
     }
-    if carve.is_empty() {
-        return Err(format!(
-            "BERINGIA_CARVE={} cannot be shared by {} instances: set BERINGIA_CARVE_0 and BERINGIA_CARVE_1 \
-             (docs/adr/0009-two-instances.md)",
-            var(env, "BERINGIA_CARVE"),
-            rules::INSTANCES
-        ));
-    }
+
     let bi: u32 = num(env, "bi", 0);
     let sfx = var(env, "BERINGIA_SFX");
     let state = var(env, "BERINGIA_STATE");
@@ -63,9 +81,7 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     if machine::active(sys, bi) {
         let win_run = var(env, "BERINGIA_WIN_RUN");
         return Err(format!(
-            "a run of instance {bi} is still active ({} or {} is loaded; {}end it with{} beringia stop --run)",
-            var(env, "BERINGIA_HOST_MOD"),
-            var(env, "BERINGIA_XNU_MOD"),
+            "a run of instance {bi} is still active (inst{bi} is active; {}end it with{} beringia stop --run)",
             if win_run.is_empty() {
                 String::new()
             } else {
@@ -78,6 +94,7 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
             }
         ));
     }
+
     let run_id = match var(env, "BERINGIA_RUN_ID") {
         "" => format!(
             "{}{}",
@@ -91,17 +108,61 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         id => id.to_string(),
     };
 
-    // another instance that runs must keep its memory and its CPUs: say so now (checked again under the boot lock)
-    let first: u32 = num(env, "BERINGIA_RUN_LINUX_CPU", 1);
-    let count: u32 = num(env, "BERINGIA_RUN_NCPUS", 1);
-    machine::check_others(sys, bi, first, count, &carve)?;
+    let first_cpu: u32 = match ov.linux_cpu {
+        Some(c) => c,
+        None => match var(env, "BERINGIA_RUN_LINUX_CPU") {
+            "" | "auto" => BERINGIA_CPU_AUTO,
+            s => s
+                .parse()
+                .map_err(|_| format!("BERINGIA_RUN_LINUX_CPU={s}: want a CPU number or 'auto'"))?,
+        },
+    };
+    let count: u32 = ov.cpus.unwrap_or_else(|| num(env, "BERINGIA_RUN_NCPUS", 1)).max(1);
+
+    let ram_spec = ov
+        .ram
+        .clone()
+        .or_else(|| {
+            let v = var(env, "BERINGIA_RUN_RAM");
+            (!v.is_empty()).then(|| v.to_string())
+        })
+        .unwrap_or_default();
+    let explicit_ram_bytes = if !ram_spec.is_empty() {
+        Some(
+            rules::parse_size_bytes(&ram_spec)
+                .ok_or_else(|| format!("invalid RAM size {ram_spec:?} (want e.g. 4G, 2048M)"))?,
+        )
+    } else {
+        None
+    };
+
+    let low_spec = ov
+        .low_ram
+        .clone()
+        .or_else(|| {
+            env.get(&format!("BERINGIA_LOW_RAM_{bi}"))
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            env.get("BERINGIA_INST_LOW_RAM")
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let explicit_low_bytes = if !low_spec.is_empty() {
+        Some(
+            rules::parse_size_bytes(&low_spec)
+                .ok_or_else(|| format!("invalid low RAM size {low_spec:?} (want e.g. 256M, 1G)"))?,
+        )
+    } else {
+        None
+    };
 
     // the lock across distributions, on the Windows side
     let win_dir = var(env, "BERINGIA_WIN_DIR").to_string();
     let mut xlock: Option<WinLock> = None;
     if !win_dir.is_empty() {
-        // it must really be the Windows side: an unmounted mount point is an empty local directory, where the evidence
-        // would not survive a reset of the VM and the watchdog would never see run/armed (BERINGIA_WIN_DIR_ANY=1: tests)
         let mut d = Path::new(&win_dir).to_path_buf();
         while !sys.path(&d).exists() && d != Path::new("/") {
             d = d.parent().unwrap_or(Path::new("/")).to_path_buf();
@@ -118,12 +179,12 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         fs::create_dir_all(sys.path(&win_dir)).map_err(|e| format!("{win_dir}: {e}"))?;
         let lockdir = var(env, "BERINGIA_WIN_LOCK").to_string();
         let boot_id = sys.value("/proc/sys/kernel/random/boot_id").unwrap_or_default();
-        let owner = format!(
+        let owner_text = format!(
             "distro={}\nrun_id={run_id}\ninstance={bi}\nboot_id={boot_id}\nstarted={}\n",
             machine::wsl_distro(sys),
             sys.text("date", ["-Is"]).unwrap_or_default()
         );
-        match WinLock::take(&sys.path(&lockdir), &boot_id, &owner).map_err(|e| format!("{lockdir}: {e}"))? {
+        match WinLock::take(&sys.path(&lockdir), &boot_id, &owner_text).map_err(|e| format!("{lockdir}: {e}"))? {
             Taken::Fresh(l) => xlock = Some(l),
             Taken::Stale(l, held) => {
                 log(&format!(
@@ -152,7 +213,7 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     if !Path::new(&img).is_file() {
         return Err(format!("no {img} (beringia xnu build)"));
     }
-    // per instance: another instance's boot may be installing its own kernel at the same time
+    // per instance firmware staging: another instance's boot may stage a different kernel concurrently
     let fw = format!("/lib/firmware/beringia{sfx}");
     fs::create_dir_all(sys.path(&fw)).map_err(|e| format!("{fw}: {e}"))?;
     install(Path::new(&img), &sys.path(format!("{fw}/kernel")))?;
@@ -176,13 +237,15 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         }
     }
     let osk = var(env, "BERINGIA_OSK_FILE").to_string();
-    if !osk.is_empty() && !Path::new(&osk).is_file() {
-        return Err(format!("no DSMOS key file at {osk}"));
-    }
-    // The booter of a Mac names the system's APFS volume group in /chosen, and XNU takes the root volume by it
-    // (native/linux/loader/boot.c). Ours reads it from the disk itself. A disk without one system volume in a volume
-    // group has none, and neither has a boot from a ramdisk: XNU then takes the root device from rd= in the boot
-    // arguments.
+    let osk_bytes = if !osk.is_empty() {
+        if !Path::new(&osk).is_file() {
+            return Err(format!("no DSMOS key file at {osk}"));
+        }
+        Some(read_osk_64(&osk)?)
+    } else {
+        None
+    };
+
     let mut boot_uuid = String::new();
     if !disk.is_empty() && ramdisk.is_empty() {
         use beringia_image::apfs;
@@ -195,7 +258,11 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         prep_mark("boot volume group");
     }
 
-    // the run directory (BERINGIA_RUNS_DIR): never reused, so one run's evidence is not overwritten by the next
+    let (fb_width, fb_height) = match env.get("BERINGIA_FB") {
+        Some(fb) if !fb.is_empty() => parse_fb(fb)?,
+        _ => (0, 0),
+    };
+
     let run_dir = format!("{}/{run_id}", var(env, "BERINGIA_RUNS_DIR"));
     fs::create_dir_all(sys.path(&run_dir)).map_err(|e| format!("{run_dir}: {e}"))?;
     if !win_dir.is_empty() {
@@ -213,7 +280,12 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         .unwrap_or_else(|| "unknown".into())
     };
     let none = |v: &str, what: &str| if v.is_empty() { what.to_string() } else { v.to_string() };
-    let fb = env.get("BERINGIA_FB");
+    let fb_str = env.get("BERINGIA_FB");
+    let first_str = if first_cpu == BERINGIA_CPU_AUTO {
+        "auto".to_string()
+    } else {
+        first_cpu.to_string()
+    };
     let mut meta = vec![
         format!("run_id={run_id}"),
         format!("date={}", sys.text("date", ["-Is"]).unwrap_or_default()),
@@ -230,16 +302,9 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
                 .next()
                 .unwrap_or("")
         ),
-        format!(
-            "instance={bi}{}",
-            if instance_set {
-                format!(" (of {})", rules::INSTANCES)
-            } else {
-                String::new()
-            }
-        ),
+        format!("instance={bi}"),
         format!("carve={carve}"),
-        format!("ram={}", none(var(env, "BERINGIA_RUN_RAM"), "<none>")),
+        format!("ram={}", none(&ram_spec, "<pool default>")),
         format!("boot_args={}", none(var(env, "BERINGIA_BOOT_ARGS"), "<loader default>")),
         format!("ramdisk={}", none(&ramdisk, "<none>")),
         format!("disk={}", none(&disk, "<none>")),
@@ -253,8 +318,8 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         "dsmos_key={}",
         if osk.is_empty() { "none" } else { "supplied" }
     ));
-    meta.push(format!("fb={}", fb.unwrap_or("<loader default>")));
-    meta.push(format!("linux_cpu={first}"));
+    meta.push(format!("fb={}", fb_str.unwrap_or("<loader default>")));
+    meta.push(format!("linux_cpu={first_str}"));
     meta.push(format!("ncpus={count}"));
     let meta_path = sys.path(format!("{run_dir}/meta.txt"));
     fs::write(&meta_path, meta.join("\n") + "\n").map_err(|e| format!("{}: {e}", meta_path.display()))?;
@@ -263,52 +328,47 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         eprintln!("note: BERINGIA_WIN_DIR is not set: the Windows-side watchdog is not armed");
     }
 
-    // From here to the insmods, one boot at a time on the whole machine, whatever the instance or the distribution:
-    // the check that no other instance has this run's CPUs or memory, the saved host settings, the kernel log, the
-    // VMBus channel moves. Two writes for the same VMBus channel at once can leave one writer waiting for good (run
-    // 20261201-221042).
+    // Serialize machine-wide boot steps (module loading, host settings, kernel log, VMBus channel moves, instance
+    // creation) across instances and WSL distributions.
     let mstate = var(env, "BERINGIA_MACHINE_STATE").to_string();
     let _ = fs::create_dir_all(sys.path(&mstate));
     let mut boot_lock = Flock::take(&sys.path(format!("{mstate}/boot.lock")), wait_secs())
         .map_err(|e| format!("{mstate}/boot.lock: {e}"))?
         .ok_or_else(|| format!("another boot holds {mstate}/boot.lock"))?;
-    let others_cpus = machine::check_others(sys, bi, first, count, &carve)?;
     let failfast = (var(env, "BERINGIA_FAILFAST") != "0").then(|| num(env, "BERINGIA_STALL_SECS", 20));
     host_settings::apply(sys, &mstate, failfast)?;
 
-    // The kernel log is the machine's: cleared only when no other instance is loaded and none is booting or stopping
-    // in this distribution (its run.lock is held).
+    // Clear the machine kernel log only when no other instance is active or booting/stopping.
     let mut clear = !machine::others_active(sys, bi);
-    for i in 0..rules::INSTANCES {
-        let l = sys.path(format!(
-            "/run/beringia{}/run.lock",
-            if i == 0 { String::new() } else { i.to_string() }
-        ));
-        if i != bi && l.exists() && !Flock::free(&l) {
-            clear = false;
+    if clear {
+        if let Ok(rd) = fs::read_dir(sys.path("/run/beringia")) {
+            for e in rd.flatten() {
+                let name = e.file_name();
+                if let Some(i) = name.to_str().and_then(|s| s.parse::<u32>().ok()) {
+                    let l = e.path().join("run.lock");
+                    if i != bi && l.exists() && !Flock::free(&l) {
+                        clear = false;
+                        break;
+                    }
+                }
+            }
         }
     }
     if clear {
         sys.quiet("dmesg", ["-C"]);
     }
-    // a marker in the kernel log: the host-side console log holds the whole VM's history (the watchdog copies only this
-    // run's part), and experiment cuts this run's part out of it from here (console-run.log)
     let prefix = var(env, "BERINGIA_LOG_PREFIX");
     let _ = sys.write("/dev/kmsg", &format!("{prefix} run {run_id} begins\n"));
     let _ = fs::write(sys.path(&trace), "");
 
-    // arm the watchdog just before the risky part (stop removes it); at the end of the armed period the watchdog
-    // runs stop_script itself. Only where there is one: BERINGIA_WIN_RUN comes with BERINGIA_WIN_DIR.
     let win_run = var(env, "BERINGIA_WIN_RUN").to_string();
     let mut arm = String::new();
     if !win_run.is_empty() {
         let _ = fs::create_dir_all(sys.path(&win_run));
         arm = format!("{win_run}/armed");
         let now: u64 = sys.text("date", ["+%s"]).and_then(|s| s.parse().ok()).unwrap_or(0);
-        // the watchdog runs it with `wsl -u root -e`, from a Windows directory: this program, as it booted the run, told
-        // which tree it is (a program in a build root outside the tree would otherwise find no local.env)
         let stop = format!(
-            "env BERINGIA_ROOT={} {} stop --run",
+            "env BERINGIA_ROOT={} {} -i {bi} stop --run",
             env.root().display(),
             std::env::current_exe().map_err(|e| e.to_string())?.display()
         );
@@ -326,32 +386,36 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
         let _ = fs::write(sys.path(format!("{win_run}/last")), format!("{run_dir}\n"));
     }
 
-    // If loading fails, do not leave a dead run armed for the watchdog to act on later, nor the fail-fast settings on;
-    // unload only what this loaded (a module of that name may be another distribution's run).
-    let mut loaded = (false, false);
-    let r = load(
+    let mut loaded_now = (false, false);
+    let r = load_and_create(
         env,
         sys,
-        &mut loaded,
+        &mut loaded_now,
         &run_dir,
         bi,
-        first,
+        instance_set,
+        first_cpu,
         count,
-        &carve,
-        &others_cpus,
+        explicit_ram_bytes,
+        explicit_low_bytes,
+        fb_width,
+        fb_height,
         &fw,
         &disk,
         &ramdisk,
-        &osk,
+        osk_bytes,
         &boot_uuid,
         &trace,
     );
     if let Err(e) = r {
-        if loaded.1 {
-            sys.quiet("rmmod", [var(env, "BERINGIA_XNU_MOD")]);
-        }
-        if loaded.0 {
-            sys.quiet("rmmod", [var(env, "BERINGIA_HOST_MOD")]);
+        // Only unload resident modules if THIS boot loaded them and no other instances exist.
+        if !machine::others_active(sys, bi) {
+            if loaded_now.1 {
+                sys.quiet("rmmod", ["beringia_xnu"]);
+            }
+            if loaded_now.0 {
+                sys.quiet("rmmod", ["beringia_host"]);
+            }
         }
         if !arm.is_empty() && sys.exists(&arm) {
             let _ = fs::rename(sys.path(&arm), sys.path(format!("{run_dir}/armed.load-failed")));
@@ -361,17 +425,34 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
             l.release();
         }
         eprintln!("error: {e}");
-        return Err("loading the modules failed; watchdog disarmed".into());
+        return Err("creating the instance failed; watchdog disarmed".into());
     }
+
+    // Record the disk path in the instance's state dir so `machine::disk_in_use` protects it while active.
+    if !disk.is_empty() {
+        let _ = fs::write(sys.path(format!("{state}/disk")), format!("{disk}\n"));
+    } else {
+        let _ = fs::remove_file(sys.path(format!("{state}/disk")));
+    }
+
     if let Some(mut l) = xlock.take() {
         l.keep(); // the run holds it until stop
     }
-    run_lock.release(); // the loaded modules now mark the run as active; stop may take the lock
-    boot_lock.release(); // and another instance's boot may go on: both modules are in, with their parameters
+    run_lock.release();
+    boot_lock.release();
 
     sleep(Duration::from_secs(secs));
     let dmesg = sys.text("dmesg", [] as [&str; 0]).unwrap_or_default();
-    let keys = [prefix, "BUG:", "Oops:", "RIP:", "WARNING:", "rcu:", "watchdog:"];
+    let keys = [
+        prefix,
+        "beringia:",
+        "BUG:",
+        "Oops:",
+        "RIP:",
+        "WARNING:",
+        "rcu:",
+        "watchdog:",
+    ];
     let lines: Vec<&str> = dmesg
         .lines()
         .filter(|l| keys.iter().any(|k| !k.is_empty() && l.contains(k)))
@@ -392,41 +473,9 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// The risky part: VMBus channels off the hosted CPUs, the modules in.
-#[allow(clippy::too_many_arguments)]
-fn load(
-    env: &Env,
-    sys: &Sys,
-    loaded: &mut (bool, bool),
-    run_dir: &str,
-    bi: u32,
-    first: u32,
-    count: u32,
-    carve: &str,
-    others_cpus: &[(u32, u32)],
-    fw: &str,
-    disk: &str,
-    ramdisk: &str,
-    osk: &str,
-    boot_uuid: &str,
-    trace: &str,
-) -> Result<(), String> {
-    let _ = bi;
-    // Keep Hyper-V's VMBus channels off the CPUs XNU will run on: with 4 hosted CPUs on Linux CPUs 1-4, where Hyper-V
-    // had bound four of netvsc's channels, eth0 received nothing for the whole run (2026-12-01); a hosted CPU runs the
-    // softirqs its channels' interrupts raise only between its stretches in XNU. A channel that cannot be moved is left
-    // alone. Off the CPUs of every instance that runs, and with BERINGIA_INSTANCE off both instances' CPUs.
-    let mut hosted: Vec<(u32, u32)> = vec![(first, count)];
-    hosted.extend_from_slice(others_cpus);
-    if !var(env, "BERINGIA_INSTANCE").is_empty() {
-        let ncpus: u64 = num(env, "BERINGIA_NCPUS", 1);
-        for i in 0..rules::INSTANCES as u64 {
-            let own = |n: &str| env.get(&format!("{n}_{i}")).filter(|v| !v.is_empty());
-            let (f, c) = rules::instance_cpus(i, ncpus, own("BERINGIA_LINUX_CPU"), own("BERINGIA_NCPUS"));
-            hosted.push((f.parse().unwrap_or(0), c.parse().unwrap_or(0)));
-        }
-    }
-    let is_hosted = |c: u32| hosted.iter().any(|&(f, n)| c >= f && c < f + n);
+/// Move Hyper-V VMBus channels off every Linux CPU claimed by any active instance.
+fn move_vmbus_channels(sys: &Sys, run_dir: &str, hosted_cpus: &[u32]) {
+    let is_hosted = |c: u32| hosted_cpus.contains(&c);
     // SAFETY: sysconf has no preconditions.
     let all = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_CONF) }.max(1) as u32;
     let spares: Vec<u32> = (0..all).filter(|&c| !is_hosted(c)).collect();
@@ -473,94 +522,153 @@ fn load(
     let mut m = fs::read_to_string(&meta).unwrap_or_default();
     m.push_str(&format!("vmbus_moved={}\n", moves.join(" ")));
     let _ = fs::write(&meta, m);
-    prep_mark("lock, host settings, watchdog, VMBus channels");
+}
 
-    // A regular file left at a device path (an injector's "wb" open while the module was not loaded) shadows the
-    // misc device devtmpfs would create: every write goes to the file and the run looks deaf (2026-12-04).
-    let sfx = var(env, "BERINGIA_SFX");
+#[allow(clippy::too_many_arguments)]
+fn load_and_create(
+    env: &Env,
+    sys: &Sys,
+    loaded_now: &mut (bool, bool),
+    run_dir: &str,
+    bi: u32,
+    instance_set: bool,
+    first_cpu: u32,
+    count: u32,
+    explicit_ram_bytes: Option<u64>,
+    explicit_low_bytes: Option<u64>,
+    fb_width: u32,
+    fb_height: u32,
+    fw: &str,
+    disk: &str,
+    ramdisk: &str,
+    osk_bytes: Option<[u8; 64]>,
+    boot_uuid: &str,
+    trace: &str,
+) -> Result<(), String> {
+    // 1. Ensure resident beringia_host.ko and beringia_xnu.ko are loaded.
+    *loaded_now = ctl::ensure_loaded(env, sys)?;
+    prep_mark("resident host and loader modules ready");
+
+    // 2. Clean up any stale non-char-device files shadowing `/dev/beringia/<bi>/*`.
     for d in DEVICES {
-        let p = sys.path(format!("/dev/{d}{sfx}"));
+        let p = sys.path(format!("/dev/beringia/{bi}/{d}"));
         if let Ok(m) = fs::symlink_metadata(&p) {
             if !m.file_type().is_char_device() {
-                println!("removing stale non-device /dev/{d}{sfx}");
+                println!("removing stale non-device /dev/beringia/{bi}/{d}");
                 let _ = fs::remove_file(&p);
             }
         }
     }
 
-    // linux_cpu=/ncpus=: the placement the loader gets below, so beringia_host can create every AP thread at load
-    // instead of inside the guest's CPU_START (whose 10 s poll a busy host can miss: native/linux/host/cpu.c).
-    let host_ko = env
-        .root()
-        .join(format!("native/linux/host/{}.ko", var(env, "BERINGIA_HOST_MOD")));
-    let mut args = vec![
-        format!("carve={carve}"),
-        format!("linux_cpu={first}"),
-        format!("ncpus={count}"),
-    ];
-    if !var(env, "BERINGIA_RUN_RAM").is_empty() {
-        args.push(format!("ram={}", var(env, "BERINGIA_RUN_RAM")));
+    // 3. Determine per-instance RAM allocation from pool if not explicitly requested.
+    let (ram_bytes, low_bytes) = match (explicit_ram_bytes, explicit_low_bytes) {
+        (Some(r), Some(l)) => (r, l),
+        (Some(r), None) => (r, 0),
+        (None, Some(l)) => (0, l),
+        (None, None) => {
+            if !instance_set {
+                // Single-instance default: take the entire remaining RAM pool.
+                (0, 0)
+            } else {
+                // Multi-instance without explicit --ram/BERINGIA_RAM_N: default to half the pool so 2 instances
+                // fit cleanly without extra flags (matching ADR 0009 ergonomics while allowing N instances with --ram).
+                if let Ok(inf) = ctl::info(sys) {
+                    let total = inf.total_low_bytes + inf.total_high_bytes;
+                    let free = inf.free_low_bytes + inf.free_high_bytes;
+                    let half = (total / 2) & !0x1f_ffff;
+                    let want = half.min(free & !0x1f_ffff);
+                    let low = (256u64 << 20).min(inf.free_low_bytes & !0x1f_ffff);
+                    (want, low)
+                } else {
+                    (0, 0)
+                }
+            }
+        }
+    };
+
+    // 4. Move VMBus channels off predicted hosted CPUs BEFORE creating the instance (and refine after).
+    let mut predicted = machine::all_hosted_cpus(sys);
+    if first_cpu != BERINGIA_CPU_AUTO {
+        predicted.extend(first_cpu..first_cpu + count);
+    } else {
+        // Predict the first `count` free CPUs starting from 1.
+        let mut c = 1u32;
+        let mut added = 0u32;
+        while added < count && c < 64 {
+            if !predicted.contains(&c) {
+                predicted.push(c);
+                added += 1;
+            }
+            c += 1;
+        }
+    }
+    predicted.sort_unstable();
+    predicted.dedup();
+    move_vmbus_channels(sys, run_dir, &predicted);
+    prep_mark("lock, host settings, watchdog, VMBus channels");
+
+    // 5. Build and submit BERINGIA_CTL_CREATE ioctl.
+    let mut req = beringia_ctl_create {
+        id: bi,
+        flags: 0,
+        ncpus: count,
+        first_linux_cpu: first_cpu,
+        fb_width,
+        fb_height,
+        ram_bytes,
+        low_bytes,
+        ..Default::default()
+    };
+    ctl::copy_cstr(&mut req.kernel, &format!("{fw}/kernel"), "kernel")?;
+    if !disk.is_empty() {
+        ctl::copy_cstr(&mut req.disk, disk, "disk")?;
+    }
+    if !ramdisk.is_empty() {
+        ctl::copy_cstr(&mut req.ramdisk, &format!("{fw}/ramdisk"), "ramdisk")?;
     }
     if !trace.is_empty() {
-        args.push(format!("trace={trace}"));
+        ctl::copy_cstr(&mut req.trace, trace, "trace")?;
     }
-    insmod(sys, &host_ko, &args)?;
-    loaded.0 = true;
-    prep_mark("host module (insmod)");
-    // The devices of the console channel, the remote Metal rings, BeringiaFS's server end and the sound (0600), and
-    // the input (0660), are the tree owner's too: beringia, beringia-gpud, beringia-fsd and beringia-audiod run as
-    // that user, without sudo.
+    if !var(env, "BERINGIA_BOOT_ARGS").is_empty() {
+        ctl::copy_cstr(&mut req.boot_args, var(env, "BERINGIA_BOOT_ARGS"), "boot_args")?;
+    }
+    if !boot_uuid.is_empty() {
+        ctl::copy_cstr(&mut req.boot_uuid, boot_uuid, "boot_uuid")?;
+    }
+    if let Some(mut key) = osk_bytes {
+        req.flags |= BERINGIA_CREATE_F_HAVE_OSK;
+        for (d, &b) in req.osk.iter_mut().zip(key.iter()) {
+            *d = b as libc::c_char;
+        }
+        key.fill(0);
+    }
+
+    let create_res = ctl::create(sys, &mut req);
+    // Always wipe the OSK buffer on the stack before returning.
+    req.osk.fill(0);
+    let assigned_id = create_res?;
+    prep_mark("instance created via /dev/beringia-ctl: XNU starts");
+
+    // 6. Grant the tree owner access to `/dev/beringia/<id>/{chan,gpu,fs,audio,input}` and mux dir.
     let (uid, gid, _) = owner(env);
-    for v in [
-        "BERINGIA_CHAN_DEV",
-        "BERINGIA_GPU_DEV",
-        "BERINGIA_FS_DEV",
-        "BERINGIA_AUDIO_DEV",
-        "BERINGIA_INPUT_DEV",
-    ] {
-        let p = sys.path(var(env, v));
+    for kind in ["chan", "gpu", "fs", "audio", "input"] {
+        let p = sys.path(format!("/dev/beringia/{assigned_id}/{kind}"));
         if fs::metadata(&p).is_ok_and(|m| m.file_type().is_char_device()) {
             let _ = std::os::unix::fs::chown(&p, Some(uid), None);
         }
     }
-    // that user's multiplexer keeps its socket in a directory of the user's in this instance's state directory,
-    // which only root can make: without it a session without XDG_RUNTIME_DIR cannot use the channel
     if uid != 0 {
         let d = sys.path(format!("{}/mux-{uid}", var(env, "BERINGIA_STATE")));
         let _ = fs::create_dir_all(&d);
         let _ = std::os::unix::fs::chown(&d, Some(uid), Some(gid));
         let _ = fs::set_permissions(&d, fs::Permissions::from_mode(0o700));
     }
-    let xnu_ko = env
-        .root()
-        .join(format!("native/linux/loader/{}.ko", var(env, "BERINGIA_XNU_MOD")));
-    let mut args = vec![
-        format!("kernel={fw}/kernel"),
-        format!("linux_cpu={first}"),
-        format!("ncpus={count}"),
-    ];
-    if !ramdisk.is_empty() {
-        args.push(format!("ramdisk={fw}/ramdisk"));
+
+    // Refine VMBus placement if kernel auto-selected different CPUs than predicted.
+    let actual = machine::all_hosted_cpus(sys);
+    if actual != predicted {
+        move_vmbus_channels(sys, run_dir, &actual);
     }
-    if !disk.is_empty() {
-        args.push(format!("disk={disk}"));
-    }
-    if !osk.is_empty() {
-        args.push(format!("osk={osk}"));
-    }
-    if let Some(fb) = env.get("BERINGIA_FB") {
-        args.push(format!("fb={fb}"));
-    }
-    if !boot_uuid.is_empty() {
-        args.push(format!("boot_uuid={boot_uuid}"));
-    }
-    // module parameters are split at spaces unless the value is in double quotes, which must reach the kernel
-    if !var(env, "BERINGIA_BOOT_ARGS").is_empty() {
-        args.push(format!("boot_args=\"{}\"", var(env, "BERINGIA_BOOT_ARGS")));
-    }
-    insmod(sys, &xnu_ko, &args)?;
-    loaded.1 = true;
-    prep_mark("loader module (insmod): XNU starts");
     Ok(())
 }
 
@@ -570,18 +678,4 @@ fn writable(p: &Path) -> bool {
     };
     // SAFETY: a NUL-terminated path.
     unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
-}
-
-fn insmod(sys: &Sys, ko: &Path, args: &[String]) -> Result<(), String> {
-    let ok = sys
-        .tool("insmod")
-        .arg(ko)
-        .args(args)
-        .status()
-        .is_ok_and(|s| s.success());
-    if ok {
-        Ok(())
-    } else {
-        Err(format!("insmod {} failed", ko.display()))
-    }
 }

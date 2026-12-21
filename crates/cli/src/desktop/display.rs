@@ -170,23 +170,17 @@ fn owner_of(p: &Path) -> String {
     text(Command::new("stat").args(["-c", "%U"]).arg(p)).unwrap_or_default()
 }
 
-/// The Linux CPUs no hosted CPU of the run runs on, as taskset takes them, and the hosted ones ("first-last").
-fn other_cpus(xnu: &str) -> Option<(String, String)> {
-    let read = |p: &str| {
-        std::fs::read_to_string(format!("/sys/module/{xnu}/parameters/{p}"))
-            .ok()?
-            .trim()
-            .parse::<u32>()
-            .ok()
-    };
-    let (first, count) = (read("linux_cpu")?, read("ncpus")?);
+/// The Linux CPUs no hosted CPU of instance `inst` runs on, as taskset takes them, and the hosted ones ("1,2,...").
+fn other_cpus(inst: u32) -> Option<(String, String)> {
+    let raw = std::fs::read_to_string(format!("/sys/class/beringia/inst{inst}/cpus")).ok()?;
+    let hosted = crate::run::machine::parse_cpus_attr(&raw);
+    if hosted.is_empty() {
+        return None;
+    }
     let n: u32 = text(&mut Command::new("nproc"))?.parse().ok()?;
-    let last = first + count.max(1) - 1;
-    let others: Vec<String> = (0..n)
-        .filter(|c| *c < first || *c > last)
-        .map(|c| c.to_string())
-        .collect();
-    Some((others.join(","), format!("{first}-{last}")))
+    let others: Vec<String> = (0..n).filter(|c| !hosted.contains(c)).map(|c| c.to_string()).collect();
+    let hosted_s: Vec<String> = hosted.iter().map(u32::to_string).collect();
+    Some((others.join(","), hosted_s.join(",")))
 }
 
 /// The tree's owner, as gpud and audiod run.
@@ -220,13 +214,13 @@ impl Owner {
     }
 }
 
-fn module_loaded(xnu: &str) -> bool {
-    Path::new(&format!("/sys/module/{xnu}")).is_dir()
+fn instance_active(inst: u32) -> bool {
+    Path::new(&format!("/sys/class/beringia/inst{inst}")).is_dir()
 }
 
-/// The run's device is there, its module loaded, and the device the owner's.
-fn device_ready(dev: &str, xnu: &str, owner: &str) -> bool {
-    Path::new(dev).exists() && module_loaded(xnu) && owner_of(Path::new(dev)) == owner
+/// The run's device is there, its instance active, and the device the owner's.
+fn device_ready(dev: &str, inst: u32, owner: &str) -> bool {
+    Path::new(dev).exists() && instance_active(inst) && owner_of(Path::new(dev)) == owner
 }
 
 /// Note a process the side started in `state`/side.pids, as `name pid start-time`: what `beringia stop --run` ends when
@@ -410,7 +404,6 @@ impl Side {
             );
         }
         let inst = side.paths.instance;
-        let xnu = var(env, "BERINGIA_XNU_MOD").to_string();
         // gpud
         {
             let (stop, slot, log) = (
@@ -418,17 +411,17 @@ impl Side {
                 side.gpud.clone(),
                 dir.join(format!("gpud-{tag}.log")),
             );
-            let (dev, xnu, who) = (var(env, "BERINGIA_GPU_DEV").to_string(), xnu.clone(), who.clone());
+            let (dev, who) = (var(env, "BERINGIA_GPU_DEV").to_string(), who.clone());
             let (gpud, dzn) = (side.paths.gpud.clone(), side.paths.dzn.clone());
             let state = side.state.clone();
             side.waiters.push(std::thread::spawn(move || {
-                if !wait_for(&stop, || device_ready(&dev, &xnu, &who.name)) && !module_loaded(&xnu) {
+                if !wait_for(&stop, || device_ready(&dev, inst, &who.name)) && !instance_active(inst) {
                     if !stop.load(Ordering::SeqCst) {
                         note(&log, "gpud: no run to serve");
                     }
                     return;
                 }
-                let Some((others, hosted)) = other_cpus(&xnu) else {
+                let Some((others, hosted)) = other_cpus(inst) else {
                     return;
                 };
                 note(
@@ -451,7 +444,7 @@ impl Side {
                 side.audiod.clone(),
                 dir.join(format!("audiod-{tag}.log")),
             );
-            let (dev, xnu, who) = (var(env, "BERINGIA_AUDIO_DEV").to_string(), xnu.clone(), who.clone());
+            let (dev, who) = (var(env, "BERINGIA_AUDIO_DEV").to_string(), who.clone());
             let audiod = side.paths.audiod.clone();
             let state = side.state.clone();
             side.waiters.push(std::thread::spawn(move || {
@@ -460,13 +453,13 @@ impl Side {
                     note(&log, "audiod: not built, no sound (cargo xtask build --release)");
                     return;
                 }
-                if !wait_for(&stop, || device_ready(&dev, &xnu, &who.name)) && !module_loaded(&xnu) {
+                if !wait_for(&stop, || device_ready(&dev, inst, &who.name)) && !instance_active(inst) {
                     if !stop.load(Ordering::SeqCst) {
                         note(&log, "audiod: no run to play");
                     }
                     return;
                 }
-                let Some((others, _)) = other_cpus(&xnu) else { return };
+                let Some((others, _)) = other_cpus(inst) else { return };
                 let mut c = who.command(&others, &audiod, &[]);
                 c.args([
                     "--instance",

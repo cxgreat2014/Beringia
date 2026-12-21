@@ -579,7 +579,6 @@ pub fn run(a: &Args, env: &Env, sys: &Sys) -> Result<ExitCode, String> {
 
     let (mut runs, mut secs_all) = (Vec::new(), Vec::new());
     let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
-    let xnu_mod = var(env, "BERINGIA_XNU_MOD").to_string();
     let tmp_s = tmp.display().to_string();
     let mut n = 0u32;
     let mut last_settle: String;
@@ -645,7 +644,7 @@ pub fn run(a: &Args, env: &Env, sys: &Sys) -> Result<ExitCode, String> {
                 w.say("XNU panicked");
                 break secs;
             }
-            if !sys.exists(format!("/sys/module/{xnu_mod}")) {
+            if !machine::active(sys, crate::run::common::num(env, "bi", 0)) {
                 w.say("the run ended by itself");
                 break secs;
             }

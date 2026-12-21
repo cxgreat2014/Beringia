@@ -36,9 +36,8 @@ perf() {
 	"$here/fbperf.sh" "$mode" "${nf[@]}" "$@" || echo "chrome-set: fbperf $mode $* failed; going on" >&2
 }
 inj() { "$BERINGIA_CLI" input "$@"; }
-# instance N's devices and run (docs/adr/0009-two-instances.md); fbperf.sh and beringia input take BERINGIA_INSTANCE too
-sfx=${BERINGIA_INSTANCE:-0}; sfx=${sfx#0}
-read -r W H _ _ < "/sys/class/misc/beringia-fb$sfx/geometry"
+# instance N's devices and run (docs/adr/0019-dynamic-multi-instance.md); fbperf.sh and beringia input take BERINGIA_INSTANCE too
+read -r W H _ _ < "$BERINGIA_FB_GEOMETRY"
 at() { awk -v x="$1" -v y="$2" -v w="$W" -v h="$H" 'BEGIN { printf "%.5f %.5f", x / w, y / h }'; }
 # two desktop points right of the window (x 22..1222), below the notifications and above the Dock
 ax=$((W * 5 / 6)) ay=$((H / 2)) bx=$((W * 5 / 6 + 60)) by=$((H / 2 + 80))

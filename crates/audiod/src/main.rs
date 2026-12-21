@@ -218,16 +218,14 @@ fn main() {
         }
         i += 2;
     }
-    if instance < 0 || !(10..=300).contains(&latency) || (listen_unix.is_some() && vsock >= 0) || vsock > 0xffff_ffff {
+    if !(0..beringia_abi::BERINGIA_MAX_INSTANCES as i64).contains(&instance)
+        || !(10..=300).contains(&latency)
+        || (listen_unix.is_some() && vsock >= 0)
+        || vsock > 0xffff_ffff
+    {
         usage();
     }
-    let device = device.unwrap_or_else(|| {
-        if instance != 0 {
-            format!("/dev/beringia-audio{instance}")
-        } else {
-            "/dev/beringia-audio".into()
-        }
-    });
+    let device = device.unwrap_or_else(|| format!("/dev/beringia/{instance}/audio"));
     let keep = ms_bytes(latency as u32);
 
     // SAFETY: handlers that only store to an atomic; SIGPIPE ignored (sends use MSG_NOSIGNAL too)
