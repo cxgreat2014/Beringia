@@ -23,7 +23,7 @@ pub const BINDINGS: [Binding; 4] = [
         name: "abi",
         output: "crates/abi/src/generated.rs",
         include: "native/include",
-        headers: &["beringia/abi.h", "beringia/bfs.h", "beringia/chan.h"],
+        headers: &["beringia/abi.h", "beringia/bfs.h", "beringia/chan.h", "beringia/ctl.h"],
         uses: None,
     },
     Binding {

@@ -20,3 +20,16 @@ fn structs_have_the_c_layout() {
     let _ = s;
     assert!(core::mem::size_of::<beringia_cpu_shared>() > 0);
 }
+
+#[test]
+fn ctl_structs_and_ioctls_fit_linux_abi() {
+    assert_eq!(BERINGIA_CTL_VERSION, 1);
+    assert_eq!(BERINGIA_MAX_INSTANCES, 64);
+    assert_eq!(core::mem::size_of::<beringia_ctl_info>(), 64);
+    assert_eq!(core::mem::size_of::<beringia_ctl_status>(), 72);
+    // All ioctl payloads must fit in Linux's 14-bit _IOC_SIZE field (< 16384 bytes).
+    assert!(core::mem::size_of::<beringia_ctl_create>() < 16384);
+    assert!(core::mem::size_of::<beringia_ctl_list>() < 16384);
+    assert_ne!(BERINGIA_CTL_INFO, BERINGIA_CTL_CREATE);
+    assert_ne!(BERINGIA_CTL_CREATE, BERINGIA_CTL_DESTROY);
+}

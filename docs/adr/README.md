@@ -14,7 +14,7 @@ One file per decision that had a real alternative. Format: context, decision, co
 | [0006](0006-target-macos-26-25A353.md) | Target macOS 26.0 (25A353) and xnu-12377.1.9 | accepted |
 | [0007](0007-ram-from-cma.md) | Only the kernel's range is reserved; the rest of XNU's RAM is taken from Linux per run (CMA, `alloc_contig_pages`) | proposed |
 | [0008](0008-remote-metal-device.md) | A remote Metal device: each process's `xnu_m2v.h` calls go through a shared ring to a Linux daemon on Mesa dzn (`/dev/dxg`) | proposed |
-| [0009](0009-two-instances.md) | Two hosted instances at once: one pair of modules per instance, the reservation shared out, a snapshot disk per run | accepted |
+| [0009](0009-two-instances.md) | Two hosted instances at once: one pair of modules per instance, the reservation shared out, a snapshot disk per run | superseded by 0019 |
 | [0010](0010-host-filesystem.md) | Windows drives as `/Volumes/C`, `/Volumes/D`: a vnode-ops file system kext whose requests (FUSE messages on an ADR 0008-style ring, calls 44-46) a Linux user-space server carries out on drvfs | accepted |
 | [0011](0011-apfs-container-image.md) | The system image as an APFS container with a volume group (System, Data, Preboot, VM), built by a script from the OTA; the System volume booted unsealed | proposed |
 | [0012](0012-trees-branches-and-run-locations.md) | Which trees and branches are current (gpu-main on work-144hz, main integrates, gpu12 frozen), where builds and runs live, and who owns which status document | accepted |
@@ -24,3 +24,4 @@ One file per decision that had a real alternative. Format: context, decision, co
 | [0016](0016-macos-26-5-1.md) | macOS 26.5.1 (25F80) is the guest: XNU 12377.121.6 with the hosted series, the golden image in the native layout (the cryptexes in Preboot, grafted at boot), built from the full update package | accepted |
 | [0017](0017-beringia-exe.md) | beringia.exe, the control panel: asks `beringia` in WSL, keeps Windows' side (VHDX, `.wslconfig`, downloads) its own, follows the design canvas | accepted |
 | [0018](0018-the-user-sets-macos-up.md) | The user sets macOS up: a new install has no account, macOS's own Setup Assistant runs at the first start on the user's own system disk; the ready-made account stays as a mode | accepted |
+| [0019](0019-dynamic-multi-instance.md) | Dynamic multi-instance architecture: single `beringia_host.ko` + `beringia_xnu.ko` managing N instances via `/dev/beringia-ctl`, `/dev/beringia/<N>/*`, central RAM/CPU pool, and expanded XNU `NKPT` | accepted |
