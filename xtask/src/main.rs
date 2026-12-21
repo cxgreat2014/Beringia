@@ -44,25 +44,41 @@ use std::env;
 use std::path::PathBuf;
 use std::process::{exit, Command};
 
-const USAGE: &str = "usage: cargo xtask build [cargo build arguments] | cargo xtask install | \
-cargo xtask bindings [--check] | cargo xtask icons [--check] | cargo xtask docs | \
-cargo xtask docs evidence [--runs DIR]... [--repo DIR] [--protect-list] FILE... | \
-cargo xtask docs route-c [--repo DIR] [--gpud-dir DIR] [--windows-dir DIR] [--skip-probes] | \
-cargo xtask route-c-e2e [--out DIR] [--list] [--real] [--soak SECONDS] [--self-test] [--skip-build] | \
-cargo xtask runs archive --runs DIR --dest DIR [OPTIONS] [ID]... | \
-cargo xtask tree-inventory --canonical REPO TREE... | cargo xtask clean --work DIR [OPTIONS] | \
-cargo xtask artifacts [--list | --gate NAME | --order NAME...] [--json] | \
-cargo xtask artifacts build [NAME...] [--gate NAME | --names a,b] [--dry-run] | \
-cargo xtask artifacts check (--gate NAME | --need a,b | --all) [--json] | \
-cargo xtask artifacts manifest write|check NAME | cargo xtask artifacts provenance | \
-cargo xtask gpud | cargo xtask windows | cargo xtask test-windows | cargo xtask macos [NAME...] | cargo xtask metal [STEP...] | cargo xtask ioaf2-aux [--out DIR] | cargo xtask release --version VER [--kernel KVER] \
-[--out DIR] | cargo xtask release --check PACKAGE";
+const USAGE: &str = "\
+usage: cargo xtask <task> [args...]
+
+Daily development:
+  build [CARGO_ARGS...]             build beringia & beringia-viewer into $BERINGIA_BUILD/target
+  install                           link beringia & beringia-viewer into /usr/local/bin
+  check [--offline]                 run all local CI checks (fmt, clippy, test, bindings, docs, spdx, shellcheck)
+  bindings [--check]                regenerate or verify C <-> Rust FFI bindings
+  icons [--check]                   render or verify crates/icon ICO/PNG assets
+  docs                              verify Markdown links, anchors, and absence of machine paths
+
+Cross-builds & subsystem builds:
+  gpud                              build beringia-gpud, loopback client, and C test harnesses
+  windows                           cross-build Windows binaries and beringia-relay
+  test-windows                      run crates/windows tests on Windows via WSL interop
+  macos [NAME...]                   cross-build macOS guest binaries and BeringiaAudio.driver
+  metal [STEP...]                   cross-build XnuCpuMetal.bundle and its dependencies
+  ioaf2-aux [--out DIR]             regenerate BeringiaFramebuffer IOAF2 aux tables from KDK
+
+Artifacts, gates & maintenance:
+  artifacts [subcommand...]         list, build, check manifests, or print gate provenance
+  release --version VER [...]       build or verify a runtime release package
+  docs evidence [OPTIONS] FILE...   verify run IDs, commits, and paths cited in docs
+  docs route-c [OPTIONS]            verify Route C acceptance docs against the tree
+  route-c-e2e [OPTIONS]             run local Route C stage suites or print real-gate checklists
+  runs archive --runs DIR --dest D  archive old run directories per retention rules
+  tree-inventory --canonical R T... inventory unreferenced git trees before archiving
+  clean --work DIR [OPTIONS]        plan or archive old work directories";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("build") => exit(build(&args[1..])),
         Some("install") if args.len() == 1 => exit(install()),
+        Some("check") => exit(xtask::check::run(&root(), &args[1..])),
         Some("bindings") if args.len() == 1 => exit(xtask::bindings::run(&root(), false)),
         Some("bindings") if args.len() == 2 && args[1] == "--check" => exit(xtask::bindings::run(&root(), true)),
         Some("icons") if args.len() == 1 => exit(xtask::icons::run(false)),
