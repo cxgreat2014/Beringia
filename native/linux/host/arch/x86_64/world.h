@@ -75,9 +75,14 @@
 #define BHW_TSTACK          12288   /* 4 KiB transition stack */
 #define BHW_SIZE            16384
 
-/* TSC_AUX in the foreign world: magic | cpu index, read back with rdpid by the trampolines. One of the lazy MSRs. */
+/*
+ * TSC_AUX in the foreign world:
+ *   bits 31..24: BHW_TSC_AUX_MAGIC (0xbe) — distinguishes hosted CPUs from Linux's (node<<12)|cpu
+ *   bits 23..16: global world slot index (0..BH_MAX_CPUS-1), read by bh_hostcall_trampoline via rdpid
+ *   bits 15..0:  per-instance guest CPU number (0..ncpus-1), read by XNU's beringia_cpu() via (rdpid & 0xffff)
+ */
 #define BHW_TSC_AUX_MAGIC   0xbe000000
-#define BHW_TSC_AUX_MASK    0xffff0000
+#define BHW_TSC_AUX_MASK    0xff000000
 
 /* Selectors. The foreign GDT uses XNU's layout. */
 #define BHW_F_CS            0x08

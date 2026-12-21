@@ -248,7 +248,10 @@ pub fn list(sys: &Sys) -> Result<Vec<beringia_ctl_status>, String> {
         return Ok(items);
     }
     let f = open(sys, false)?;
-    let mut out = beringia_ctl_list::default();
+    let mut out = beringia_ctl_list {
+        count: BERINGIA_MAX_INSTANCES,
+        ..Default::default()
+    };
     do_ioctl(&f, BERINGIA_CTL_LIST, &mut out, "BERINGIA_CTL_LIST")?;
     let n = (out.count as usize).min(out.items.len());
     Ok(out.items[..n].to_vec())

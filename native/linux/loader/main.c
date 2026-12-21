@@ -153,8 +153,11 @@ static int validate_boot_uuid(struct ldr *l, const char *boot_uuid)
 
 static int validate_fb(struct ldr *l, u32 w, u32 h)
 {
-	if (!w && !h)
+	if (!w && !h) {
+		l->fb_width = 1280;
+		l->fb_height = 800;
 		return 0;
+	}
 	if (w < 640 || h < 480 || w > 4096 || h > 4096 || (w & 7)) {
 		bh_logf(l->inst, "xnu: fb=%ux%u: want 640x480..4096x4096, width a multiple of 8", w, h);
 		return -EINVAL;

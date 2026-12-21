@@ -4,35 +4,35 @@ The only code that touches Linux internals.
 
 | File | What |
 |---|---|
-| `main.c` | Module init/exit, parameters (`carve=`, `ram=`, `trace=`, `selftest=` and its options; `statecheck=` and `statecheck_us=` are in `world.c`) |
-| `mem.c` | XNU's RAM: carve-out claim and mapping, pieces taken from Linux for `ram=` (CMA area, `alloc_contig_pages`; ADR 0007), physical-address access for host services |
-| `arch/x86_64/world_asm.S`, `world.c`, `world.h` | The world switch: enter, host call, forwarded interrupt, abort (and the re-delivery of any vector still in service then); capture and restore of Linux's CPU state, the lazily switched syscall MSRs (a user return notifier), the state safety net |
-| `cpu.c` | Pinned CPU threads, kicks, idle waits, one-shot timers; the stop, which recalls a CPU that does not come back with NMIs (`recall_secs=`) |
-| `fb.c` | `/dev/beringia-fb`: the hosted framebuffer for Linux readers (screenshots, the viewers): `read`, and a read-only shared `mmap` that unpublishing revokes |
-| `input.c` | `/dev/beringia-input`: a ring of keyboard and pointer records written by Linux, drained by `BeringiaInput` |
-| `net.c` | `beringia0`: the Linux network device at the other end of `BeringiaNet` |
-| `fs.c` | `/dev/beringia-fs`: BeringiaFS's ring (calls 44-46) as a byte stream for `beringia-fsd`; the server never maps XNU's memory ([tools/fs/README.md](../../../tools/fs/README.md)) |
-| `chan.c` | `/dev/beringia-chan`: the console channel, a byte stream with `BeringiaChannel` (calls 42-43); its resets, and the hangup at the run's end ([crates/guest-chand/README.md](../../../crates/guest-chand/README.md)) |
-| `gpu.c` | `/dev/beringia-gpu`: the rings of the remote Metal devices (ADR 0008 stage 1) for `beringia-gpud`, and the guest's calls 39-41 (`bh_gpu_*`); interface in `include/beringia/gpu_dev.h` |
-| `event.c` | Device events (ABI 5): `bh_device_event(bit)` wakes a hosted kext through `beringia_shared.device_events` and CPU 0's `BERINGIA_PENDING_DEVICE`, once the loader has attached them |
-| `selftest.c`, `selftest_asm.S` | A minimal foreign world for testing the switch without XNU |
+| `main.c` | Module init/exit, global pool parameters (`carve=`, `ram=`, `selftest=`, `selftest_instances=`; `statecheck=` and `statecheck_us=` are in `world.c`), direct-I/O disk helpers (`bh_disk_*`) |
+| `ctl.c` | `/dev/beringia-ctl` ioctl interface (`native/include/beringia/ctl.h`), `class "beringia"`, dynamic per-instance char devices `/dev/beringia/<N>/{fb,input,chan,gpu,fs,audio}`, `/sys/class/beringia/inst<N>/`, loader registration (`bh_loader_register`) |
+| `mem.c` | Global RAM pool (`carve=` / `ram=`, ADR 0007 + ADR 0019) and per-instance low/high extent allocator with zero-on-alloc and adjacent-extent coalescing on free |
+| `arch/x86_64/world_asm.S`, `world.c`, `world.h` | The world switch across 64 global world slots: enter, host call, forwarded interrupt, abort, lazy MSRs (`TSC_AUX` encodes `0xbe \| (wslot << 16) \| guest_cpu`), state safety net |
+| `cpu.c` | Global Linux CPU & world-slot pool, pinned CPU threads, kicks, idle waits, one-shot timers, per-instance stop with NMI recall (`recall_secs=`), and run-time wedge watch (`wedge_secs=`) |
+| `fb.c` | `/dev/beringia/<N>/fb`: per-instance hosted framebuffer (`read` and read-only shared `mmap` revoked on unpublish) |
+| `input.c` | `/dev/beringia/<N>/input`: per-instance keyboard and pointer event ring drained by `BeringiaInput` |
+| `net.c` | `beringia<N>`: per-instance Linux network device paired with `BeringiaNet` |
+| `fs.c` | `/dev/beringia/<N>/fs`: BeringiaFS ring (calls 44-46) as a byte stream for `beringia-fsd` ([tools/fs/README.md](../../../tools/fs/README.md)) |
+| `chan.c` | `/dev/beringia/<N>/chan`: console channel byte stream with `BeringiaChannel` (calls 42-43) ([crates/guest-chand/README.md](../../../crates/guest-chand/README.md)) |
+| `audio.c` | `/dev/beringia/<N>/audio`: PCM audio ring (call 48) read by `beringia-audiod` |
+| `gpu.c` | `/dev/beringia/<N>/gpu`: remote Metal device rings (calls 39-41, ADR 0008) for `beringia-gpud`; interface in `include/beringia/gpu_dev.h` |
+| `event.c` | Per-instance device events (ABI 5): `bh_device_event(inst, bit)` |
+| `selftest.c`, `selftest_asm.S` | Multi-instance world-switch self-test (`selftest_instances=1..4` or `BERINGIA_CTL_SELFTEST`) without XNU |
 | `internal.h` | Declarations shared inside the module |
-| `include/beringia/host.h` | The interface `beringia_xnu.ko` uses (MIT) |
+| `include/beringia/host.h` | The `struct bh_instance`-scoped interface `beringia_xnu.ko` uses (MIT) |
 
-## Instances
+## Dynamic Multi-Instance (ADR 0019)
 
-`make` builds two modules from these sources (docs/adr/0009-two-instances.md): `beringia_host.ko` for instance 0 and
-`beringia_host1.ko` for instance 1, whose objects Kbuild compiles in `i1/` from generated one-line sources that define
-`BERINGIA_INSTANCE=1` and include the real ones (`BERINGIA_EXTRA_INSTANCES=` builds instance 0 only). Instance 1:
+`make` builds a single `beringia_host.ko` supporting up to 64 concurrent instances (`BERINGIA_MAX_INSTANCES`):
 
-- exports every function of `host.h` as `bh1_...` (the list in `host.h`), so both host modules load side by side. A
-  new export needs a line there: `make` fails when instance 1 exports a name without the `bh1_` prefix;
-- names what it creates with its number (`internal.h`'s `BH_NAME` and `BH_DEV_NAME`): `/dev/beringia-fb1`,
-  `/dev/beringia-input1`, `/dev/beringia-chan1`, `/dev/beringia-gpu1`, `/dev/beringia-fs1`, `beringia1`, the
-  `beringia1:` prefix in the kernel log, the threads `beringia1/N`, the NMI handler, the `/proc/iomem` claims.
-  Instance 0 keeps the names it always had;
-- is otherwise the same code with its own state, its CPUs on other Linux CPUs than instance 0's.
+- Loads once with the machine's RAM pool (`carve=` / `ram=`) and exposes `/dev/beringia-ctl`.
+- Every `BERINGIA_CTL_CREATE` allocates a `struct bh_instance`, carves disjoint low/high RAM chunks and Linux CPUs from
+  the global pools, registers `/dev/beringia/<N>/{fb,input,chan,gpu,fs,audio}`, `beringia<N>`, and
+  `/sys/class/beringia/inst<N>/`, and calls the registered loader's `start(inst, req)` callback.
+- Every `BERINGIA_CTL_DESTROY` stops only that instance's CPUs, tears down its devices, and returns its CPUs and RAM
+  chunks to the global pools while all other instances continue uninterrupted.
+- Standalone test kmods (`tests/{chan,fs,gpu}/kmod`) compile with `-DBH_STANDALONE_TEST` so subsystem files can still be
+  exercised in isolation via `miscdevice`.
 
 `bh_file_open` takes a file's size from its mapping, so a disk can also be a block device (a run's snapshot,
-`beringia disk copy`). `selftest_cpu=N` runs the self-test from Linux CPU N (default 1), away from another
-instance's CPUs.
+`beringia disk copy`). `selftest_cpu=N` runs the self-test starting from Linux CPU N (default 1).

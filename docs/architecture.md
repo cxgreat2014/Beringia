@@ -77,7 +77,7 @@ flowchart LR
     WND <-->|VAIL v2 + Input| RLY
     WND <-->|AF_VSOCK audio| DAEM
     RLY <-->|viewer-link v2| GPUD
-    GPUD <-->|/dev/beringia-gpu| HOST
+    GPUD <-->|/dev/beringia/N/gpu| HOST
     DAEM <-->|/dev/beringia-{audio,fs,chan,input}| HOST
     HOST <-->|host.h MIT| LDR
     LDR <-->|abi.h MIT hostcalls| KEXT
@@ -274,7 +274,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   `BLOCK_RW`/`BLOCK_INFO`).
 - `BeringiaSMC` — a minimal `AppleSMC` stand-in that gives DSMOS (`Dont Steal Mac OS X.kext`) its key.
 - `BeringiaFramebuffer` — the display. The loader reserves a framebuffer (`fb=`, default 1280x800) and describes it in
-  the device tree as `/display`; Linux reads it as `/dev/beringia-fb`. CoreDisplay drives a framebuffer in one of two
+  the device tree as `/display`; Linux reads it as `/dev/beringia/<N>/fb`. CoreDisplay drives a framebuffer in one of two
   ways: through a display pipe, which needs a PCI GPU with an `IOAccelerator` and a Metal device, or by mapping its
   VRAM, which it does for a framebuffer whose class is not one of the vendor drivers'. With `beringia_pci=1` the kext
   puts the framebuffer under a virtual PCI GPU (`BeringiaPCI`, 106b:0be1, with an AGDC service, `BeringiaGPUControl`),
@@ -287,7 +287,7 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   get Metal this way; WindowServer stays on the VRAM path, because its sandbox forbids the JIT and one CPU is too slow
   for it.
 - `BeringiaInput` — an `IOHIDDevice` with a keyboard and an absolute pointer (the shape of QEMU's tablet), so Apple's
-  HID drivers and the HID system treat it as real hardware. Linux writes records into `/dev/beringia-input`; the kext
+  HID drivers and the HID system treat it as real hardware. Linux writes records into `/dev/beringia/<N>/input`; the kext
   takes them with `BERINGIA_CALL_INPUT_READ` and turns them into reports.
 - `BeringiaNet` — `en0`, an `IOEthernetController` (adapted from xnulinux). Frames macOS sends go to the Linux network
   device `beringia0` (`BERINGIA_CALL_NET_SEND`); frames Linux sends on it are queued until the kext takes them
@@ -297,14 +297,14 @@ replaces that whole layer with its own code (the platform expert in `patches/xnu
   request on a ring in XNU's RAM (`BERINGIA_CALL_FS_OPEN`), which `native/linux/host/fs.c` gives Linux's `beringia-fsd` (`crates/fsd`)
   as a byte stream; the server carries it out on drvfs, confined to the folder (ADR 0010).
 - `BeringiaChannel` — the console channel: `/dev/beringia-chan` in macOS, a byte stream with Linux's
-  `/dev/beringia-chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
+  `/dev/beringia/<N>/chan` (`native/linux/host/chan.c`) through `BERINGIA_CALL_CHAN_WRITE`/`_CHAN_READ`, polled like `BeringiaNet`.
   `beringia-chand` holds it and runs what `beringia exec` and `console` ask for, without the network.
 - `BeringiaAudio` — the sound card's driver end. The card itself is a plug-in in user space,
   `/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver` (`crates/guest-audio`, an AudioServerPlugIn), which coreaudiod loads
   once the kext has registered its service: one output device, "Beringia Audio", 48 000 Hz, two 32-bit floats a frame.
   It hands the mixed sound to the kext's user client a page at a time, and the kext passes it to Linux with
   `BERINGIA_CALL_AUDIO_WRITE`; the host never makes macOS wait for it (a reader that is behind loses the piece).
-  Linux's `/dev/beringia-audio` (`native/linux/host/audio.c`) gives it to `beringia-audiod` (`crates/audiod`), which sends it over an
+  Linux's `/dev/beringia/<N>/audio` (`native/linux/host/audio.c`) gives it to `beringia-audiod` (`crates/audiod`), which sends it over an
   AF_VSOCK socket to the desktop's window on Windows (`beringia-windows.exe`, `crates/windows/src/sound`, WASAPI), so
   to the Windows machine's speakers (audiod can still play on WSLg's PulseAudio, whose RDP path crackles; the entries
   do not). No microphone yet.
@@ -334,20 +334,25 @@ kernel by `tools/kc/` (`beringia kc full`, the list in `scripts/kc/full-system.k
 - WSL2 recovery: `beringia.exe wsl restart --force` (`wsl --shutdown --force`, the console log rotated, WSL
   started again; see [debugging.md](debugging/wsl.md#restarting-wsl-and-the-console-log)).
 
-## 10. Two instances
+## 10. Dynamic multi-instance
 
-Two hosted kernels can run at once, each a run of its own ([ADR 0009](adr/0009-two-instances.md)). An instance is a
-pair of modules built for it from the same sources: `beringia_host.ko` and `beringia_xnu.ko` for instance 0,
-`beringia_host1.ko` and `beringia_xnu1.ko` for instance 1 (`BERINGIA_INSTANCE=1` at build time). Instance 1's host
-exports the interface of `host.h` as `bh1_*`, so both host modules load side by side and each loader links only against
-its own host. It names what it creates with its number: `/dev/beringia-fb1`, `/dev/beringia-input1`, `beringia1`, the
-`beringia1:` prefix in the kernel log.
+Multiple hosted kernels (up to 64, `BERINGIA_MAX_INSTANCES`) can run concurrently on a single resident pair of kernel
+modules, `beringia_host.ko` and `beringia_xnu.ko` ([ADR 0019](adr/0019-dynamic-multi-instance.md), superseding
+[ADR 0009](adr/0009-two-instances.md)).
 
-The two share nothing but Linux. Each has its own world-switch code, per-CPU areas, IDTs and NMI handler, on its own
-Linux CPUs (1-4 and 5-8), its own carve-outs and its own disk. Each XNU builds its own page tables; both copy Linux's
-PDPT entries 510 and 511, so each finds its own module's trampolines there. Each kernel range must start low enough for
-XNU's bootstrap page tables (section 4.1), so the low reservation is shared out kernel ranges first: 256 MiB from its
-start for instance 0, the next 256 MiB for instance 1, then half of the rest each. Every other range is halved.
+- `beringia_host.ko` claims the host's physical RAM pool (`carve=` / `ram=`) and CPU pool once at load time and exposes
+  `/dev/beringia-ctl`.
+- `beringia_xnu.ko` registers its lifecycle callbacks (`bh_loader_register`) once and allocates a per-instance `struct ldr`
+  for every running instance.
+- `BERINGIA_CTL_CREATE` atomically allocates a disjoint low-RAM slab (< 4 GiB), optional high-RAM chunks (>= 4 GiB),
+  disjoint Linux CPUs and world slots (encoded into `MSR_TSC_AUX` bits 23..16 while keeping `guest_cpu` in bits 15..0
+  for XNU's `rdpid`), and creates uniform per-instance devices `/dev/beringia/<N>/{fb,input,chan,gpu,fs,audio}`,
+  network interface `beringia<N>`, sysfs control node `/sys/class/beringia/inst<N>/`, and `beringia<N>:` kernel logs.
+- Instances start and stop independently (`beringia -i N boot ...`, `beringia -i N stop --run`, `beringia ps`,
+  `beringia host load|unload`); destroying one instance returns its CPUs and RAM chunks to the pool with adjacent-extent
+  coalescing without disturbing any other running instance.
+- XNU hosted patch `0079-expand-nkpt-for-multi-instance.patch` expands `NKPT` from 500 to 2048 so bootstrap page tables
+  (`IdlePTD`, 4 GiB) cover low-RAM slabs placed above 1000 MiB.
 
 ## 11. Relation to xnulinux
 

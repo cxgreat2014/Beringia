@@ -53,7 +53,7 @@ boot and writes each phase to the run's `phases.log` when it is reached:
 | Phase | What shows it | Seen from |
 |---|---|---|
 | `modules` | both kernel modules of the instance are loaded | Linux (`/proc/modules`) |
-| `kernel` | XNU has started Beringia's kexts: the console channel's driver made its first host call | Linux (`/sys/class/misc/beringia-chan/stats`, `guest_calls`) |
+| `kernel` | XNU has started Beringia's kexts: the console channel's driver made its first host call | Linux (`/sys/class/beringia/beringia<N>-chan/stats`, `guest_calls`) |
 | `windowserver` | a WindowServer process exists | macOS, over the console channel |
 | `login` | `/dev/console` belongs to a user account | macOS, over the console channel |
 | `desktop` | the Dock and Finder are running | macOS, over the console channel |
@@ -142,7 +142,7 @@ closes the window and ends the run. Windows that the capture agent streams (Rout
 
 The frames come from `beringia-gpud` through `beringia-relay` ([crates/relay/README.md](../../crates/relay/README.md)), which
 runs in WSLg's system distribution; the keyboard and pointer go back the same way to gpud, which writes them to
-`/dev/beringia-input`. `beringia display (crates/cli/src/desktop/display.rs)` starts all of them (logs `windows-<tag>.log`, `relay-<tag>.log`,
+`/dev/beringia/<N>/input`. `beringia display (crates/cli/src/desktop/display.rs)` starts all of them (logs `windows-<tag>.log`, `relay-<tag>.log`,
 `gpud-<tag>.log`) after `cargo xtask windows` has built them:
 
 ```sh
@@ -155,7 +155,7 @@ cargo xtask test-windows             # its tests, on Windows (they open windows 
 
 `tools/perf/fbperf` measures, from Linux, what the hosted macOS shows: how many new frames it puts into the
 framebuffer each second, how busy the hosted CPUs are meanwhile, and how long a key or pointer event takes to change
-the pixels it should change. It maps `/dev/beringia-fb` read-only and looks at it 240 times
+the pixels it should change. It maps `/dev/beringia/<N>/fb` read-only and looks at it 240 times
 a second on an absolute timer; each look flushes the region's cache lines and compares it, 32x32 tile by tile, with
 the look before. Build it once (`make -C tools/perf`, as the tree's owner; no dependencies) and run it as root
 through `tools/perf/fbperf.sh`, which puts the numbers into the run directory (`<run dir>/perf/perf.txt`, one line per

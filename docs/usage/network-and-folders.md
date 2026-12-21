@@ -39,7 +39,7 @@ and the command waits for it. (Both from the notes of the stress test's first ve
 ## A shell and commands without the network
 
 `beringia` runs commands and a login shell in macOS over the console channel, a byte stream through
-the host (`/dev/beringia-chan` on both sides, host calls 42 and 43), so it needs no network, no address and no keys
+the host (`/dev/beringia-chan` in macOS, `/dev/beringia/<N>/chan` in Linux, host calls 42 and 43), so it needs no network, no address and no keys
 ([crates/guest-chand/README.md](../../crates/guest-chand/README.md)). macOS's end is `beringia-chand`, which `beringia desktop` installs
 in its run's snapshot, and `beringia demo chrome` whenever `cargo xtask macos chand` has built it.
 
@@ -58,8 +58,8 @@ beringia -i 1 console                     # instance 1's macOS (or BERINGIA_INST
 Commands run as given, without a shell (`exec sh -c '...'` for a pipeline), as the account `beringia` unless `-u`
 names another, in its home unless `-C` names a directory. Ctrl-C reaches the command (three within two seconds give
 up on it). Several commands and a console run at once: the first `beringia` starts `beringia mux`, which holds the
-device for all of them and exits after 30 s without clients. The device, `/dev/beringia-chan` (instance 1:
-`/dev/beringia-chan1`, `-i 1` or `BERINGIA_INSTANCE=1`), is mode 0600 and `beringia boot` gives it to the owner of the tree;
+device for all of them and exits after 30 s without clients. The device, `/dev/beringia/<N>/chan` (`-i N` or
+`BERINGIA_INSTANCE=N`), is mode 0600 and `beringia boot` gives it to the owner of the tree;
 root can use it too, though not while the owner's multiplexer holds it: each user has their own, on a socket in a
 directory only that user can enter ([crates/guest-chand/README.md](../../crates/guest-chand/README.md)). A run's end hangs the
 channel up (the loader's unload), so the multiplexer lets go of the device and `beringia stop --run` can unload the host module.

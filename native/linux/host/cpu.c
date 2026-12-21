@@ -882,7 +882,7 @@ static void bh_cpu_ask_stop_inst(struct bh_instance *inst)
 	for (i = 0; i < (int)inst->ncpus; i++) {
 		struct bh_cpu *c = bh_inst_cpu(inst, i);
 
-		if (!c || !READ_ONCE(c->running) || READ_ONCE(c->stop))
+		if (!c || !READ_ONCE(c->running) || completion_done(&c->done))
 			continue;
 		WRITE_ONCE(c->stop, 1);
 		bh_kick(inst, i);

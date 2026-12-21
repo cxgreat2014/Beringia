@@ -182,8 +182,8 @@ example.
 When XNU stops making progress without a panic (it idles with a far deadline), ask it for its threads:
 
 ```sh
-echo 1 > /sys/module/beringia_xnu/parameters/dump        # as root, while beringia_xnu.ko is loaded (instance 1:
-                                                         # beringia_xnu1, its lines prefixed beringia1:)
+echo 1 > /sys/class/beringia/inst0/dump                  # as root, while instance 0 is active (instance N:
+                                                         # instN, its lines prefixed beringiaN:)
 dmesg | grep 'BERINGIA dump' | sed 's/^.*BERINGIA dump: //' |
 	beringia debug symbolize ~/beringia-work/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped
 ```
@@ -270,8 +270,8 @@ The loader gives XNU a boot framebuffer (`fb=WxH`, default 1280x800, XRGB8888) a
 XNU's RAM, and a device-tree node `/display` whose `reg` covers it. `BeringiaFramebuffer`
 ([../native/macos/kexts/BeringiaFramebuffer](../native/macos/kexts/BeringiaFramebuffer)) matches that node and describes one 60 Hz mode and an
 EDID, so CoreDisplay accepts it (IONDRVSupport's `IONDRVFramebuffer` matches the node too, but CoreDisplay keeps its
-display offline). Linux reads the same memory through `/dev/beringia-fb` (root only; the geometry is in
-`/sys/class/misc/beringia-fb/geometry`):
+display offline). Linux reads the same memory through `/dev/beringia/<N>/fb` (root only; the geometry is in
+`/sys/class/beringia/beringia<N>-fb/geometry`):
 
 ```sh
 sudo beringia debug fbshot shot.png                   # one PNG
@@ -324,17 +324,11 @@ and, for a new image, the PNG); unset, it costs nothing ([crates/gpud/README.md]
 | `beringia_host.ko selftest_tr=1` | self-test: a host call between a GDT load and its TR load must leave the TSS descriptor available and the TR as it was ([NMIs in a host call](debugging/stopping-and-wedges.md#nmis-in-a-host-call)). |
 | `beringia_host.ko selftest_nmi=N` | self-test: N software NMIs into the test kernel's host calls, at all four points of `debug_hc_nmi`; each must be held, handed to Linux and claimed ([NMIs in a host call](debugging/stopping-and-wedges.md#nmis-in-a-host-call)). |
 | `beringia_host.ko debug_hc_nmi=N debug_hc_nmi_at=M`, `debug_hc_nmi_cpu=C debug_hc_nmi_nr=X debug_hc_nmi_a1=Y` | (debug; writable; defaults 0, 0, -1, -1, -1) N software NMIs (`int $2`) into host calls of hosted CPU C with number X and first argument Y (-1: any), at the points of mask M: 1 on the way in, 2 on the way back, 4 and 8 inside the two switches. Each is claimed as the host's (D line, or `an NMI found Linux CPU` once held). Write M last: it arms them ([NMIs in a host call](debugging/stopping-and-wedges.md#nmis-in-a-host-call)). |
-| `beringia_xnu.ko dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
-| `beringia_xnu.ko fb=WxH` | the boot framebuffer (default 1280x800, `""` none), `/dev/beringia-fb`. |
-| `beringia_host.ko carve=BASE:SIZE[,BASE:SIZE...]` | physical RAM for XNU (reserved with `memmap=`). |
-| `beringia_host.ko trace=PATH` | also append log lines to this file. |
-| `beringia_host.ko selftest=N selftest_cpus=M` | run the world-switch self-test (no XNU needed). |
-| `beringia_xnu.ko kernel=PATH` | the kernel Mach-O to load (default `/lib/firmware/beringia/kernel`). |
-| `beringia_xnu.ko ramdisk=PATH` | a memory-disk image for memdev (`pmd0` + `rd=md0`). |
-| `beringia_xnu.ko disk=PATH` | a raw host file used by BeringiaDisk (block unit 0); opened read/write when possible, otherwise read-only. |
-| `beringia_xnu.ko boot_args="..."` | XNU boot arguments. Default `-v debug=0x8 serial=3 -pmap_pcid_disable keepsyms=1 startup_debug=1` (`cpus=N` would cap XNU below `ncpus`). |
-| `beringia_xnu.ko linux_cpu=N` | which Linux CPU runs hosted CPU 0 (default 1); hosted CPU *i* runs on Linux CPU N + *i*. |
-| `beringia_xnu.ko ncpus=M` | how many hosted CPUs (default 1, at most 64; Linux CPUs N..N+M-1 must be online). `beringia boot` passes `BERINGIA_NCPUS`. |
+| `/sys/class/beringia/inst<N>/dump` (write) | the thread dump above: `1` kernel stacks, a process name or `*` also user stacks, `peek:PID:ADDR:LEN` user memory. |
+| `beringia boot` (`BERINGIA_FB=WxH`) | the boot framebuffer (default 1280x800), `/dev/beringia/<N>/fb`. |
+| `beringia_host.ko carve=BASE:SIZE[,BASE:SIZE...]` | global physical RAM pool for hosted instances (reserved with `memmap=`). |
+| `beringia_host.ko selftest=N selftest_cpus=M selftest_instances=K` | run the world-switch self-test across `K` concurrent instances (no XNU needed). |
+| `beringia boot --cpus M --linux-cpu C --ram SIZE --low-ram SIZE` | per-instance resource allocation passed to `/dev/beringia-ctl` (`BERINGIA_CTL_CREATE`, [ADR 0019](adr/0019-dynamic-multi-instance.md)). |
 | `beringia_host.ko statecheck_us=1000` | (default; writable) the state safety net reads the MSRs it guards at most once in this many microseconds on a CPU, and once more when the CPU's run ends; 0 reads them at every foreign-world exit. Under a hypervisor each read leaves the guest (about 0.3 us on Hyper-V, `tools/perf/hvcost.sh`). An MSR Linux never writes once it runs is compared with its value at the CPU's start, so a change is found at the next check wherever it was made; IA32_DEBUGCTL and the PMU controls, which Linux writes itself, are compared within the round trips that check (`native/linux/host/arch/x86_64/world.c`). |
 | `beringia_host.ko idle_poll_us=0` | (default; writable) an idle hosted CPU polls for up to this long for a wakeup before it sleeps in Linux, the window adapting per CPU as KVM's halt polling does (`native/linux/host/cpu.c`, `bh_idle`); its cost shows as busy time in Linux. |
 | `beringia_xnu.ko stats_timing=0` | (default; writable) 1: also time every host call in the loader, by kind, and count the forwarded Linux vectors, in a line for all CPUs every `stats_secs` (`xnu: handling, all CPUs, ...`, `xnu: forwarded vectors, ...`); with XNU's `beringia_hcstats=1` (hosted patch 0063: `BERINGIA hc N KIND: ...`, the round trips XNU sees) `beringia perf hcstats RUN_DIR` gives each kind's world-switch cost. |

@@ -463,7 +463,8 @@ SYM_CODE_START(bh_hostcall_trampoline)
 	pushq	%r14
 	pushq	%r15
 	rdpid	%rax
-	andl	$0xffff, %eax
+	shrl	$16, %eax
+	andl	$0xff, %eax			/* bits 23..16: global world slot index (bits 15..0 hold guest_cpu) */
 	shlq	$14, %rax			/* sizeof(struct bh_world) == 16 KiB */
 	leaq	bh_worlds(%rip), %r15
 	addq	%rax, %r15

@@ -182,7 +182,7 @@ checks (AMFI off, parts of SIP off), a System volume without Apple's seal. Where
 - **Interrupts stay Linux's.** A hardware interrupt that arrives while XNU runs enters XNU's IDT and is handed straight
   back to Linux's handler; XNU's own timer and IPIs are delivered by the host.
 - **Devices are paravirtual kexts** talking to the host: a disk (`BeringiaDisk`, a file on the Linux side), a display
-  (`BeringiaFramebuffer`, which Linux reads as `/dev/beringia-fb`), a keyboard and pointer (`BeringiaInput`), an
+  (`BeringiaFramebuffer`, which Linux reads as `/dev/beringia/<N>/fb`), a keyboard and pointer (`BeringiaInput`), an
   Ethernet link that is the Linux network device `beringia0` (`BeringiaNet`), and an SMC for DSMOS (`BeringiaSMC`).
 - **Metal, twice.** Applications get a Metal device that runs on the CPU (`gpu/cpu-metal`: Metal → metal2vulkan →
   Vulkan → Mesa lavapipe). WindowServer can instead render on the host's GPU through a remote Metal device
@@ -213,7 +213,7 @@ The full story: [docs/architecture.md](docs/architecture.md).
 | Path | License | What |
 |---|---|---|
 | `crates/`, `xtask/` | GPL-2.0-only (`crates/abi`: MIT; `crates/gpud`, `crates/gpud-loopclient`, `crates/m2v-bridge`, `crates/metal-plugin`, `crates/shots`: GPL-2.0-or-later, `crates/metal-plugin/src/shim.rs`: BSD-2-Clause-Patent; `crates/wire`: MIT AND GPL-2.0-or-later AND GPL-2.0-only, as the headers it is generated from) | The Rust workspace ([ADR 0015](docs/adr/0015-rust-first-layout.md)): the `beringia` command, the system-image builder, the Windows window (`beringia-windows`: the desktop, the captured windows, the sound) and its relay (`beringia-relay`), the configuration (`beringia-core`), the host <-> guest ABI (`beringia-abi`, generated from `native/include`), `beringia-gpud`, the remote Metal device's daemon on dzn ([crates/gpud/README.md](crates/gpud/README.md)), the CPU/remote Metal plugin (`beringia-metal-plugin`) and `m2v-bridge`, the macOS guest programs (`guest-*`), the artifact registry and its manifests (`beringia-artifacts`); `cargo xtask` builds ([crates/README.md](crates/README.md)) |
-| `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (also `/dev/beringia-fb`, `/dev/beringia-input`, `beringia0`) |
+| `native/linux/host/` | GPL-2.0-only | `beringia_host.ko`: the only code that touches Linux internals (`/dev/beringia-ctl`, `/dev/beringia/<N>/*`, `beringia<N>`) |
 | `native/linux/loader/` | APSL-2.0 | `beringia_xnu.ko`: Mach-O/prelinked-kernel loader, boot environment, host-call dispatch |
 | `native/macos/kexts/` | APSL-2.0, BSD-2-Clause-Patent | Paravirtual device drivers for XNU (disk, SMC, framebuffer, input, network, sound, file sharing, console channel) ([native/macos/kexts/README.md](native/macos/kexts/README.md)) |
 | `native/include/beringia/` | MIT (`link2.h`: GPL-2.0-or-later, `vail2.h`: GPL-2.0-only) | The formats that cross a boundary, one definition each: the host <-> guest ABI (`abi.h`), BeringiaFS's messages (`bfs.h`), the remote Metal device's ring (`ring.h`), display ring (`display.h`) and capture ring (`capture.h`), gpud's frame link to the relay (`link2.h`), the relay's section for Windows (`vail2.h`), gpud's loopback device (`gpu_loop.h`); `crates/abi` and `crates/wire` are generated from them |

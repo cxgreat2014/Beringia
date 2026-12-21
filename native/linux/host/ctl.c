@@ -769,7 +769,7 @@ static long ctl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			kfree(list);
 			return -EFAULT;
 		}
-		cap = min_t(unsigned int, list->count, BERINGIA_MAX_INSTANCES);
+		cap = list->count ? min_t(unsigned int, list->count, BERINGIA_MAX_INSTANCES) : BERINGIA_MAX_INSTANCES;
 		mutex_lock(&ctl_lock);
 		for (i = 0; i < BERINGIA_MAX_INSTANCES; i++) {
 			refs[i] = slots[i].inst;

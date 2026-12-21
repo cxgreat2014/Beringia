@@ -65,7 +65,7 @@ applications (`apps-open`).
 ## Sound
 
 The sound macOS plays comes out of Windows' default output device: `beringia-audiod` ([crates/audiod](../../crates/audiod/README.md))
-reads it from `/dev/beringia-audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show
+reads it from `/dev/beringia/<N>/audio` and hands it to the desktop's window, which plays it (WASAPI); the entries that show
 the desktop start audiod beside the window (`beringia display (crates/cli/src/desktop/display.rs)`, log `audiod-<tag>.log`). Build it once as the
 tree's owner:
 

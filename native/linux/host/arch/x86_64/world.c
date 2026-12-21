@@ -339,11 +339,16 @@ static bool bh_lazy_start(struct bh_world *w)
 		rdmsrq(bh_lazy_msr[i], w->l_lazy[i]);
 		w->x_lazy[i] = w->l_lazy[i];
 	}
-	w->x_lazy[BHW_LAZY_TSC_AUX] = BHW_TSC_AUX_MAGIC | w->index;
+	{
+		int gcpu = bh_cpu_wslot_guest((int)w->index);
+		u64 low_cpu = gcpu >= 0 ? (u64)gcpu : w->index;
+
+		w->x_lazy[BHW_LAZY_TSC_AUX] = BHW_TSC_AUX_MAGIC | ((w->index & 0xffULL) << 16) | (low_cpu & 0xffffULL);
+	}
 	lz->w = w;
 	lz->urn.on_user_return = bh_lazy_on_user_return;
 	lz->foreign = false;
-	if ((w->l_lazy[BHW_LAZY_TSC_AUX] & ~0xffffULL) == BHW_TSC_AUX_MAGIC) {
+	if ((w->l_lazy[BHW_LAZY_TSC_AUX] & BHW_TSC_AUX_MASK) == BHW_TSC_AUX_MAGIC) {
 		bh_logf(bh_cpu_wslot_inst((int)w->index),
 			"cpu %d: TSC_AUX on its Linux CPU is %#llx, a hosted CPU's: another one runs there. A hosted CPU needs a Linux CPU of its own; not started",
 			bh_cpu_wslot_guest((int)w->index), w->l_lazy[BHW_LAZY_TSC_AUX]);

@@ -101,7 +101,7 @@ SYM_CODE_START(bh_st_main)
 	jz	4f
 	rdpid	%rax
 	movl	%eax, %esi
-	andl	$0xffff0000, %eax
+	andl	$0xff000000, %eax
 	cmpl	$0xbe000000, %eax
 	jne	9f
 	movl	$0xc0000083, %ecx
@@ -181,7 +181,8 @@ SYM_CODE_START_LOCAL(bh_st_tr_test)
 	UNWIND_HINT_UNDEFINED
 	ANNOTATE_NOENDBR
 	rdpid	%rax
-	andl	$0xffff, %eax			/* the world's index: this CPU's slot */
+	shrl	$16, %eax
+	andl	$0xff, %eax			/* bits 23..16: global world slot index */
 	imulq	$ST_TR_SIZE, %rax
 	leaq	bh_st_tr(%rip), %r13
 	addq	%rax, %r13
