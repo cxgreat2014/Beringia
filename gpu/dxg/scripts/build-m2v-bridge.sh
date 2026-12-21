@@ -5,7 +5,7 @@
 #
 #   bash gpu/dxg/scripts/build-m2v-bridge.sh
 #
-# The fetched tree is $BERINGIA_WORK/gpu/src/metal2vulkan (fetch-sources.sh).
+# The fetched tree is $BERINGIA_WORK/gpu/src/metal2vulkan (`cargo xtask metal fetch`).
 # This applies patches/metal2vulkan in order (idempotently),
 # refreshes the build copy in $BERINGIA_WORK/gpu/dzn/metal2vulkan, and builds
 # $BERINGIA_WORK/gpu/dzn/m2v-bridge/target/release/libxnu_m2v.so.
@@ -16,7 +16,7 @@ root=$(cd "$dxg/../.." && pwd)
 dzn=$BERINGIA_WORK/gpu/dzn
 src=$BERINGIA_WORK/gpu/src/metal2vulkan
 tree=$dzn/metal2vulkan
-[ -d "$src" ] || die "no $src: run gpu/cpu-metal/scripts/fetch-sources.sh first"
+[ -d "$src" ] || die "no $src: run 'cargo xtask metal fetch' first"
 [ -f "$src/rust-toolchain.toml" ] ||
 	die "no rust-toolchain.toml in $src: run gpu/dxg/scripts/test-m2v.sh setup first"
 

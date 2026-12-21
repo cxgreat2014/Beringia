@@ -10,7 +10,7 @@
 //! 0x108b6), the plane-0 geometry and fourcc. Only 'BGRA' is registered: the viewer pool is XRGB8888, the same bytes.
 //! A fused readback or an upload registers synchronously ([`register_sync`]): complete only once the supervisor has
 //! installed and mapped the image (its ACK).
-use super::images::{Ack, Reg, BGRA, REG_DISPLAY2};
+use super::images::{Ack, Reg, BGRA};
 use crate::m2v::{xm2v_last_error, xm2v_texture_get_bytes, xm2v_texture_gpu_resource_id, Xm2vTexture};
 use crate::metrics;
 use std::ffi::{c_void, CStr};

@@ -112,7 +112,7 @@ fi
 
 # The console channel (tools/beringia): a command in macOS through the host, without the network, with its stdout,
 # its stdin and its exit status. Skipped without the host's /dev/beringia-chan or without beringia-chand in the image
-# (beringia demo chrome installs it when tools/beringia/build.sh has built it); --wait covers a daemon that launchd starts late.
+# (beringia demo chrome installs it when `cargo xtask macos chand` has built it); --wait covers a daemon that launchd starts late.
 # As the tree's owner, as every client of a run: one multiplexer per user holds the device, and root's own would find
 # it busy while the owner's (the control panel's) holds it (run 20261214-155412).
 owner=$(stat -c %U "$root")
@@ -120,7 +120,7 @@ bch() { timeout 90 runuser -u "$owner" -- "$BERINGIA_CLI" --chan "$BERINGIA_CHAN
 if [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res beringia-exec SKIP "no $BERINGIA_CHAN_DEV (a host module without the console channel)"
 elif ! grep -q 'chan-daemon' "$rd/meta.txt"; then    # beringia image patch chan-daemon (chan-daemon.py before 25a19f2)
-	res beringia-exec SKIP "no beringia-chand in the image (tools/beringia/build.sh)"
+	res beringia-exec SKIP "no beringia-chand in the image (cargo xtask macos chand)"
 else
 	bch exec -n uname -a > "$out/beringia-exec.txt" 2>&1
 	a=$?
@@ -347,7 +347,7 @@ fi
 if [ ! -c "$BERINGIA_AUDIO_DEV" ]; then
 	res sound-plays SKIP "no $BERINGIA_AUDIO_DEV (a host module without sound)"
 elif ! grep -q 'BeringiaAudio\.driver' "$rd/meta.txt"; then
-	res sound-plays SKIP "no BeringiaAudio.driver in the image (tools/audio/hal/build.sh)"
+	res sound-plays SKIP "no BeringiaAudio.driver in the image (cargo xtask macos audio-hal)"
 elif [ ! -c "$BERINGIA_CHAN_DEV" ]; then
 	res sound-plays SKIP "no $BERINGIA_CHAN_DEV: no way to play in macOS"
 else

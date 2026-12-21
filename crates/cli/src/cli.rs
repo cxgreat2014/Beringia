@@ -901,7 +901,7 @@ enum PatchCommand {
         /// warmed image's beringia; root while there is none yet)
         #[arg(long)]
         user: Option<String>,
-        /// tools/beringia/build.sh's beringia-chand
+        /// cargo xtask macos chand's beringia-chand
         program: PathBuf,
         /// The mounted volume
         mount: PathBuf,
@@ -935,7 +935,7 @@ enum PatchCommand {
         /// Whose the mounted drives are (default: the image's account)
         #[arg(long)]
         user: Option<String>,
-        /// tools/fs/build.sh's beringia-mount
+        /// cargo xtask macos fs-mount's beringia-mount
         program: PathBuf,
         /// The drives, then the mounted volume
         #[arg(required = true, num_args = 2.., value_name = "DRIVE... MNT")]

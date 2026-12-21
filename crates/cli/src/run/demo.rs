@@ -5,7 +5,7 @@
 //! they are, e.g. --do "250:tools/perf/chrome-set.sh before".
 //!
 //! Before: scripts/apps/fetch-chrome.sh ($BERINGIA_WORK/apps/Google Chrome.app), the CPU Metal bundle
-//! (gpu/cpu-metal/scripts/build-bundle.sh), tools/macos/build.sh (cgprobe). The network comes up three seconds after
+//! (`cargo xtask metal bundle`), `cargo xtask macos cgprobe`. The network comes up three seconds after
 //! the modules load (beringia net). With beringia-chand built (or BERINGIA_CHAND), the image gets it too.
 //!
 //! BERINGIA_CHROME_FLAGS (Chrome's flags), BERINGIA_CHROME_BOOT_ARGS (XNU's boot arguments; default the desktop

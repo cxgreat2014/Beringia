@@ -4,7 +4,7 @@
 # interface (xnu_m2v.h) sent over TCP to xm2v-server, which makes the calls on the bridge library on this machine's
 # Vulkan driver. Its tests t2 and t3 run against the bridge itself (t2-local, t3-local) and through xm2v-server on
 # 127.0.0.1 (t2-remote, t3-remote), on dzn and on lavapipe.
-# - The bridge is gpu/cpu-metal/src/m2v-bridge (xnulinux's xnu-m2v-bridge, unchanged), built for Linux against the
+# - The bridge is crates/m2v-bridge (xnulinux's xnu-m2v-bridge, unchanged), built for Linux against the
 #   tree test-m2v.sh copies ($BERINGIA_WORK/gpu/dzn/metal2vulkan), with that tree's nightly: run test-m2v.sh setup
 #   first.
 # - t2 and t3 read t2.metal's library, and Linux has no Metal compiler: gpu/dxg/test/t2/*.ll are its three functions

@@ -58,7 +58,7 @@ setup() {
 		chmod +x "$dzn/rust/rustup-init"
 		"$dzn/rust/rustup-init" -y --no-modify-path --default-toolchain none --profile minimal
 	fi
-	[ -d "$src" ] || die "run gpu/cpu-metal/scripts/fetch-sources.sh first"
+	[ -d "$src" ] || die "run 'cargo xtask metal fetch' first"
 	mkdir -p "$tree"
 	rsync -a --delete --exclude /target --exclude /Cargo.lock "$src/" "$tree/"
 	cp "$here/metal2vulkan.Cargo.lock" "$tree/Cargo.lock"   # the pinned crates; the builds below take --locked

@@ -14,7 +14,7 @@
 //!      SHA256SUMS; the bootstrap image is removed.
 //!
 //! ASSETS: default BERINGIA_ASSETS (ota/AssetData in it); writes ASSETS/cryptex1. Needs the kernel and the kernel
-//! collection, beringia-chand (tools/beringia/build.sh), rawimgpatch (tools/macos/build.sh rawimgpatch) and apfsprogs;
+//! collection, beringia-chand (`cargo xtask macos chand`), rawimgpatch (`cargo xtask macos rawimgpatch`) and apfsprogs;
 //! about 40 GB free under BERINGIA_WORK. Evidence: BERINGIA_WORK/restore-cryptexes (kept when it fails; the next try
 //! keeps its logs in restore-cryptexes.failed-<time> and starts anew) and the boot's run directory.
 use std::fs;

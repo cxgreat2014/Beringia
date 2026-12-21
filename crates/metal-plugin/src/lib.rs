@@ -23,6 +23,7 @@ pub(crate) mod encoders;
 #[cfg(target_os = "macos")]
 pub(crate) mod library;
 #[cfg(target_os = "macos")]
+#[rustfmt::skip]
 #[allow(dead_code, non_camel_case_types, non_snake_case, non_upper_case_globals)]
 pub(crate) mod m2v;
 #[cfg(target_os = "macos")]
