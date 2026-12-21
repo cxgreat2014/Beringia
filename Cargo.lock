@@ -5865,6 +5865,7 @@ dependencies = [
  "beringia-artifacts",
  "beringia-core",
  "beringia-icon",
+ "beringia-kc",
  "beringia-perf",
  "beringia-runs",
  "bindgen",

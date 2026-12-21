@@ -14,6 +14,7 @@ bindgen = { version = "0.72", default-features = false, features = ["runtime", "
 beringia-artifacts = { path = "../crates/artifacts" }
 beringia-core = { path = "../crates/core" }
 beringia-icon = { path = "../crates/icon" }
+beringia-kc = { path = "../crates/kc" }
 beringia-runs = { path = "../crates/runs" }
 # Python-matching argument parsing and output for tree-inventory and clean (were Python tools)
 beringia-perf = { path = "../crates/perf" }

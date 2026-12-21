@@ -5,6 +5,7 @@ pub mod clean;
 pub mod docs;
 pub mod gpud;
 pub mod icons;
+pub mod ioaf2_aux;
 pub mod macos;
 pub mod metal;
 pub mod release;
