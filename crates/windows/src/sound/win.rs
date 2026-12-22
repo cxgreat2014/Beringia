@@ -6,21 +6,21 @@ use super::jitter::Jitter;
 use super::wire::{parse_hello, Decoder, HELLO_LEN};
 use crate::hvsock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use windows::core::GUID;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
-    WAVEFORMATEXTENSIBLE_0,
+    eCapture, eConsole, eRender, IAudioCaptureClient, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
+    MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, DEVICE_STATE_ACTIVE, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
 };
 use windows::Win32::Media::KernelStreaming::WAVE_FORMAT_EXTENSIBLE;
 use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
-use windows::Win32::Networking::WinSock::{closesocket, recv, SEND_RECV_FLAGS, SOCKET};
+use windows::Win32::Networking::WinSock::{closesocket, recv, send, SEND_RECV_FLAGS, SOCKET};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED, STGM_READ};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
@@ -61,6 +61,36 @@ pub fn output_devices() -> Vec<String> {
             return Vec::new();
         };
         outputs(&en)
+            .map(|v| v.into_iter().map(|(n, _)| n).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The active input (capture) devices and their names, as Windows shows them.
+unsafe fn inputs(en: &IMMDeviceEnumerator) -> windows::core::Result<Vec<(String, IMMDevice)>> {
+    let all = en.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+    let mut out = Vec::new();
+    for i in 0..all.GetCount()? {
+        let d = all.Item(i)?;
+        let name = d
+            .OpenPropertyStore(STGM_READ)
+            .and_then(|s| s.GetValue(&PKEY_Device_FriendlyName))
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        out.push((name, d));
+    }
+    Ok(out)
+}
+
+/// The names of the active input devices (the configuration page's list).
+pub fn input_devices() -> Vec<String> {
+    // SAFETY: COM on this thread
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let Ok(en) = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL) else {
+            return Vec::new();
+        };
+        inputs(&en)
             .map(|v| v.into_iter().map(|(n, _)| n).collect())
             .unwrap_or_default()
     }
@@ -279,4 +309,225 @@ pub fn run(o: Options, quit: Arc<AtomicBool>) {
     }
     *done.lock().unwrap() = true;
     let _ = net.join();
+}
+
+/// What the microphone capture thread is given: beringia-audiod's mic port and the chosen Windows input device.
+#[derive(Clone)]
+pub struct MicOptions {
+    pub vm: GUID,
+    pub port: u32,
+    pub idle_exit: u64,
+    /// the input device by the name Windows shows (beringia config's sound.input); None or not found: the default
+    pub device: Option<String>,
+}
+
+fn send_all(s: SOCKET, mut buf: &[u8]) -> bool {
+    while !buf.is_empty() {
+        let n = unsafe { send(s, buf, SEND_RECV_FLAGS(0)) };
+        if n <= 0 {
+            return false;
+        }
+        buf = &buf[n as usize..];
+    }
+    true
+}
+
+struct MicGate {
+    active: bool,
+    closed: bool,
+}
+
+/// Captures 48 kHz 2ch f32le PCM from the chosen input device while `gate.active` is true, sending whole frames to `s`.
+/// Opening and closing the WASAPI `IAudioClient` strictly on `gate.active` ensures the Windows mic indicator turns off
+/// whenever macOS is not recording.
+fn capture_while_active(
+    s: SOCKET,
+    gate: &(Mutex<MicGate>, Condvar),
+    quit: &AtomicBool,
+    device: Option<&str>,
+) -> windows::core::Result<bool> {
+    unsafe {
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let chosen = device.and_then(|n| inputs(&en).ok()?.into_iter().find(|(x, _)| x == n).map(|(_, d)| d));
+        let dev = match chosen {
+            Some(d) => d,
+            None => en.GetDefaultAudioEndpoint(eCapture, eConsole)?,
+        };
+        let client: IAudioClient = dev.Activate(CLSCTX_ALL, None)?;
+        let channels: u16 = 2;
+        let rate: u32 = 48_000;
+        let block = 4 * channels;
+        let wfx = WAVEFORMATEXTENSIBLE {
+            Format: WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16,
+                nChannels: channels,
+                nSamplesPerSec: rate,
+                nAvgBytesPerSec: rate * block as u32,
+                nBlockAlign: block,
+                wBitsPerSample: 32,
+                cbSize: 22,
+            },
+            Samples: WAVEFORMATEXTENSIBLE_0 {
+                wValidBitsPerSample: 32,
+            },
+            dwChannelMask: 3,
+            SubFormat: KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
+        };
+        client.Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_EVENTCALLBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+            200_000,
+            0,
+            &wfx as *const WAVEFORMATEXTENSIBLE as *const WAVEFORMATEX,
+            None,
+        )?;
+        let event = CreateEventW(None, false, false, None)?;
+        client.SetEventHandle(event)?;
+        let capture: IAudioCaptureClient = client.GetService()?;
+        client.Start()?;
+        say("mic: capture started");
+        let mut silence = Vec::<u8>::new();
+        let mut sock_ok = true;
+        loop {
+            if quit.load(Ordering::Relaxed) {
+                break;
+            }
+            {
+                let g = gate.0.lock().unwrap();
+                if !g.active || g.closed {
+                    break;
+                }
+            }
+            if WaitForSingleObject(event, 100) != WAIT_OBJECT_0 {
+                continue;
+            }
+            loop {
+                let packet = match capture.GetNextPacketSize() {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = client.Stop();
+                        let _ = CloseHandle(event);
+                        return Err(e);
+                    }
+                };
+                if packet == 0 {
+                    break;
+                }
+                let mut data: *mut u8 = std::ptr::null_mut();
+                let mut frames: u32 = 0;
+                let mut flags: u32 = 0;
+                if let Err(e) = capture.GetBuffer(&mut data, &mut frames, &mut flags, None, None) {
+                    let _ = client.Stop();
+                    let _ = CloseHandle(event);
+                    return Err(e);
+                }
+                let nbytes = frames as usize * block as usize;
+                let sent = if (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
+                    if silence.len() < nbytes {
+                        silence.resize(nbytes, 0);
+                    }
+                    send_all(s, &silence[..nbytes])
+                } else {
+                    let slice = std::slice::from_raw_parts(data, nbytes);
+                    send_all(s, slice)
+                };
+                let _ = capture.ReleaseBuffer(frames);
+                if !sent {
+                    sock_ok = false;
+                    break;
+                }
+            }
+            if !sock_ok {
+                break;
+            }
+        }
+        let _ = client.Stop();
+        let _ = CloseHandle(event);
+        say("mic: capture stopped");
+        Ok(sock_ok)
+    }
+}
+
+/// Connects to beringia-audiod's mic port, receives 1-byte active/idle signals, and captures from WASAPI only while active.
+pub fn run_mic(o: MicOptions, quit: Arc<AtomicBool>) {
+    // SAFETY: COM on this thread
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        say("mic: CoInitializeEx failed: no microphone");
+        return;
+    }
+    let start = Instant::now();
+    let mut last = None::<Instant>;
+    while !quit.load(Ordering::Relaxed) {
+        let give_up = match last {
+            Some(t) => t.elapsed() > Duration::from_secs(o.idle_exit),
+            None => start.elapsed() > Duration::from_secs(60),
+        };
+        if give_up {
+            return;
+        }
+        let Some(s) = hvsock::connect_port(o.vm, o.port, 2000) else {
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        say(&format!("mic: connected on port {}", o.port));
+        let gate = Arc::new((
+            Mutex::new(MicGate {
+                active: false,
+                closed: false,
+            }),
+            Condvar::new(),
+        ));
+        let reader = {
+            let gate = gate.clone();
+            thread::spawn(move || {
+                let mut b = [0u8; 1];
+                loop {
+                    let n = recv_some(s, &mut b);
+                    if n == 0 {
+                        let mut g = gate.0.lock().unwrap();
+                        g.active = false;
+                        g.closed = true;
+                        gate.1.notify_all();
+                        break;
+                    }
+                    let mut g = gate.0.lock().unwrap();
+                    g.active = b[0] != 0;
+                    gate.1.notify_all();
+                }
+            })
+        };
+        loop {
+            if quit.load(Ordering::Relaxed) {
+                break;
+            }
+            let active = {
+                let mut g = gate.0.lock().unwrap();
+                while !g.active && !g.closed && !quit.load(Ordering::Relaxed) {
+                    let (ng, _) = gate.1.wait_timeout(g, Duration::from_millis(200)).unwrap();
+                    g = ng;
+                }
+                if g.closed || quit.load(Ordering::Relaxed) {
+                    break;
+                }
+                g.active
+            };
+            if active {
+                match capture_while_active(s, &gate, &quit, o.device.as_deref()) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(e) => {
+                        say(&format!("mic: capture device: {e}; retrying in 1 s"));
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            }
+        }
+        unsafe {
+            let _ = closesocket(s);
+        }
+        let _ = reader.join();
+        last = Some(Instant::now());
+    }
 }

@@ -24,7 +24,9 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use beringia_abi::{BERINGIA_AUDIO_CHANNELS, BERINGIA_AUDIO_FRAME_BYTES, BERINGIA_AUDIO_RATE};
+use beringia_abi::{
+    BERINGIA_AUDIO_CHANNELS, BERINGIA_AUDIO_FRAME_BYTES, BERINGIA_AUDIO_MIC_STATE_IOCTL, BERINGIA_AUDIO_RATE,
+};
 
 const RATE: usize = BERINGIA_AUDIO_RATE as usize;
 const FRAME: usize = BERINGIA_AUDIO_FRAME_BYTES as usize;
@@ -63,7 +65,7 @@ fn ms_of(bytes: u64) -> u64 {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]\n                       [--listen-vsock PORT | --listen-unix PATH]"
+        "usage: beringia-audiod [--instance N] [--device PATH] [--tee FILE] [--null] [--latency-ms MS]\n                       [--listen-vsock PORT | --listen-unix PATH]\n                       [--listen-mic-vsock PORT | --listen-mic-unix PATH] [--mic-on-demand 0|1]"
     );
     std::process::exit(2);
 }
@@ -194,10 +196,17 @@ fn open(path: &str, flags: libc::c_int, mode: libc::mode_t) -> std::io::Result<O
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
+fn query_mic_active(fd: libc::c_int) -> Option<bool> {
+    let mut active: libc::c_int = 0;
+    // SAFETY: valid device fd and out pointer for _IOR('B', 0x41, int)
+    let r = unsafe { libc::ioctl(fd, BERINGIA_AUDIO_MIC_STATE_IOCTL as libc::c_ulong, &mut active) };
+    (r == 0).then_some(active != 0)
+}
+
 fn main() {
-    let (mut instance, mut device, mut tee_path, mut listen_unix) =
-        (0i64, None::<String>, None::<String>, None::<String>);
-    let (mut null, mut latency, mut vsock) = (false, 40i64, -1i64);
+    let (mut instance, mut device, mut tee_path, mut listen_unix, mut listen_mic_unix) =
+        (0i64, None::<String>, None::<String>, None::<String>, None::<String>);
+    let (mut null, mut latency, mut vsock, mut mic_vsock, mut mic_on_demand) = (false, 40i64, -1i64, -1i64, true);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {
@@ -214,6 +223,9 @@ fn main() {
             "--latency-ms" => latency = atoi(&val()),
             "--listen-vsock" => vsock = atoi(&val()),
             "--listen-unix" => listen_unix = Some(val()),
+            "--listen-mic-vsock" => mic_vsock = atoi(&val()),
+            "--listen-mic-unix" => listen_mic_unix = Some(val()),
+            "--mic-on-demand" => mic_on_demand = atoi(&val()) != 0,
             _ => usage(),
         }
         i += 2;
@@ -222,6 +234,8 @@ fn main() {
         || !(10..=300).contains(&latency)
         || (listen_unix.is_some() && vsock >= 0)
         || vsock > 0xffff_ffff
+        || (listen_mic_unix.is_some() && mic_vsock >= 0)
+        || mic_vsock > 0xffff_ffff
     {
         usage();
     }
@@ -237,10 +251,16 @@ fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_IGN);
     }
 
-    let fd = open(&device, libc::O_RDONLY | libc::O_NONBLOCK, 0).unwrap_or_else(|e| {
-        say(&format!("{device}: {}", socket::os_text(&e)));
-        std::process::exit(1);
-    });
+    let (fd, writable) = match open(&device, libc::O_RDWR | libc::O_NONBLOCK, 0) {
+        Ok(f) => (f, true),
+        Err(_) => (
+            open(&device, libc::O_RDONLY | libc::O_NONBLOCK, 0).unwrap_or_else(|e| {
+                say(&format!("{device}: {}", socket::os_text(&e)));
+                std::process::exit(1);
+            }),
+            false,
+        ),
+    };
     let tee = tee_path.map(|p| {
         open(&p, libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC, 0o644).unwrap_or_else(|e| {
             say(&format!("{p}: {}", socket::os_text(&e)));
@@ -274,10 +294,39 @@ fn main() {
             tlength: keep as u32,
         }
     };
+    let mut mic = if mic_vsock >= 0 {
+        let m = socket::MicIn::vsock(mic_vsock as u32).unwrap_or_else(|e| {
+            say(&format!("AF_VSOCK mic port {mic_vsock}: {}", socket::os_text(&e)));
+            std::process::exit(1);
+        });
+        say(&format!("waiting for Windows mic on AF_VSOCK port {mic_vsock}"));
+        Some(m)
+    } else if let Some(p) = &listen_mic_unix {
+        if p.len() >= 108 {
+            usage();
+        }
+        let m = socket::MicIn::unix(std::path::Path::new(p)).unwrap_or_else(|e| {
+            say(&format!("{p}: {}", socket::os_text(&e)));
+            std::process::exit(1);
+        });
+        say(&format!("waiting for mic on {p}"));
+        Some(m)
+    } else {
+        None
+    };
+    if let Some(m) = mic.as_mut() {
+        let active = if mic_on_demand {
+            query_mic_active(fd.as_raw_fd()).unwrap_or(false)
+        } else {
+            true
+        };
+        m.set_active(active);
+    }
     say(&format!("reading {device}"));
 
     let mut b = buffer::Backlog::new(BUF_BYTES, keep, 3 * keep, FRAME);
-    let (mut played, mut dropped, mut drops) = (0u64, 0u64, 0u64);
+    let mut mic_buf = Vec::new();
+    let (mut played, mut dropped, mut drops, mut recorded) = (0u64, 0u64, 0u64, 0u64);
     let mut next_report = Instant::now();
     let mut eof = false;
     while !STOP.load(Ordering::SeqCst) && !eof {
@@ -285,36 +334,74 @@ fn main() {
             Sink::Socket(o) => (o.listen_fd(), o.client_fd()),
             _ => (-1, None),
         };
+        let (mic_listen, mic_client) = match &mic {
+            Some(m) => (m.listen_fd(), m.client_fd()),
+            None => (-1, None),
+        };
         let mut p = [
             libc::pollfd {
                 fd: fd.as_raw_fd(),
-                events: libc::POLLIN,
+                events: libc::POLLIN | libc::POLLPRI,
                 revents: 0,
             },
             libc::pollfd {
                 fd: listen,
-                events: libc::POLLIN,
+                events: if listen >= 0 { libc::POLLIN } else { 0 },
                 revents: 0,
             },
             libc::pollfd {
                 fd: client.unwrap_or(-1),
-                events: if b.held().is_empty() { 0 } else { libc::POLLOUT },
+                events: if client.is_some() && !b.held().is_empty() {
+                    libc::POLLOUT
+                } else {
+                    0
+                },
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: mic_listen,
+                events: if mic_listen >= 0 { libc::POLLIN } else { 0 },
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: mic_client.unwrap_or(-1),
+                events: if mic_client.is_some() { libc::POLLIN } else { 0 },
                 revents: 0,
             },
         ];
-        let n = if client.is_some() {
-            3
-        } else if listen >= 0 {
-            2
-        } else {
-            1
-        };
-        // SAFETY: poll on our own array
-        if unsafe { libc::poll(p.as_mut_ptr(), n, 1000) } < 0 {
+        // SAFETY: poll on our own array (fds < 0 are ignored by poll(2))
+        if unsafe { libc::poll(p.as_mut_ptr(), p.len() as libc::nfds_t, 1000) } < 0 {
             let e = std::io::Error::last_os_error();
             if e.raw_os_error() != Some(libc::EINTR) {
                 say(&format!("poll: {}", socket::os_text(&e)));
                 break;
+            }
+        }
+        if let Some(m) = mic.as_mut() {
+            if p[0].revents & libc::POLLPRI != 0 {
+                let active = if mic_on_demand {
+                    query_mic_active(fd.as_raw_fd()).unwrap_or(false)
+                } else {
+                    true
+                };
+                m.set_active(active);
+            }
+            m.accept_new();
+            if mic_client.is_some() && m.client_fd() == mic_client && p[4].revents & libc::POLLIN != 0 {
+                m.recv_frames(&mut mic_buf);
+                if writable && !mic_buf.is_empty() {
+                    // SAFETY: write whole PCM frames into /dev/beringia/<N>/audio
+                    let w = unsafe { libc::write(fd.as_raw_fd(), mic_buf.as_ptr().cast(), mic_buf.len()) };
+                    if w > 0 {
+                        recorded += w as u64;
+                    }
+                }
+            }
+            if mic_client.is_some()
+                && m.client_fd() == mic_client
+                && p[4].revents & (libc::POLLHUP | libc::POLLERR) != 0
+            {
+                m.drop_client("went away");
             }
         }
         // take everything that is there, holding at most 3 x MS of it
@@ -398,10 +485,14 @@ fn main() {
         }
     }
     sink.close();
+    if let Some(m) = mic.as_mut() {
+        m.drop_client("the run ended");
+    }
     say(&format!(
-        "{}; played {} ms, dropped {} ms",
+        "{}; played {} ms, dropped {} ms, recorded {} ms",
         if eof { "end of the run" } else { "stopped" },
         ms_of(played),
-        ms_of(dropped)
+        ms_of(dropped),
+        ms_of(recorded)
     ));
 }

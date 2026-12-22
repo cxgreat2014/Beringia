@@ -51,15 +51,18 @@ for u in https://swscan.apple.com https://github.com https://raw.githubuserconte
 		echo "failed"
 done
 if [ "$install" = 1 ] && ! /usr/bin/xcode-select -p > /dev/null 2>&1; then
+	# macOS softwareupdate only advertises Command Line Tools when this placeholder file exists.
+	echo beringia | sudo -S -p '' /usr/bin/touch /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 	line "softwareupdate --list"
 	/bin/bash -c 'echo beringia | sudo -S -p "" /usr/sbin/softwareupdate --list' 2>&1 | tail -40
 	label=$(/bin/bash -c 'echo beringia | sudo -S -p "" /usr/sbin/softwareupdate --list' 2>/dev/null |
-		/usr/bin/awk '/Command Line Tools/ && !/Title:/ { sub(/^[^A-Za-z]*/, ""); print; exit }')
+		/usr/bin/awk '/Command Line Tools/ && !/Title:/ { sub(/^.*Label:[[:space:]]*/, ""); sub(/^[^A-Za-z]*/, ""); print; exit }')
 	line "install Command Line Tools: ${label:-none found}"
 	if [ -n "$label" ]; then
 		echo beringia | sudo -S -p '' /usr/sbin/softwareupdate -i "$label" 2>&1 | tail -15
 		echo beringia | sudo -S -p '' /usr/bin/xcode-select -s /Library/Developer/CommandLineTools 2>&1
 	fi
+	echo beringia | sudo -S -p '' /bin/rm -f /tmp/.com.apple.dt.CommandLineTools.installondemand.in-progress
 fi
 line "Command Line Tools"
 p=$(/usr/bin/xcode-select -p 2>&1)
@@ -73,8 +76,16 @@ if /usr/bin/git --version > /dev/null 2>&1; then check PASS git "$(/usr/bin/git 
 if [ "$install" = 1 ] && ! have brew; then
 	line "Homebrew installer"
 	echo beringia | sudo -S -p '' -v 2> /dev/null
-	/usr/bin/curl -fsSL --max-time 120 https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o /tmp/brew-install.sh &&
-		CI=1 NONINTERACTIVE=1 /bin/bash /tmp/brew-install.sh </dev/null 2>&1 | tail -25
+	if [ "$(uname -m)" = "arm64" ]; then
+		/usr/bin/curl -fsSL --max-time 120 https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh -o /tmp/brew-install.sh &&
+			CI=1 NONINTERACTIVE=1 /bin/bash /tmp/brew-install.sh </dev/null 2>&1 | tail -25
+	else
+		# Upstream Homebrew install.sh dropped Intel macOS; install via official untar-anywhere tarball into /usr/local/Homebrew.
+		echo beringia | sudo -S -p '' mkdir -p /usr/local/Homebrew /usr/local/bin /usr/local/Cellar /usr/local/Caskroom /usr/local/Frameworks /usr/local/etc /usr/local/include /usr/local/lib /usr/local/opt /usr/local/sbin /usr/local/share /usr/local/var
+		echo beringia | sudo -S -p '' chown -R "$(id -un):admin" /usr/local/Homebrew /usr/local/bin /usr/local/Cellar /usr/local/Caskroom /usr/local/Frameworks /usr/local/etc /usr/local/include /usr/local/lib /usr/local/opt /usr/local/sbin /usr/local/share /usr/local/var
+		/usr/bin/curl -fsSL --max-time 180 https://github.com/Homebrew/brew/tarball/HEAD | /usr/bin/tar xz --strip-components 1 -C /usr/local/Homebrew
+		ln -sf /usr/local/Homebrew/bin/brew /usr/local/bin/brew
+	fi
 fi
 [ -x /usr/local/bin/brew ] && eval "$(/usr/local/bin/brew shellenv)" 2> /dev/null
 [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)" 2> /dev/null

@@ -245,6 +245,20 @@ static long ldr_audio(struct ldr *l, unsigned long a1, unsigned long a2)
 	return bh_audio_write(l->inst, buf, a2);
 }
 
+static long ldr_audio_read(struct ldr *l, unsigned long a1, unsigned long a2)
+{
+	void *buf;
+
+	if (a1 == 0 && a2 <= 1)
+		return bh_audio_read(l->inst, NULL, a2);
+	if (!a2 || a2 > 4096 || (a1 & 4095) + a2 > 4096 || a2 % BERINGIA_AUDIO_FRAME_BYTES)
+		return -EINVAL;
+	buf = bh_phys(l->inst, a1, a2);
+	if (!buf)
+		return -EFAULT;
+	return bh_audio_read(l->inst, buf, a2);
+}
+
 static long ldr_chan(struct ldr *l, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	void *buf;
@@ -573,6 +587,8 @@ static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned
 		return ldr_chan(l, nr, a1, a2);
 	case BERINGIA_CALL_AUDIO_WRITE:
 		return ldr_audio(l, a1, a2);
+	case BERINGIA_CALL_AUDIO_READ:
+		return ldr_audio_read(l, a1, a2);
 	case BERINGIA_CALL_FS_OPEN:
 	case BERINGIA_CALL_FS_KICK:
 	case BERINGIA_CALL_FS_CLOSE:

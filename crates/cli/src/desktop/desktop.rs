@@ -31,15 +31,97 @@ use crate::run::common::{log, num, owner, prep_mark, prep_times, stale_artifacts
 use crate::run::machine;
 use crate::run::sys::Sys;
 
-/// What the snapshot gets: the CPU Metal bundle, the sound card and the console channel's daemon, each a `beringia
-/// image patch` (the experiment appends the mount point to the last command and sets MNT, and BERINGIA_CLI to itself).
+/// The effective display path chosen for a desktop start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayPath {
+    Gpu,
+    Software { fallback_reason: Option<&'static str> },
+}
+
+impl DisplayPath {
+    pub fn is_software(self) -> bool {
+        matches!(self, DisplayPath::Software { .. })
+    }
+}
+
+/// Choose GPU vs software display path: explicit `software` stays software; otherwise when `/dev/dxg`,
+/// `dzn_icd.json`, or `beringia-gpud` is absent (e.g. a host without WSL GPU-PV / dGPU), fall back cleanly to the
+/// software display path (`beringia_metal=0 beringia_present=0`).
+pub fn resolve_display_path(
+    configured: &str,
+    dxg_exists: bool,
+    dzn_icd_exists: bool,
+    gpud_exists: bool,
+) -> DisplayPath {
+    if configured == "software" {
+        return DisplayPath::Software { fallback_reason: None };
+    }
+    if !dxg_exists {
+        return DisplayPath::Software {
+            fallback_reason: Some("/dev/dxg is absent (no WSL GPU paravirtualization)"),
+        };
+    }
+    if !dzn_icd_exists {
+        return DisplayPath::Software {
+            fallback_reason: Some("dzn_icd.json is absent"),
+        };
+    }
+    if !gpud_exists {
+        return DisplayPath::Software {
+            fallback_reason: Some("beringia-gpud is absent"),
+        };
+    }
+    DisplayPath::Gpu
+}
+
+/// What the snapshot gets: the CPU Metal bundle (when present), the sound card and the console channel's daemon, each
+/// a `beringia image patch` (the experiment appends the mount point to the last command and sets MNT, and BERINGIA_CLI
+/// to itself).
 pub fn image_patch(bundle: &str, sound: &str, chand: &str, agent: &str) -> String {
-    format!(
-        "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\" && \
-         \"$BERINGIA_CLI\" image patch copy-into \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\" && \
-         \"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\" \"$MNT\" && \
-         \"$BERINGIA_CLI\" image patch displays-agent \"{agent}\""
+    let mut parts = Vec::new();
+    if !bundle.is_empty() {
+        parts.push(format!(
+            "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\""
+        ));
+    }
+    parts.push(format!(
+        "\"$BERINGIA_CLI\" image patch copy-into \"{sound}\" /Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver \"$MNT\""
+    ));
+    parts.push(format!(
+        "\"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\" \"$MNT\""
+    ));
+    parts.push(format!("\"$BERINGIA_CLI\" image patch displays-agent \"{agent}\""));
+    parts.join(" && ")
+}
+
+/// sound.output and sound.input from the caller's configuration (`beringia config`).
+fn sound_devices() -> (String, String) {
+    let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
+    let get = |key: &str, var: &str| {
+        std::env::var(var)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .or_else(|| c.as_ref().and_then(|c| c.get(key).ok().map(|v| v.to_string())))
+            .unwrap_or_default()
+    };
+    (
+        get("sound.output", "BERINGIA_SOUND_OUTPUT"),
+        get("sound.input", "BERINGIA_SOUND_INPUT"),
     )
+}
+
+/// Extra window options for configured audio output/input devices.
+pub fn sound_window_options(output: &str, input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if !output.is_empty() {
+        out.push("--sound-output".into());
+        out.push(output.into());
+    }
+    if !input.is_empty() {
+        out.push("--sound-input".into());
+        out.push(input.into());
+    }
+    out
 }
 
 /// display.mode and display.menubar from the caller's configuration (`beringia config`); BERINGIA_DISPLAY_MODE and
@@ -89,10 +171,13 @@ pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli:
 /// a line: what `beringia desktop` gives the window, for the control panel's reopened window. None in the desktop mode.
 pub fn window_args(env: &Env) -> Result<i32, String> {
     let (mode, menubar) = display_mode();
+    let (sound_out, sound_in) = sound_devices();
     let (_, _, owner) = owner(env);
     let bi: u32 = num(env, "bi", 0);
     let distro = machine::wsl_distro(&Sys::from_env());
-    for a in window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi) {
+    let mut args = window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi);
+    args.extend(sound_window_options(&sound_out, &sound_in));
+    for a in args {
         println!("{a}");
     }
     Ok(0)
@@ -282,23 +367,43 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     if machine::active(sys, bi) {
         return Err("a run is going: end it first (beringia desktop --stop, or beringia stop --run)".into());
     }
-    display::prereq(env)?;
+    let display_paths = display::Paths::of(env);
+    let display_path = resolve_display_path(
+        var(env, "BERINGIA_DISPLAY_PATH"),
+        Path::new("/dev/dxg").exists(),
+        display_paths.dzn.join("dzn_icd.json").exists(),
+        display_paths.gpud.is_file(),
+    );
+    let software = display_path.is_software();
+    if let DisplayPath::Software {
+        fallback_reason: Some(reason),
+    } = display_path
+    {
+        log(&format!(
+            "display fallback: {reason}; starting on software display path (beringia_metal=0 beringia_present=0)"
+        ));
+    }
+    display::prereq_for(env, software)?;
     if let Some(e) = key_problem(var(env, "BERINGIA_OSK_FILE")) {
         return Err(e);
     }
     let root = env.root().to_path_buf();
     let (_, _, owner) = owner(env);
-    // a release's artifacts are its own commit's (xtask release built and checked them): there is nothing to compare
-    if !stale_artifacts(env, "display-acceptance")?.is_empty() {
-        return Err(format!(
-            "the GPU artifacts are stale (as {owner}: cargo xtask artifacts build --gate display-acceptance)"
-        ));
-    }
-    let bundle = format!("{}/gpu/dzn/remote-client/XnuCpuMetal.bundle", var(env, "BERINGIA_WORK"));
-    if !Path::new(&bundle).is_dir() {
-        return Err(format!(
-            "no {bundle} (cargo xtask artifacts build --gate display-acceptance)"
-        ));
+    let mut bundle = format!("{}/gpu/dzn/remote-client/XnuCpuMetal.bundle", var(env, "BERINGIA_WORK"));
+    if !software {
+        // a release's artifacts are its own commit's (xtask release built and checked them): there is nothing to compare
+        if !stale_artifacts(env, "display-acceptance")?.is_empty() {
+            return Err(format!(
+                "the GPU artifacts are stale (as {owner}: cargo xtask artifacts build --gate display-acceptance)"
+            ));
+        }
+        if !Path::new(&bundle).is_dir() {
+            return Err(format!(
+                "no {bundle} (cargo xtask artifacts build --gate display-acceptance)"
+            ));
+        }
+    } else if !Path::new(&bundle).is_dir() {
+        bundle.clear();
     }
     let chand = format!("{}/tools/beringia/beringia-chand", var(env, "BERINGIA_BUILD"));
     if !Path::new(&chand).is_file() {
@@ -334,7 +439,7 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         phases: None,
         run_dir: None,
     };
-    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent);
+    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent, software);
     finish(sys, &mut run);
     match r {
         Ok(()) if signals::caught() => Ok(130),
@@ -354,6 +459,7 @@ fn go(
     sound: &str,
     chand: &str,
     agent: &str,
+    software: bool,
 ) -> Result<(), String> {
     let (root, log_dir) = (run.root.clone(), run.log_dir.clone());
     let emit = var(env, "BERINGIA_EMIT_PHASES") == "1";
@@ -361,11 +467,7 @@ fn go(
         "" => display::DESKTOP_BOOT_ARGS,
         b => b,
     };
-    let args = boot_args(
-        base,
-        var(env, "BERINGIA_DISPLAY_PATH") == "software",
-        var(env, "BERINGIA_BOOT_VERBOSE") != "0",
-    );
+    let args = boot_args(base, software, var(env, "BERINGIA_BOOT_VERBOSE") != "0");
     let mut exp = Command::new(exe());
     exp.env("BERINGIA_GATE", "display-acceptance")
         .env("BERINGIA_BOOT_ARGS", &args);
@@ -387,7 +489,8 @@ fn go(
         log_dir.display()
     ));
     let (mode, menubar) = display_mode();
-    let options = window_options(
+    let (sound_out, sound_in) = sound_devices();
+    let mut options = window_options(
         &mode,
         &menubar,
         &machine::wsl_distro(sys),
@@ -395,7 +498,12 @@ fn go(
         &exe().display().to_string(),
         run.bi,
     );
-    run.side = Some(Side::start(env, &log_dir, "desktop", &options)?);
+    options.extend(sound_window_options(&sound_out, &sound_in));
+    run.side = Some(if software {
+        Side::start_software(env, &log_dir, "desktop")?
+    } else {
+        Side::start(env, &log_dir, "desktop", &options)?
+    });
     prep_mark("display side started");
     // the watcher of the boot's phases: as the tree's owner, whose the console channel's device is (beringia boot)
     let timeout = match var(env, "DESKTOP_BOOT_TIMEOUT") {
@@ -917,5 +1025,51 @@ mod tests {
         std::fs::write(&f, "x").unwrap();
         assert_eq!(key_problem(&f.display().to_string()), None);
         let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn no_dgpu_falls_back_to_software_display_path() {
+        assert_eq!(resolve_display_path("gpu", true, true, true), DisplayPath::Gpu);
+        assert_eq!(
+            resolve_display_path("software", true, true, true),
+            DisplayPath::Software { fallback_reason: None }
+        );
+        assert!(matches!(
+            resolve_display_path("gpu", false, true, true),
+            DisplayPath::Software {
+                fallback_reason: Some(r)
+            } if r.contains("/dev/dxg")
+        ));
+        assert!(matches!(
+            resolve_display_path("gpu", true, false, true),
+            DisplayPath::Software {
+                fallback_reason: Some(r)
+            } if r.contains("dzn_icd.json")
+        ));
+        assert!(matches!(
+            resolve_display_path("gpu", true, true, false),
+            DisplayPath::Software {
+                fallback_reason: Some(r)
+            } if r.contains("beringia-gpud")
+        ));
+    }
+
+    #[test]
+    fn sound_options_only_include_non_empty_devices() {
+        assert!(sound_window_options("", "").is_empty());
+        assert_eq!(
+            sound_window_options("Speakers", "USB Mic"),
+            ["--sound-output", "Speakers", "--sound-input", "USB Mic"]
+        );
+        assert_eq!(sound_window_options("", "USB Mic"), ["--sound-input", "USB Mic"]);
+    }
+
+    #[test]
+    fn software_image_patch_omits_missing_gpu_bundle() {
+        let patch = image_patch("", "/s/BeringiaAudio.driver", "/c/beringia-chand", "/a/agent");
+        assert!(!patch.contains("XnuCpuMetal.bundle"));
+        assert!(patch.contains("BeringiaAudio.driver"));
+        assert!(patch.contains("chan-daemon"));
+        assert!(patch.contains("displays-agent"));
     }
 }

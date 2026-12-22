@@ -53,12 +53,18 @@ class BeringiaAudio : public IOService {
 	OSDeclareDefaultStructors(BeringiaAudio)
 
 	UInt64 fHostCall = 0;
-	IOLock *fLock = nullptr;                // the page and fClient
+	IOLock *fLock = nullptr;                // the output page and fClient
+	IOLock *fInLock = nullptr;              // the input page and fMicActive
 	IOBufferMemoryDescriptor *fPage = nullptr;
 	uint8_t *fPageVA = nullptr;
 	UInt64 fPagePA = 0;
+	IOBufferMemoryDescriptor *fInPage = nullptr;
+	uint8_t *fInPageVA = nullptr;
+	UInt64 fInPagePA = 0;
 	OSObject *fClient = nullptr;            // the one user client (not retained: it clears this when it closes)
-	bool fBroken = false;                   // a host call failed: no more sound this boot
+	bool fBroken = false;                   // an output host call failed: no more playback this boot
+	bool fHasInput = false;                 // host supports BERINGIA_CALL_AUDIO_READ
+	bool fMicActive = false;
 
 public:
 	bool start(IOService *provider) override;
@@ -68,6 +74,8 @@ public:
 	void detachClient(OSObject *client);
 	long write(const void *bytes, uint32_t length);
 	void reset();
+	long read(void *bytes, uint32_t length);
+	void micControl(bool active);
 };
 
 OSDefineMetaClassAndStructors(BeringiaAudio, IOService)
@@ -79,6 +87,8 @@ class BeringiaAudioUserClient : public IOUserClient {
 
 	static IOReturn methodWrite(OSObject *target, void *reference, IOExternalMethodArguments *args);
 	static IOReturn methodReset(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn methodRead(OSObject *target, void *reference, IOExternalMethodArguments *args);
+	static IOReturn methodMicControl(OSObject *target, void *reference, IOExternalMethodArguments *args);
 
 public:
 	bool start(IOService *provider) override;
@@ -102,14 +112,23 @@ bool BeringiaAudio::start(IOService *provider)
 		return false;
 	}
 	fLock = IOLockAlloc();
+	fInLock = IOLockAlloc();
 	fPage = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
 	    (IOOptionBits)kIOMemoryPhysicallyContiguous | (IOOptionBits)kIODirectionOut, pageBytes, ~(mach_vm_address_t)0);
 	if (fPage) {
 		fPageVA = static_cast<uint8_t *>(fPage->getBytesNoCopy());
 		fPagePA = fPage->getPhysicalSegment(0, &length, kIOMemoryMapperNone);
 	}
-	if (!fLock || !fPageVA || !fPagePA || length < pageBytes) {
-		IOLog("BeringiaAudio: no memory for the page\n");
+	IOByteCount inLength = 0;
+	fInPage = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
+	    (IOOptionBits)kIOMemoryPhysicallyContiguous | (IOOptionBits)kIODirectionIn, pageBytes, ~(mach_vm_address_t)0);
+	if (fInPage) {
+		fInPageVA = static_cast<uint8_t *>(fInPage->getBytesNoCopy());
+		fInPagePA = fInPage->getPhysicalSegment(0, &inLength, kIOMemoryMapperNone);
+	}
+	if (!fLock || !fInLock || !fPageVA || !fPagePA || length < pageBytes || !fInPageVA || !fInPagePA ||
+	    inLength < pageBytes) {
+		IOLog("BeringiaAudio: no memory for the pages\n");
 		return false;
 	}
 	// (0, 0) is a reset and the probe: a loader without sound answers -ENOSYS (and logs the unknown call once)
@@ -118,18 +137,23 @@ bool BeringiaAudio::start(IOService *provider)
 		IOLog("BeringiaAudio: the host has no sound (%ld)\n", probe);
 		return false;
 	}
+	fHasInput = hostCall(fHostCall, BERINGIA_CALL_AUDIO_READ, 0, 0) >= 0;
 	registerService();      // the plug-in's loading condition
-	IOLog("BeringiaAudio: %u Hz, %u channels, to the host's /dev/beringia-audio\n", BERINGIA_AUDIO_RATE,
-	    BERINGIA_AUDIO_CHANNELS);
+	IOLog("BeringiaAudio: %u Hz, %u channels, to the host's /dev/beringia-audio (input=%d)\n", BERINGIA_AUDIO_RATE,
+	    BERINGIA_AUDIO_CHANNELS, fHasInput ? 1 : 0);
 	return true;
 }
 
 void BeringiaAudio::free()
 {
 	OSSafeReleaseNULL(fPage);
+	OSSafeReleaseNULL(fInPage);
 	if (fLock)
 		IOLockFree(fLock);
+	if (fInLock)
+		IOLockFree(fInLock);
 	fLock = nullptr;
+	fInLock = nullptr;
 	IOService::free();
 }
 
@@ -147,13 +171,17 @@ bool BeringiaAudio::attachClient(OSObject *client)
 
 void BeringiaAudio::detachClient(OSObject *client)
 {
+	bool hadClient = false;
 	IOLockLock(fLock);
 	if (fClient == client) {
 		fClient = nullptr;
+		hadClient = true;
 		if (!fBroken)
 			hostCall(fHostCall, BERINGIA_CALL_AUDIO_WRITE, 0, 0);   // what it left queued is not played
 	}
 	IOLockUnlock(fLock);
+	if (hadClient)
+		micControl(false);
 }
 
 // The bytes the host took (length or 0), or -1 once the host call has failed.
@@ -181,6 +209,42 @@ void BeringiaAudio::reset()
 	if (!fBroken)
 		hostCall(fHostCall, BERINGIA_CALL_AUDIO_WRITE, 0, 0);
 	IOLockUnlock(fLock);
+}
+
+long BeringiaAudio::read(void *bytes, uint32_t length)
+{
+	long r = 0;
+
+	IOLockLock(fInLock);
+	if (fHasInput) {
+		r = hostCall(fHostCall, BERINGIA_CALL_AUDIO_READ, fInPagePA, length);
+		if (r < 0 || r > (long)length) {
+			IOLog("BeringiaAudio: read host call failed (%ld): disabling input\n", r);
+			fHasInput = false;
+			fMicActive = false;
+			r = 0;
+		} else if (r > 0) {
+			memcpy(bytes, fInPageVA, (size_t)r);
+		}
+	}
+	IOLockUnlock(fInLock);
+	return r;
+}
+
+void BeringiaAudio::micControl(bool active)
+{
+	IOLockLock(fInLock);
+	if (fHasInput && fMicActive != active) {
+		long r = hostCall(fHostCall, BERINGIA_CALL_AUDIO_READ, 0, active ? 1 : 0);
+		if (r < 0) {
+			IOLog("BeringiaAudio: micControl(%d) failed (%ld): disabling input\n", active ? 1 : 0, r);
+			fHasInput = false;
+			fMicActive = false;
+		} else {
+			fMicActive = active;
+		}
+	}
+	IOLockUnlock(fInLock);
 }
 
 // ---- the user client ----
@@ -236,6 +300,33 @@ IOReturn BeringiaAudioUserClient::methodReset(OSObject *target, void *, IOExtern
 	return kIOReturnSuccess;
 }
 
+IOReturn BeringiaAudioUserClient::methodRead(OSObject *target, void *, IOExternalMethodArguments *args)
+{
+	BeringiaAudioUserClient *self = static_cast<BeringiaAudioUserClient *>(target);
+	uint32_t cap = args->structureOutputSize;
+	uint32_t want;
+	long r;
+
+	if (!self->fAudio || args->structureOutputDescriptor || !args->structureOutput)
+		return kIOReturnBadArgument;
+	want = args->scalarInput[0] <= cap ? (uint32_t)args->scalarInput[0] : cap;
+	if (!want || want > pageBytes || want % BERINGIA_AUDIO_FRAME_BYTES)
+		return kIOReturnBadArgument;
+	r = self->fAudio->read(args->structureOutput, want);
+	args->structureOutputSize = r > 0 ? (uint32_t)r : 0;
+	return kIOReturnSuccess;
+}
+
+IOReturn BeringiaAudioUserClient::methodMicControl(OSObject *target, void *, IOExternalMethodArguments *args)
+{
+	BeringiaAudioUserClient *self = static_cast<BeringiaAudioUserClient *>(target);
+
+	if (!self->fAudio)
+		return kIOReturnNotOpen;
+	self->fAudio->micControl(args->scalarInput[0] != 0);
+	return kIOReturnSuccess;
+}
+
 IOReturn BeringiaAudioUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
     IOExternalMethodDispatch *dispatch, OSObject *target, void *reference)
 {
@@ -243,6 +334,8 @@ IOReturn BeringiaAudioUserClient::externalMethod(uint32_t selector, IOExternalMe
 	static const IOExternalMethodDispatch methods[] = {
 		{ &BeringiaAudioUserClient::methodWrite, 0, kIOUCVariableStructureSize, 1, 0 },
 		{ &BeringiaAudioUserClient::methodReset, 0, 0, 0, 0 },
+		{ &BeringiaAudioUserClient::methodRead, 1, 0, 0, kIOUCVariableStructureSize },
+		{ &BeringiaAudioUserClient::methodMicControl, 1, 0, 0, 0 },
 	};
 
 	if (selector >= sizeof(methods) / sizeof(methods[0]))

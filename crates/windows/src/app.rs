@@ -47,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
 [--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] \
-[--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME]
+[--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
 struct Options {
@@ -63,6 +63,7 @@ struct Options {
     window_cap: usize,
     input: input::Prefs,
     sound_output: Option<String>,
+    sound_input: Option<String>,
     mode: Mode,
     menubar: bool,
     agent_cli: String,
@@ -95,6 +96,7 @@ fn options() -> Result<Options, String> {
         window_cap: 16,
         input: input::Prefs::default(),
         sound_output: None,
+        sound_input: None,
         mode: Mode::Desktop,
         menubar: true,
         agent_cli: "beringia".into(),
@@ -119,6 +121,7 @@ fn options() -> Result<Options, String> {
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
             "--sound-output" => o.sound_output = Some(val()?).filter(|v| !v.is_empty()),
+            "--sound-input" => o.sound_input = Some(val()?).filter(|v| !v.is_empty()),
             "--mode" => {
                 o.mode = match val()?.as_str() {
                     "desktop" => Mode::Desktop,
@@ -758,8 +761,9 @@ pub fn main() -> i32 {
     let mut control = Control::start(target);
     let quit = Arc::new(AtomicBool::new(false));
     if let (false, Some(vm)) = (o.no_sound, o.vm.as_deref()) {
+        let guid = hvsock::parse_guid(vm).unwrap();
         let so = sound::win::Options {
-            vm: hvsock::parse_guid(vm).unwrap(),
+            vm: guid,
             port: 47851 + n,
             target_ms: 40,
             max_ms: 150,
@@ -768,6 +772,14 @@ pub fn main() -> i32 {
         };
         let q = quit.clone();
         std::thread::spawn(move || sound::win::run(so, q));
+        let mo = sound::win::MicOptions {
+            vm: guid,
+            port: 47951 + n,
+            idle_exit: 10,
+            device: o.sound_input.clone(),
+        };
+        let q = quit.clone();
+        std::thread::spawn(move || sound::win::run_mic(mo, q));
     }
     // SAFETY: Alt+F11 for this thread (the window surfaces are hidden then; it must still reach the program)
     let hotkey = unsafe { RegisterHotKey(None, 1, MOD_ALT | MOD_NOREPEAT, VK_F11.0 as u32) }.is_ok();

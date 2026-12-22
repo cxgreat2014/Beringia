@@ -142,7 +142,9 @@ pub const kAudioChannelLabel_Left: AudioChannelLabel = 1;
 pub const kAudioChannelLabel_Right: AudioChannelLabel = 2;
 pub const kAudioDeviceClockAlgorithmRaw: u32 = fourcc(b"raww");
 pub const kAudioStreamTerminalTypeSpeaker: u32 = fourcc(b"spkr");
+pub const kAudioStreamTerminalTypeMicrophone: u32 = fourcc(b"micr");
 pub const kAudioServerPlugInIOOperationWriteMix: u32 = fourcc(b"rite");
+pub const kAudioServerPlugInIOOperationReadInput: u32 = fourcc(b"read");
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -14,6 +14,7 @@ pub const BERINGIA_ECONNRESET: u32 = 104;
 pub const BERINGIA_AUDIO_RATE: u32 = 48000;
 pub const BERINGIA_AUDIO_CHANNELS: u32 = 2;
 pub const BERINGIA_AUDIO_FRAME_BYTES: u32 = 8;
+pub const BERINGIA_AUDIO_MIC_STATE_IOCTL: u32 = 2147762753;
 pub const BERINGIA_AUDIO_HELLO_VERSION: u32 = 1;
 pub const BERINGIA_PENDING_TIMER: u32 = 1;
 pub const BERINGIA_PENDING_IPI: u32 = 2;
@@ -115,6 +116,7 @@ pub const beringia_call_BERINGIA_CALL_FS_OPEN: beringia_call = 44;
 pub const beringia_call_BERINGIA_CALL_FS_KICK: beringia_call = 45;
 pub const beringia_call_BERINGIA_CALL_FS_CLOSE: beringia_call = 46;
 pub const beringia_call_BERINGIA_CALL_AUDIO_WRITE: beringia_call = 48;
+pub const beringia_call_BERINGIA_CALL_AUDIO_READ: beringia_call = 49;
 pub type beringia_call = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]

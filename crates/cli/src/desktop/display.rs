@@ -34,6 +34,7 @@ pub struct Paths {
     pub gpud: PathBuf,
     pub dzn: PathBuf,
     pub audiod: PathBuf,
+    pub viewer: PathBuf,
     pub windows: PathBuf,
     pub relay: PathBuf,
     pub instance: u32,
@@ -43,10 +44,17 @@ pub struct Paths {
 impl Paths {
     pub fn of(env: &Env) -> Paths {
         let build = var(env, "BERINGIA_BUILD");
+        let audiod_var = var(env, "BERINGIA_AUDIOD");
+        let viewer = if audiod_var.is_empty() {
+            Path::new(build).join("target/release/beringia-viewer")
+        } else {
+            Path::new(audiod_var).with_file_name("beringia-viewer")
+        };
         Paths {
             gpud: Path::new(var(env, "BERINGIA_GPUD_OUT")).join("beringia-gpud"),
             dzn: Path::new(var(env, "BERINGIA_WORK")).join("gpu/dzn"),
             audiod: PathBuf::from(var(env, "BERINGIA_AUDIOD")),
+            viewer,
             windows: Path::new(build).join("windows/beringia-windows.exe"),
             relay: Path::new(build).join("windows/beringia-relay"),
             instance: var(env, "BERINGIA_INSTANCE").parse().unwrap_or(0),
@@ -147,6 +155,48 @@ pub fn prereq(env: &Env) -> Result<(), String> {
         return Err("no /mnt/wslg: the relay runs in WSLg's system distribution".into());
     }
     Ok(())
+}
+
+/// Prerequisites for either the GPU display path or the software display path (`beringia-viewer`).
+pub fn prereq_for(env: &Env, software: bool) -> Result<(), String> {
+    if !software {
+        return prereq(env);
+    }
+    let p = Paths::of(env);
+    let viewer_ok = p.viewer.is_file() || on_path("beringia-viewer");
+    let display_ok = std::env::var("DISPLAY").is_ok_and(|v| !v.is_empty())
+        || std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| !v.is_empty())
+        || Path::new("/mnt/wslg").is_dir();
+    software_prereq_check(&p.viewer, viewer_ok, display_ok)
+}
+
+fn software_prereq_check(viewer: &Path, viewer_ok: bool, display_ok: bool) -> Result<(), String> {
+    if !viewer_ok {
+        return Err(format!(
+            "missing software display viewer: {} (cargo xtask build --release)",
+            viewer.display()
+        ));
+    }
+    if !display_ok {
+        return Err(
+            "no graphical display (DISPLAY, WAYLAND_DISPLAY, or /mnt/wslg) for the software display path".into(),
+        );
+    }
+    Ok(())
+}
+
+fn mic_on_demand() -> bool {
+    if let Ok(v) = std::env::var("BERINGIA_MIC_ON_DEMAND") {
+        match v.as_str() {
+            "0" | "false" => return false,
+            "1" | "true" => return true,
+            _ => {}
+        }
+    }
+    beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus())
+        .ok()
+        .and_then(|c| c.get("sound.mic_on_demand").ok().cloned())
+        .is_none_or(|v| matches!(v, beringia_core::config::Value::Bool(true)))
 }
 
 fn log_to(path: &Path) -> Stdio {
@@ -252,6 +302,9 @@ pub fn record_owner(state: &Path) {
 pub struct Side {
     pub window: Option<Child>,
     window_exe: String,
+    software: bool,
+    viewer: Arc<Mutex<Option<Child>>>,
+    viewer_started: Arc<AtomicBool>,
     relay: Arc<Mutex<Option<Child>>>,
     gpud: Arc<Mutex<Option<Child>>>,
     audiod: Arc<Mutex<Option<Child>>>,
@@ -370,11 +423,114 @@ impl Side {
         Ok(Side {
             window: Some(window),
             window_exe,
+            software: false,
+            viewer: Arc::default(),
+            viewer_started: Arc::new(AtomicBool::new(false)),
             relay,
             gpud: Arc::default(),
             audiod: Arc::default(),
             stop,
             waiters: vec![waiter],
+            paths,
+            state,
+        })
+    }
+
+    /// The software display side (no dGPU / `display.path = software`): `beringia-viewer` on `/dev/beringia/<N>/fb`
+    /// plus `beringia-audiod` on PulseAudio once the audio device appears.
+    pub fn start_software(env: &Env, dir: &Path, tag: &str) -> Result<Side, String> {
+        let paths = Paths::of(env);
+        let inst = paths.instance;
+        let state = PathBuf::from(var(env, "BERINGIA_STATE"));
+        let _ = std::fs::create_dir_all(&state);
+        record_owner(&state);
+        let stop = Arc::new(AtomicBool::new(false));
+        let viewer: Arc<Mutex<Option<Child>>> = Arc::default();
+        let viewer_started = Arc::new(AtomicBool::new(false));
+        let audiod: Arc<Mutex<Option<Child>>> = Arc::default();
+        let mut waiters = Vec::new();
+        // viewer waiter: starts beringia-viewer once /dev/beringia/<inst>/fb is present
+        {
+            let (stop, slot, started) = (stop.clone(), viewer.clone(), viewer_started.clone());
+            let fb_dev = var(env, "BERINGIA_FB_DEV").to_string();
+            let log = dir.join(format!("viewer-{tag}.log"));
+            let viewer_bin = if paths.viewer.is_file() {
+                paths.viewer.clone()
+            } else {
+                PathBuf::from("beringia-viewer")
+            };
+            let state = state.clone();
+            waiters.push(std::thread::spawn(move || {
+                if !wait_for(&stop, || Path::new(&fb_dev).exists() && instance_active(inst)) {
+                    started.store(true, Ordering::SeqCst);
+                    return;
+                }
+                note(&log, &format!("beringia-viewer --instance {inst}"));
+                let mut c = Command::new(&viewer_bin);
+                c.args(["--instance", &inst.to_string()]);
+                if std::env::var("DISPLAY").is_ok_and(|v| !v.is_empty()) {
+                    // keep caller's DISPLAY
+                } else if Path::new("/mnt/wslg").is_dir() {
+                    c.env("DISPLAY", ":0");
+                }
+                if std::env::var("WAYLAND_DISPLAY").is_ok_and(|v| !v.is_empty()) {
+                    // keep caller's WAYLAND_DISPLAY
+                } else if Path::new("/mnt/wslg").is_dir() {
+                    c.env("WAYLAND_DISPLAY", "wayland-0");
+                }
+                if std::env::var("XDG_RUNTIME_DIR").is_ok_and(|v| !v.is_empty()) {
+                    // keep caller's XDG_RUNTIME_DIR
+                } else if Path::new("/mnt/wslg/runtime-dir").is_dir() {
+                    c.env("XDG_RUNTIME_DIR", "/mnt/wslg/runtime-dir");
+                }
+                if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {
+                    record(&state, "beringia-viewer", ch.id());
+                    *slot.lock().unwrap() = Some(ch);
+                }
+                started.store(true, Ordering::SeqCst);
+            }));
+        }
+        // audiod waiter (PulseAudio playback when running without beringia-windows.exe)
+        {
+            let owner = owner_of(env.root());
+            let gid = text(Command::new("id").args(["-g", &owner])).unwrap_or_default();
+            let home = text(Command::new("getent").args(["passwd", &owner]))
+                .and_then(|l| l.split(':').nth(5).map(str::to_string))
+                .unwrap_or_default();
+            let who = Owner { name: owner, gid, home };
+            let (stop, slot, log) = (stop.clone(), audiod.clone(), dir.join(format!("audiod-{tag}.log")));
+            let dev = var(env, "BERINGIA_AUDIO_DEV").to_string();
+            let audiod_bin = paths.audiod.clone();
+            let state = state.clone();
+            waiters.push(std::thread::spawn(move || {
+                use std::os::unix::fs::PermissionsExt;
+                if !std::fs::metadata(&audiod_bin).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+                    note(&log, "audiod: not built, no sound (cargo xtask build --release)");
+                    return;
+                }
+                if !wait_for(&stop, || device_ready(&dev, inst, &who.name)) && !instance_active(inst) {
+                    return;
+                }
+                let Some((others, _)) = other_cpus(inst) else { return };
+                let mut c = who.command(&others, &audiod_bin, &[]);
+                c.args(["--instance", &inst.to_string()]);
+                if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {
+                    record(&state, "beringia-audiod", ch.id());
+                    *slot.lock().unwrap() = Some(ch);
+                }
+            }));
+        }
+        Ok(Side {
+            window: None,
+            window_exe: String::new(),
+            software: true,
+            viewer,
+            viewer_started,
+            relay: Arc::default(),
+            gpud: Arc::default(),
+            audiod,
+            stop,
+            waiters,
             paths,
             state,
         })
@@ -460,12 +616,17 @@ impl Side {
                     return;
                 }
                 let Some((others, _)) = other_cpus(inst) else { return };
+                let on_demand = if mic_on_demand() { "1" } else { "0" };
                 let mut c = who.command(&others, &audiod, &[]);
                 c.args([
                     "--instance",
                     &inst.to_string(),
                     "--listen-vsock",
                     &(47851 + inst).to_string(),
+                    "--listen-mic-vsock",
+                    &(47951 + inst).to_string(),
+                    "--mic-on-demand",
+                    on_demand,
                 ]);
                 if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {
                     record(&state, "beringia-audiod", ch.id());
@@ -478,6 +639,17 @@ impl Side {
 
     /// Whether the window is still open (its WSL interop end ends when it is closed).
     pub fn window_open(&mut self) -> bool {
+        if self.software {
+            if !self.viewer_started.load(Ordering::SeqCst) {
+                return true;
+            }
+            return self
+                .viewer
+                .lock()
+                .unwrap()
+                .as_mut()
+                .is_some_and(|w| w.try_wait().ok().flatten().is_none());
+        }
         self.window
             .as_mut()
             .is_some_and(|w| w.try_wait().ok().flatten().is_none())
@@ -508,10 +680,15 @@ impl Side {
             ])
             .status();
         kill(&self.relay);
+        kill(&self.viewer);
+        let _ = Command::new("pkill")
+            .args(["-f", &format!("beringia-viewer --instance {inst}( |$)")])
+            .status();
         for w in self.waiters.drain(..) {
             let _ = w.join();
         }
         kill(&self.relay);
+        kill(&self.viewer);
         if self.window_open() {
             let _ = Command::new("taskkill.exe")
                 .args(["/IM", &self.window_exe])
@@ -645,5 +822,17 @@ mod side_tests {
         // SAFETY: no arguments
         assert_eq!(m.uid(), unsafe { libc::getuid() });
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn software_prereq_checks_viewer_and_display() {
+        let v = Path::new("/tmp/beringia-viewer");
+        assert!(software_prereq_check(v, true, true).is_ok());
+        assert!(software_prereq_check(v, false, true)
+            .unwrap_err()
+            .contains("beringia-viewer"));
+        assert!(software_prereq_check(v, true, false)
+            .unwrap_err()
+            .contains("no graphical display"));
     }
 }

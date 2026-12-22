@@ -171,6 +171,161 @@ impl Out {
     }
 }
 
+/// Microphone input socket (AF_VSOCK or Unix): one capture client at a time.
+/// Linux -> client: 1-byte state updates (`1` = capture active, `0` = stopped).
+/// Client -> Linux: raw 48 kHz stereo f32le PCM frames (8 bytes/frame).
+pub struct MicIn {
+    listen: OwnedFd,
+    client: Option<OwnedFd>,
+    active: bool,
+    carry: [u8; FRAME],
+    carry_len: usize,
+}
+
+impl MicIn {
+    pub fn vsock(port: u32) -> io::Result<MicIn> {
+        // SAFETY: plain socket calls on a descriptor we own; the address is a valid sockaddr_vm
+        unsafe {
+            let fd = libc::socket(
+                libc::AF_VSOCK,
+                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                0,
+            );
+            let fd = last(fd, fd)?;
+            let fd = OwnedFd::from_raw_fd(fd);
+            let mut a: libc::sockaddr_vm = std::mem::zeroed();
+            a.svm_family = libc::AF_VSOCK as libc::sa_family_t;
+            a.svm_cid = libc::VMADDR_CID_ANY;
+            a.svm_port = port;
+            let r = libc::bind(
+                fd.as_raw_fd(),
+                (&a as *const libc::sockaddr_vm).cast(),
+                std::mem::size_of_val(&a) as u32,
+            );
+            last(r, ())?;
+            last(libc::listen(fd.as_raw_fd(), 2), ())?;
+            Ok(MicIn::on(fd))
+        }
+    }
+
+    pub fn unix(path: &std::path::Path) -> io::Result<MicIn> {
+        let _ = std::fs::remove_file(path);
+        let l = std::os::unix::net::UnixListener::bind(path)?;
+        l.set_nonblocking(true)?;
+        Ok(MicIn::on(OwnedFd::from(l)))
+    }
+
+    fn on(listen: OwnedFd) -> MicIn {
+        MicIn {
+            listen,
+            client: None,
+            active: false,
+            carry: [0; FRAME],
+            carry_len: 0,
+        }
+    }
+
+    pub fn listen_fd(&self) -> RawFd {
+        self.listen.as_raw_fd()
+    }
+
+    pub fn client_fd(&self) -> Option<RawFd> {
+        self.client.as_ref().map(|c| c.as_raw_fd())
+    }
+
+    pub fn drop_client(&mut self, why: &str) {
+        if self.client.take().is_some() {
+            say(&format!("mic: {why}"));
+            self.carry_len = 0;
+        }
+    }
+
+    fn send_state(&mut self) {
+        let Some(fd) = self.client_fd() else { return };
+        let b = [u8::from(self.active)];
+        if let Err(e) = send(fd, &b) {
+            if !matches!(e.raw_os_error(), Some(libc::EAGAIN) | Some(libc::EINTR)) {
+                self.drop_client(&os_text(&e));
+            }
+        }
+    }
+
+    pub fn set_active(&mut self, active: bool) {
+        if self.active != active {
+            self.active = active;
+            self.send_state();
+        }
+    }
+
+    pub fn accept_new(&mut self) -> bool {
+        loop {
+            // SAFETY: accept on our listening socket, no address wanted
+            let fd = unsafe {
+                libc::accept4(
+                    self.listen.as_raw_fd(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                break;
+            }
+            // SAFETY: accept4 gave us this descriptor
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            self.drop_client("replaced by a new connection");
+            self.client = Some(fd);
+            say("mic: connected");
+            self.send_state();
+        }
+        self.client.is_some()
+    }
+
+    /// Reads available PCM bytes from the mic client into `out` as whole frames; drops the client on EOF/error.
+    pub fn recv_frames(&mut self, out: &mut Vec<u8>) {
+        out.clear();
+        let Some(fd) = self.client_fd() else { return };
+        let mut tmp = [0u8; 16 * 1024];
+        loop {
+            // SAFETY: valid descriptor and writable buffer
+            let n = unsafe { libc::recv(fd, tmp.as_mut_ptr().cast(), tmp.len(), libc::MSG_DONTWAIT) };
+            if n == 0 {
+                self.drop_client("disconnected");
+                break;
+            }
+            if n < 0 {
+                let e = io::Error::last_os_error();
+                if !matches!(e.raw_os_error(), Some(libc::EAGAIN) | Some(libc::EINTR)) {
+                    self.drop_client(&os_text(&e));
+                }
+                break;
+            }
+            let mut slice = &tmp[..n as usize];
+            if self.carry_len > 0 {
+                let need = FRAME - self.carry_len;
+                let take = need.min(slice.len());
+                self.carry[self.carry_len..self.carry_len + take].copy_from_slice(&slice[..take]);
+                self.carry_len += take;
+                slice = &slice[take..];
+                if self.carry_len == FRAME {
+                    out.extend_from_slice(&self.carry);
+                    self.carry_len = 0;
+                }
+            }
+            let whole = slice.len() - slice.len() % FRAME;
+            out.extend_from_slice(&slice[..whole]);
+            let rem = slice.len() - whole;
+            if rem > 0 {
+                self.carry[..rem].copy_from_slice(&slice[whole..]);
+                self.carry_len = rem;
+            }
+            if out.len() >= 32 * 1024 {
+                break;
+            }
+        }
+    }
+}
+
 /// strerror's text, as the C daemon logged it ("Broken pipe", not Rust's "Broken pipe (os error 32)").
 pub fn os_text(e: &io::Error) -> String {
     match e.raw_os_error() {
@@ -243,5 +398,28 @@ mod tests {
         }
         assert_eq!(got.len(), sent);
         assert!(got == frames[..sent]);
+    }
+
+    #[test]
+    fn mic_in_sends_state_and_reassembles_whole_frames() {
+        use std::io::Write;
+        let (a, mut b) = UnixStream::pair().unwrap();
+        let mut m = MicIn::on(OwnedFd::from(UnixStream::pair().unwrap().0));
+        a.set_nonblocking(true).unwrap();
+        m.client = Some(OwnedFd::from(a));
+        m.set_active(true);
+        let mut st = [0u8; 1];
+        b.read_exact(&mut st).unwrap();
+        assert_eq!(st[0], 1);
+        b.write_all(&[1, 2, 3]).unwrap();
+        let mut out = Vec::new();
+        m.recv_frames(&mut out);
+        assert!(out.is_empty());
+        b.write_all(&[4, 5, 6, 7, 8, 9, 10]).unwrap();
+        m.recv_frames(&mut out);
+        assert_eq!(out, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        m.set_active(false);
+        b.read_exact(&mut st).unwrap();
+        assert_eq!(st[0], 0);
     }
 }

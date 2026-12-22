@@ -72,6 +72,7 @@ enum beringia_call {
 	BERINGIA_CALL_FS_CLOSE      = 46,   /* a1 = id: the host forgets the ring; never blocks */
 	/* 47: reserved for the file system (a copy straight into the request's pages) */
 	BERINGIA_CALL_AUDIO_WRITE   = 48,   /* a1 = PA, a2 = length (<= 4096, one page, whole frames): sound for Linux to play */
+	BERINGIA_CALL_AUDIO_READ    = 49,   /* a1 = PA, a2 = length (<= 4096, whole frames): mic sound from Linux; a1=0, a2=0|1: probe/stop|start */
 };
 
 /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
@@ -90,6 +91,8 @@ enum beringia_call {
 #define BERINGIA_AUDIO_RATE         48000
 #define BERINGIA_AUDIO_CHANNELS     2
 #define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
+/* ioctl on /dev/beringia/<N>/audio: _IOR('B', 0x41, int) — reads guest mic_active (0 or 1) and clears EPOLLPRI. */
+#define BERINGIA_AUDIO_MIC_STATE_IOCTL 0x80044241u
 
 /* The first bytes of a player's connection to beringia-audiod (crates/audiod; the desktop window's player,
  * crates/windows/src/sound), little-endian: what the frames that follow are. */

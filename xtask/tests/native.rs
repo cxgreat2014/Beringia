@@ -348,11 +348,14 @@ mod audio_hal {
     }
 
     #[test]
-    fn the_devices_input_streams_are_an_empty_list_not_a_missing_property() {
+    fn the_device_exposes_an_input_stream_for_microphone_capture() {
         let src = read(SRC);
-        let empty = body(&src, "pub fn empty_list(");
-        assert!(empty.contains("a.mScope == kAudioObjectPropertyScopeInput"));
-        assert!(empty.contains("kAudioDevicePropertyStreams"));
+        assert!(src.contains("pub const OBJ_IN_STREAM: AudioObjectID = 6;"));
+        assert!(src.contains("kAudioServerPlugInIOOperationReadInput"));
+        assert!(src.contains("kAudioStreamTerminalTypeMicrophone"));
+        let do_io = body(&src, "unsafe extern \"C\" fn hal_do_io(");
+        assert!(do_io.contains("driver_mic_control"));
+        assert!(do_io.contains("driver_read"));
     }
 
     #[test]

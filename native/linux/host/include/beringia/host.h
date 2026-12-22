@@ -211,6 +211,7 @@ void bh_chan_hangup(struct bh_instance *inst);
 /* ---- sound: /dev/beringia/<id>/audio ---- */
 
 long bh_audio_write(struct bh_instance *inst, const void *buf, unsigned long len);
+long bh_audio_read(struct bh_instance *inst, void *buf, unsigned long len);
 void bh_audio_hangup(struct bh_instance *inst);
 
 /* ---- remote Metal devices: /dev/beringia/<id>/gpu ---- */

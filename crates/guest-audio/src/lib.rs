@@ -25,6 +25,8 @@ use types::*;
 
 pub const METHOD_WRITE: u32 = 0;
 pub const METHOD_RESET: u32 = 1;
+pub const METHOD_READ: u32 = 2;
+pub const METHOD_MIC_CONTROL: u32 = 3;
 /// The driver takes at most a page a call (native/macos/kexts/BeringiaAudio/BeringiaAudio.cpp).
 pub const CALL_BYTES: usize = 4096;
 /// The most frames converted at a time.
@@ -35,6 +37,7 @@ pub const OBJ_DEVICE: AudioObjectID = 2;
 pub const OBJ_STREAM: AudioObjectID = 3;
 pub const OBJ_VOLUME: AudioObjectID = 4;
 pub const OBJ_MUTE: AudioObjectID = 5;
+pub const OBJ_IN_STREAM: AudioObjectID = 6;
 
 pub const DEVICE_UID: &str = "com.beringia.audio.output";
 pub const MODEL_UID: &str = "com.beringia.audio.model";
@@ -51,6 +54,7 @@ struct State {
     ticks_per_frame: f64,
     volume: f64,
     muted: bool,
+    mic_active: bool,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     driver_failed: bool,
 }
@@ -67,6 +71,7 @@ impl State {
             ticks_per_frame: 1e9 / BERINGIA_AUDIO_RATE as f64,
             volume: 1.0,
             muted: false,
+            mic_active: false,
             driver_failed: false,
         }
     }
@@ -296,6 +301,10 @@ mod sys {
         if g.connection == IO_OBJECT_NULL {
             return;
         }
+        if g.mic_active {
+            driver_mic_control(g.connection, false);
+            g.mic_active = false;
+        }
         unsafe {
             IOConnectCallMethod(
                 g.connection,
@@ -312,6 +321,59 @@ mod sys {
             IOServiceClose(g.connection);
         }
         g.connection = IO_OBJECT_NULL;
+    }
+
+    pub fn driver_mic_control(connection: u32, active: bool) {
+        let arg: u64 = u64::from(active);
+        unsafe {
+            let _ = IOConnectCallMethod(
+                connection,
+                METHOD_MIC_CONTROL,
+                &arg,
+                1,
+                ptr::null(),
+                0,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+        }
+    }
+
+    /// Reads whole frames from Linux's microphone ring, a page at a time; fills silence on underrun or error.
+    pub fn driver_read(connection: u32, frames: &mut [f32], count: u32) {
+        let total = count as usize * BERINGIA_AUDIO_FRAME_BYTES as usize;
+        let bytes = unsafe { std::slice::from_raw_parts_mut(frames.as_mut_ptr() as *mut u8, total) };
+        let mut off = 0;
+        while off < bytes.len() {
+            let n = (bytes.len() - off).min(CALL_BYTES);
+            let want = n as u64;
+            let mut out_len = n;
+            let kr = unsafe {
+                IOConnectCallMethod(
+                    connection,
+                    METHOD_READ,
+                    &want,
+                    1,
+                    ptr::null(),
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    bytes[off..].as_mut_ptr() as *mut c_void,
+                    &mut out_len,
+                )
+            };
+            if kr != KERN_SUCCESS {
+                bytes[off..].fill(0);
+                return;
+            }
+            let got = out_len.min(n);
+            if got < n {
+                bytes[off + got..off + n].fill(0);
+            }
+            off += n;
+        }
     }
 
     /// Whole frames, a page at a time. Linux's player being behind is not an error: the driver takes 0, the piece is
@@ -394,11 +456,40 @@ mod sys {
         let b = unsafe { *(uuid as *const CFUUIDBytes) };
         b.bytes == AUDIO_SERVER_PLUGIN_TYPE_UUID_BYTES
     }
-    pub fn driver_open(_g: &mut State) {}
+    #[cfg(test)]
+    pub static MIC_CONTROL_CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    #[cfg(test)]
+    pub static MIC_ACTIVE_STATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    #[cfg(test)]
+    pub static READ_CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    pub fn driver_open(g: &mut State) {
+        if g.connection == IO_OBJECT_NULL {
+            g.connection = 1;
+        }
+    }
     pub fn driver_close(g: &mut State) {
+        if g.connection != IO_OBJECT_NULL && g.mic_active {
+            driver_mic_control(g.connection, false);
+            g.mic_active = false;
+        }
         g.connection = IO_OBJECT_NULL;
     }
     pub fn driver_write(_connection: u32, _frames: &[f32], _count: u32) {}
+    pub fn driver_mic_control(_connection: u32, active: bool) {
+        #[cfg(test)]
+        {
+            MIC_CONTROL_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            MIC_ACTIVE_STATE.store(active, std::sync::atomic::Ordering::SeqCst);
+        }
+        #[cfg(not(test))]
+        let _ = active;
+    }
+    pub fn driver_read(_connection: u32, frames: &mut [f32], _count: u32) {
+        #[cfg(test)]
+        READ_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        frames.fill(0.25);
+    }
 }
 
 // ---- properties ----
@@ -446,19 +537,27 @@ pub fn property_size(obj: AudioObjectID, a: &AudioObjectPropertyAddress) -> u32 
             | kAudioDevicePropertyConfigurationApplication => size_of::<CFStringRef>() as u32,
             kAudioObjectPropertyOwnedObjects => {
                 if a.mScope == kAudioObjectPropertyScopeInput {
-                    0
-                } else {
+                    size_of::<AudioObjectID>() as u32
+                } else if a.mScope == kAudioObjectPropertyScopeOutput {
                     (3 * size_of::<AudioObjectID>()) as u32
+                } else {
+                    (4 * size_of::<AudioObjectID>()) as u32
                 }
             }
             kAudioDevicePropertyStreams => {
+                if a.mScope == kAudioObjectPropertyScopeInput || a.mScope == kAudioObjectPropertyScopeOutput {
+                    size_of::<AudioObjectID>() as u32
+                } else {
+                    (2 * size_of::<AudioObjectID>()) as u32
+                }
+            }
+            kAudioObjectPropertyControlList => {
                 if a.mScope == kAudioObjectPropertyScopeInput {
                     0
                 } else {
-                    size_of::<AudioObjectID>() as u32
+                    (2 * size_of::<AudioObjectID>()) as u32
                 }
             }
-            kAudioObjectPropertyControlList => (2 * size_of::<AudioObjectID>()) as u32,
             kAudioDevicePropertyRelatedDevices => size_of::<AudioObjectID>() as u32,
             kAudioDevicePropertyTransportType
             | kAudioDevicePropertyClockDomain
@@ -481,7 +580,7 @@ pub fn property_size(obj: AudioObjectID, a: &AudioObjectPropertyAddress) -> u32 
             }
             _ => 0,
         },
-        OBJ_STREAM => match a.mSelector {
+        OBJ_STREAM | OBJ_IN_STREAM => match a.mSelector {
             kAudioStreamPropertyIsActive
             | kAudioStreamPropertyDirection
             | kAudioStreamPropertyTerminalType
@@ -522,23 +621,23 @@ pub fn empty_list(obj: AudioObjectID, a: &AudioObjectPropertyAddress) -> bool {
     if obj == OBJ_PLUGIN {
         return a.mSelector == kAudioPlugInPropertyBoxList || a.mSelector == kAudioPlugInPropertyClockDeviceList;
     }
-    if obj == OBJ_STREAM || obj == OBJ_VOLUME || obj == OBJ_MUTE {
+    if obj == OBJ_STREAM || obj == OBJ_IN_STREAM || obj == OBJ_VOLUME || obj == OBJ_MUTE {
         return a.mSelector == kAudioObjectPropertyOwnedObjects;
     }
     if obj == OBJ_DEVICE && a.mScope == kAudioObjectPropertyScopeInput {
-        return a.mSelector == kAudioDevicePropertyStreams || a.mSelector == kAudioObjectPropertyOwnedObjects;
+        return a.mSelector == kAudioObjectPropertyControlList;
     }
     false
 }
 
 pub fn has_property(obj: AudioObjectID, a: &AudioObjectPropertyAddress) -> bool {
-    (OBJ_PLUGIN..=OBJ_MUTE).contains(&obj) && (empty_list(obj, a) || property_size(obj, a) != 0)
+    (OBJ_PLUGIN..=OBJ_IN_STREAM).contains(&obj) && (empty_list(obj, a) || property_size(obj, a) != 0)
 }
 
 pub fn is_settable(obj: AudioObjectID, a: &AudioObjectPropertyAddress) -> bool {
     match obj {
         OBJ_DEVICE => a.mSelector == kAudioDevicePropertyNominalSampleRate,
-        OBJ_STREAM => {
+        OBJ_STREAM | OBJ_IN_STREAM => {
             a.mSelector == kAudioStreamPropertyVirtualFormat || a.mSelector == kAudioStreamPropertyPhysicalFormat
         }
         OBJ_VOLUME => {
@@ -601,7 +700,7 @@ unsafe fn property_data(
     match a.mSelector {
         kAudioObjectPropertyBaseClass => {
             let v = match obj {
-                OBJ_PLUGIN | OBJ_DEVICE | OBJ_STREAM => kAudioObjectClassID,
+                OBJ_PLUGIN | OBJ_DEVICE | OBJ_STREAM | OBJ_IN_STREAM => kAudioObjectClassID,
                 OBJ_VOLUME => kAudioLevelControlClassID,
                 OBJ_MUTE => kAudioBooleanControlClassID,
                 _ => kAudioObjectClassID,
@@ -612,7 +711,7 @@ unsafe fn property_data(
             let v = match obj {
                 OBJ_PLUGIN => kAudioPlugInClassID,
                 OBJ_DEVICE => kAudioDeviceClassID,
-                OBJ_STREAM => kAudioStreamClassID,
+                OBJ_STREAM | OBJ_IN_STREAM => kAudioStreamClassID,
                 OBJ_VOLUME => kAudioVolumeControlClassID,
                 OBJ_MUTE => kAudioMuteControlClassID,
                 _ => kAudioObjectClassID,
@@ -623,7 +722,7 @@ unsafe fn property_data(
             let v = match obj {
                 OBJ_PLUGIN => kAudioObjectUnknown,
                 OBJ_DEVICE => OBJ_PLUGIN,
-                OBJ_STREAM | OBJ_VOLUME | OBJ_MUTE => OBJ_DEVICE,
+                OBJ_STREAM | OBJ_IN_STREAM | OBJ_VOLUME | OBJ_MUTE => OBJ_DEVICE,
                 _ => kAudioObjectUnknown,
             };
             return put_val(in_size, out_size, out, v);
@@ -667,11 +766,17 @@ unsafe fn property_data(
             kAudioDevicePropertyModelUID => put_val(in_size, out_size, out, sys::cf_model_uid()),
             kAudioDevicePropertyConfigurationApplication => put_val(in_size, out_size, out, sys::cf_config_app()),
             kAudioObjectPropertyOwnedObjects | kAudioObjectPropertyControlList | kAudioDevicePropertyStreams => {
-                let mut list = [0u32; 3];
+                let mut list = [0u32; 4];
                 let mut n = 0usize;
-                if a.mSelector != kAudioObjectPropertyControlList && a.mScope != kAudioObjectPropertyScopeInput {
-                    list[n] = OBJ_STREAM;
-                    n += 1;
+                if a.mSelector != kAudioObjectPropertyControlList {
+                    if a.mScope != kAudioObjectPropertyScopeInput {
+                        list[n] = OBJ_STREAM;
+                        n += 1;
+                    }
+                    if a.mScope != kAudioObjectPropertyScopeOutput {
+                        list[n] = OBJ_IN_STREAM;
+                        n += 1;
+                    }
                 }
                 if a.mSelector != kAudioDevicePropertyStreams && a.mScope != kAudioObjectPropertyScopeInput {
                     list[n] = OBJ_VOLUME;
@@ -699,7 +804,11 @@ unsafe fn property_data(
                 let running = u32::from(STATE.lock().unwrap().io_clients > 0);
                 put_val(in_size, out_size, out, running)
             }
-            kAudioDevicePropertyDeviceCanBeDefaultDevice | kAudioDevicePropertyDeviceCanBeDefaultSystemDevice => {
+            kAudioDevicePropertyDeviceCanBeDefaultDevice => {
+                let ok = is_output_or_global(a.mScope) || a.mScope == kAudioObjectPropertyScopeInput;
+                put_val(in_size, out_size, out, u32::from(ok))
+            }
+            kAudioDevicePropertyDeviceCanBeDefaultSystemDevice => {
                 put_val(in_size, out_size, out, u32::from(is_output_or_global(a.mScope)))
             }
             kAudioDevicePropertyLatency | kAudioDevicePropertySafetyOffset | kAudioDevicePropertyIsHidden => {
@@ -732,14 +841,21 @@ unsafe fn property_data(
             kAudioDevicePropertyClockIsStable => put_val(in_size, out_size, out, 1u32),
             _ => kAudioHardwareUnknownPropertyError,
         },
-        OBJ_STREAM => match a.mSelector {
+        OBJ_STREAM | OBJ_IN_STREAM => match a.mSelector {
             kAudioObjectPropertyOwnedObjects => {
                 *out_size = 0;
                 kAudioHardwareNoError
             }
             kAudioStreamPropertyIsActive => put_val(in_size, out_size, out, 1u32),
-            kAudioStreamPropertyDirection => put_val(in_size, out_size, out, 0u32),
-            kAudioStreamPropertyTerminalType => put_val(in_size, out_size, out, kAudioStreamTerminalTypeSpeaker),
+            kAudioStreamPropertyDirection => put_val(in_size, out_size, out, u32::from(obj == OBJ_IN_STREAM)),
+            kAudioStreamPropertyTerminalType => {
+                let term = if obj == OBJ_IN_STREAM {
+                    kAudioStreamTerminalTypeMicrophone
+                } else {
+                    kAudioStreamTerminalTypeSpeaker
+                };
+                put_val(in_size, out_size, out, term)
+            }
             kAudioStreamPropertyStartingChannel => put_val(in_size, out_size, out, 1u32),
             kAudioStreamPropertyLatency => put_val(in_size, out_size, out, 0u32),
             kAudioStreamPropertyVirtualFormat | kAudioStreamPropertyPhysicalFormat => {
@@ -944,7 +1060,7 @@ unsafe extern "C" fn hal_is_settable(
     a: *const AudioObjectPropertyAddress,
     out: *mut Boolean,
 ) -> OSStatus {
-    if !(OBJ_PLUGIN..=OBJ_MUTE).contains(&obj) {
+    if !(OBJ_PLUGIN..=OBJ_IN_STREAM).contains(&obj) {
         return kAudioHardwareBadObjectError;
     }
     let addr = &*a;
@@ -964,7 +1080,7 @@ unsafe extern "C" fn hal_get_size(
     _qual: *const c_void,
     out: *mut u32,
 ) -> OSStatus {
-    if !(OBJ_PLUGIN..=OBJ_MUTE).contains(&obj) {
+    if !(OBJ_PLUGIN..=OBJ_IN_STREAM).contains(&obj) {
         return kAudioHardwareBadObjectError;
     }
     let addr = &*a;
@@ -987,7 +1103,7 @@ unsafe extern "C" fn hal_get_data(
     out_size: *mut u32,
     out: *mut c_void,
 ) -> OSStatus {
-    if !(OBJ_PLUGIN..=OBJ_MUTE).contains(&obj) {
+    if !(OBJ_PLUGIN..=OBJ_IN_STREAM).contains(&obj) {
         return kAudioHardwareBadObjectError;
     }
     let addr = &*a;
@@ -1007,7 +1123,7 @@ unsafe extern "C" fn hal_set_data(
     in_size: u32,
     input: *const c_void,
 ) -> OSStatus {
-    if !(OBJ_PLUGIN..=OBJ_MUTE).contains(&obj) {
+    if !(OBJ_PLUGIN..=OBJ_IN_STREAM).contains(&obj) {
         return kAudioHardwareBadObjectError;
     }
     let addr = &*a;
@@ -1026,7 +1142,7 @@ unsafe extern "C" fn hal_set_data(
             }
             kAudioHardwareNoError
         }
-        OBJ_STREAM => {
+        OBJ_STREAM | OBJ_IN_STREAM => {
             if (in_size as usize) < size_of::<AudioStreamBasicDescription>() {
                 return kAudioDeviceUnsupportedFormatError;
             }
@@ -1124,7 +1240,7 @@ unsafe extern "C" fn hal_will_do(
     will_do: *mut Boolean,
     in_place: *mut Boolean,
 ) -> OSStatus {
-    *will_do = u8::from(op == kAudioServerPlugInIOOperationWriteMix);
+    *will_do = u8::from(op == kAudioServerPlugInIOOperationWriteMix || op == kAudioServerPlugInIOOperationReadInput);
     *in_place = 1;
     kAudioHardwareNoError
 }
@@ -1151,7 +1267,35 @@ unsafe extern "C" fn hal_do_io(
     main: *mut c_void,
     _secondary: *mut c_void,
 ) -> OSStatus {
-    if dev != OBJ_DEVICE || stream != OBJ_STREAM || op != kAudioServerPlugInIOOperationWriteMix || main.is_null() {
+    if dev != OBJ_DEVICE || main.is_null() {
+        return kAudioHardwareNoError;
+    }
+    if stream == OBJ_IN_STREAM && op == kAudioServerPlugInIOOperationReadInput {
+        let samples = frames as usize * HAL_CHANNELS as usize;
+        let out = std::slice::from_raw_parts_mut(main as *mut f32, samples);
+        let (connection, activate) = {
+            let mut g = STATE.lock().unwrap();
+            if g.connection == IO_OBJECT_NULL {
+                (IO_OBJECT_NULL, false)
+            } else if !g.mic_active {
+                g.mic_active = true;
+                (g.connection, true)
+            } else {
+                (g.connection, false)
+            }
+        };
+        if connection == IO_OBJECT_NULL {
+            out.fill(0.0);
+            return kAudioHardwareNoError;
+        }
+        if activate {
+            sys::log_info("Beringia Audio: microphone input active");
+            sys::driver_mic_control(connection, true);
+        }
+        sys::driver_read(connection, out, frames);
+        return kAudioHardwareNoError;
+    }
+    if stream != OBJ_STREAM || op != kAudioServerPlugInIOOperationWriteMix {
         return kAudioHardwareNoError;
     }
     let (connection, g_val) = {
@@ -1294,7 +1438,7 @@ mod tests {
         };
         assert_eq!(unsafe { (vtbl.Initialize)(drv, &host) }, kAudioHardwareNoError);
 
-        // Input streams on device: present as an empty list, not unknown property.
+        // Input streams on device: 1 stream (OBJ_IN_STREAM).
         let in_streams = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput);
         assert_eq!(unsafe { (vtbl.HasProperty)(drv, OBJ_DEVICE, 0, &in_streams) }, 1);
         let mut sz = 99u32;
@@ -1302,7 +1446,67 @@ mod tests {
             unsafe { (vtbl.GetPropertyDataSize)(drv, OBJ_DEVICE, 0, &in_streams, 0, ptr::null(), &mut sz) },
             kAudioHardwareNoError
         );
-        assert_eq!(sz, 0);
+        assert_eq!(sz, 4);
+        let mut in_stream_id = 0u32;
+        let mut in_out_sz = 0u32;
+        assert_eq!(
+            unsafe {
+                (vtbl.GetPropertyData)(
+                    drv,
+                    OBJ_DEVICE,
+                    0,
+                    &in_streams,
+                    0,
+                    ptr::null(),
+                    size_of::<u32>() as u32,
+                    &mut in_out_sz,
+                    &mut in_stream_id as *mut u32 as *mut c_void,
+                )
+            },
+            kAudioHardwareNoError
+        );
+        assert_eq!(in_out_sz, 4);
+        assert_eq!(in_stream_id, OBJ_IN_STREAM);
+
+        // Input stream reports direction=1 (input) and microphone terminal type.
+        let dir_a = addr(kAudioStreamPropertyDirection, kAudioObjectPropertyScopeGlobal);
+        let mut dir = 99u32;
+        assert_eq!(
+            unsafe {
+                (vtbl.GetPropertyData)(
+                    drv,
+                    OBJ_IN_STREAM,
+                    0,
+                    &dir_a,
+                    0,
+                    ptr::null(),
+                    size_of::<u32>() as u32,
+                    &mut in_out_sz,
+                    &mut dir as *mut u32 as *mut c_void,
+                )
+            },
+            kAudioHardwareNoError
+        );
+        assert_eq!(dir, 1);
+        let term_a = addr(kAudioStreamPropertyTerminalType, kAudioObjectPropertyScopeGlobal);
+        let mut term = 0u32;
+        assert_eq!(
+            unsafe {
+                (vtbl.GetPropertyData)(
+                    drv,
+                    OBJ_IN_STREAM,
+                    0,
+                    &term_a,
+                    0,
+                    ptr::null(),
+                    size_of::<u32>() as u32,
+                    &mut in_out_sz,
+                    &mut term as *mut u32 as *mut c_void,
+                )
+            },
+            kAudioHardwareNoError
+        );
+        assert_eq!(term, kAudioStreamTerminalTypeMicrophone);
 
         // Output streams: 1 stream (OBJ_STREAM).
         let out_streams = addr(kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
@@ -1384,7 +1588,10 @@ mod tests {
         );
         assert!((got_vol - 0.5).abs() < 1e-6);
 
-        // StartIO / StopIO + WillDoIOOperation.
+        // StartIO / StopIO + WillDoIOOperation + lazy on-demand mic activation.
+        sys::MIC_CONTROL_CALLS.store(0, Ordering::SeqCst);
+        sys::MIC_ACTIVE_STATE.store(false, Ordering::SeqCst);
+        sys::READ_CALLS.store(0, Ordering::SeqCst);
         assert_eq!(unsafe { (vtbl.StartIO)(drv, OBJ_DEVICE, 1) }, kAudioHardwareNoError);
         let mut will = 0u8;
         let mut in_place = 0u8;
@@ -1403,6 +1610,70 @@ mod tests {
         );
         assert_eq!(will, 1);
         assert_eq!(in_place, 1);
+        assert_eq!(
+            unsafe {
+                (vtbl.WillDoIOOperation)(
+                    drv,
+                    OBJ_DEVICE,
+                    1,
+                    kAudioServerPlugInIOOperationReadInput,
+                    &mut will,
+                    &mut in_place,
+                )
+            },
+            kAudioHardwareNoError
+        );
+        assert_eq!(will, 1);
+
+        // Playback-only WriteMix makes zero mic calls.
+        let mut play_buf = [0.5_f32; 16];
+        assert_eq!(
+            unsafe {
+                (vtbl.DoIOOperation)(
+                    drv,
+                    OBJ_DEVICE,
+                    OBJ_STREAM,
+                    1,
+                    kAudioServerPlugInIOOperationWriteMix,
+                    8,
+                    ptr::null(),
+                    play_buf.as_mut_ptr() as *mut c_void,
+                    ptr::null_mut(),
+                )
+            },
+            kAudioHardwareNoError
+        );
+        assert_eq!(sys::MIC_CONTROL_CALLS.load(Ordering::SeqCst), 0);
+        assert_eq!(sys::READ_CALLS.load(Ordering::SeqCst), 0);
+
+        // First ReadInput lazily turns mic on and reads frames; second ReadInput does not re-notify.
+        let mut rec_buf = [0.0_f32; 16];
+        for _ in 0..2 {
+            assert_eq!(
+                unsafe {
+                    (vtbl.DoIOOperation)(
+                        drv,
+                        OBJ_DEVICE,
+                        OBJ_IN_STREAM,
+                        1,
+                        kAudioServerPlugInIOOperationReadInput,
+                        8,
+                        ptr::null(),
+                        rec_buf.as_mut_ptr() as *mut c_void,
+                        ptr::null_mut(),
+                    )
+                },
+                kAudioHardwareNoError
+            );
+        }
+        assert_eq!(sys::MIC_CONTROL_CALLS.load(Ordering::SeqCst), 1);
+        assert!(sys::MIC_ACTIVE_STATE.load(Ordering::SeqCst));
+        assert_eq!(sys::READ_CALLS.load(Ordering::SeqCst), 2);
+        assert!((rec_buf[0] - 0.25).abs() < 1e-6);
+
+        // StopIO turns mic back off once the last client stops.
         assert_eq!(unsafe { (vtbl.StopIO)(drv, OBJ_DEVICE, 1) }, kAudioHardwareNoError);
+        assert_eq!(sys::MIC_CONTROL_CALLS.load(Ordering::SeqCst), 2);
+        assert!(!sys::MIC_ACTIVE_STATE.load(Ordering::SeqCst));
     }
 }
