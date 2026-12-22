@@ -10,5 +10,8 @@ fn main() {
         eprintln!("usage: runtime-script PACKAGE");
         std::process::exit(2);
     };
-    print!("{}", beringia_app::selfupdate::runtime_script(pkg, "", "/proc/modules"));
+    print!(
+        "{}",
+        beringia_app::selfupdate::runtime_script(pkg, "", "/sys/class/beringia")
+    );
 }

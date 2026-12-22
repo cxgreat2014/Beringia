@@ -93,6 +93,7 @@ pub const PACKAGES: &[&str] = &[
     "libmd-dev",
     "libssl-dev",
     "libelf-dev",
+    "dwarves", // pahole: BTF kernel config match when wsl-kernel.sh builds for a non-bundled WSL2 kernel
     "autoconf",
     "automake",
     "libtool",

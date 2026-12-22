@@ -385,12 +385,17 @@ pub fn resolve(inp: &Inputs) -> Result<Resolved, RulesError> {
     r.fill_unset("BERINGIA_GOLDEN", format!("{assets}/{golden}"));
 
     // The Linux kernel tree the host modules build against, and linux-apfs-rw's module: the runtime package's for
-    // the running kernel when it brings them (cargo xtask release: $BERINGIA_ROOT/kernel/<release>/), else the
-    // distribution's tree and `modprobe apfs`.
+    // the running kernel when it brings them (cargo xtask release: $BERINGIA_ROOT/kernel/<release>/), else a local
+    // fallback built for the running WSL2 kernel ($BERINGIA_WORK/kernel/<release>/), else the distribution's tree and
+    // `modprobe apfs`.
     let kernel = format!("{}/kernel/{}", r.get("BERINGIA_ROOT"), inp.kernel_release);
+    let work_kernel = format!("{}/kernel/{}", r.get("BERINGIA_WORK"), inp.kernel_release);
     if (inp.is_dir)(&format!("{kernel}/build")) {
         r.fill("LINUX_KDIR", format!("{kernel}/build"));
         r.fill("BERINGIA_APFS_KO", format!("{kernel}/apfs.ko"));
+    } else if (inp.is_dir)(&format!("{work_kernel}/build")) {
+        r.fill("LINUX_KDIR", format!("{work_kernel}/build"));
+        r.fill("BERINGIA_APFS_KO", format!("{work_kernel}/apfs.ko"));
     }
     r.fill("LINUX_KDIR", format!("/lib/modules/{}/build", inp.kernel_release));
     for n in EXPORTED {
@@ -577,5 +582,47 @@ mod tests {
         assert_eq!(parse_size_bytes("512K"), Some(512 << 10));
         assert_eq!(parse_size_bytes("4294967296"), Some(4 << 30));
         assert_eq!(parse_size_bytes(""), None);
+    }
+
+    #[test]
+    fn kernel_tree_prefers_repo_then_work_then_lib_modules() {
+        let kver = "6.6.87.2-microsoft-standard-WSL2";
+        let mk = |present: &'static str| {
+            let inp = Inputs {
+                vars: BTreeMap::new(),
+                exported: BTreeSet::new(),
+                root: "/opt/beringia".into(),
+                local_env: None,
+                home: "/home/u".into(),
+                config: None,
+                nproc_all: 8,
+                nproc: 8,
+                kernel_release: kver.into(),
+                cmdline: String::new(),
+                wsl_shared_tmpfs: false,
+                is_dir: &move |p| p == present,
+                is_file: &|_| false,
+            };
+            resolve(&inp).unwrap()
+        };
+        let repo_dir = format!("/opt/beringia/kernel/{kver}/build");
+        let work_dir = format!("/home/u/beringia-work/kernel/{kver}/build");
+        let r1 = mk(Box::leak(repo_dir.clone().into_boxed_str()));
+        assert_eq!(r1.get("LINUX_KDIR"), repo_dir);
+        assert_eq!(
+            r1.get("BERINGIA_APFS_KO"),
+            format!("/opt/beringia/kernel/{kver}/apfs.ko")
+        );
+
+        let r2 = mk(Box::leak(work_dir.clone().into_boxed_str()));
+        assert_eq!(r2.get("LINUX_KDIR"), work_dir);
+        assert_eq!(
+            r2.get("BERINGIA_APFS_KO"),
+            format!("/home/u/beringia-work/kernel/{kver}/apfs.ko")
+        );
+
+        let r3 = mk("");
+        assert_eq!(r3.get("LINUX_KDIR"), format!("/lib/modules/{kver}/build"));
+        assert_eq!(r3.get("BERINGIA_APFS_KO"), "");
     }
 }

@@ -58,6 +58,10 @@ pub enum Event {
     AudioOutputs {
         names: Vec<String>,
     },
+    /// the active capture (microphone) devices of Windows, by name (the configuration page's list)
+    AudioInputs {
+        names: Vec<String>,
+    },
     /// beringia in WSL answers (or not); `cli_missing`: WSL answered but has no beringia (exit 127)
     Wsl {
         up: bool,

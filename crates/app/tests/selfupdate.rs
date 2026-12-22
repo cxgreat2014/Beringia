@@ -127,10 +127,11 @@ fn the_running_program_itself_can_be_swapped() {
     std::fs::rename(&old, &exe).unwrap();
 }
 
-/// G5c.1: the runtime package of a release, for this machine's WSL kernel (xtask release names it).
+/// G5c.1: the runtime package of a release, for this machine's WSL kernel (xtask release names it), and fallback to
+/// any runtime package of the same release when the user runs another WSL2 kernel.
 #[test]
 fn the_runtime_for_this_kernel() {
-    use beringia_app::selfupdate::{runtime_asset, runtime_name};
+    use beringia_app::selfupdate::{runtime_asset, runtime_asset_or_fallback, runtime_name};
     let k = "6.18.58.1-microsoft-standard-WSL2";
     assert_eq!(
         runtime_name("1.2.0", k),
@@ -147,10 +148,18 @@ fn the_runtime_for_this_kernel() {
         Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7))
     );
     assert_eq!(runtime_asset(&json, "1.2.0", "6.1.0-none"), None);
+    assert_eq!(
+        runtime_asset_or_fallback(&json, "1.2.0", k),
+        Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7, true))
+    );
+    assert_eq!(
+        runtime_asset_or_fallback(&json, "1.2.0", "6.6.87.2-microsoft-standard-WSL2"),
+        Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7, false))
+    );
 }
 
-/// G5c.1: the runtime's update in the distribution: /opt/beringia replaced whole from the package, refused while
-/// macOS runs (its modules loaded).
+/// G5c.1 + ADR 0019: the runtime's update in the distribution: /opt/beringia replaced whole from the package, refused
+/// while any macOS instance is active (`inst[0-9]*` under /sys/class/beringia), allowed when idle.
 #[cfg(unix)]
 #[test]
 fn the_runtime_update_replaces_opt_beringia() {
@@ -176,27 +185,27 @@ fn the_runtime_update_replaces_opt_beringia() {
     std::fs::create_dir_all(root.join("opt/beringia")).unwrap();
     std::fs::write(root.join("opt/beringia/RELEASE"), "version=1.0.0\n").unwrap();
     std::fs::write(root.join("opt/beringia/stale"), "x").unwrap();
-    let modules = d.join("modules");
-    std::fs::write(&modules, "apfs 1 0 - Live 0x0\n").unwrap();
-    let run = |m: &std::path::Path| {
+    let class_dir = d.join("sys-class-beringia");
+    std::fs::create_dir_all(&class_dir).unwrap();
+    let run = |c: &std::path::Path| {
         Command::new("sh")
             .arg("-c")
             .arg(runtime_script(
                 &pkg.to_string_lossy(),
                 &root.to_string_lossy(),
-                &m.to_string_lossy(),
+                &c.to_string_lossy(),
             ))
             .status()
             .unwrap()
     };
-    assert!(run(&modules).success());
+    assert!(run(&class_dir).success());
     assert_eq!(
         std::fs::read_to_string(root.join("opt/beringia/RELEASE")).unwrap(),
         "version=1.2.0\n"
     );
     assert!(!root.join("opt/beringia/stale").exists());
-    std::fs::write(&modules, "beringia_xnu 1 0 - Live 0x0\n").unwrap();
-    assert!(!run(&modules).success(), "applied while macOS runs");
+    std::fs::create_dir_all(class_dir.join("inst0")).unwrap();
+    assert!(!run(&class_dir).success(), "applied while macOS instance is active");
     std::fs::remove_dir_all(&d).unwrap();
 }
 
@@ -207,11 +216,12 @@ fn the_runtime_update_replaces_opt_beringia() {
 #[test]
 fn the_runtime_update_keeps_the_trees_owner() {
     use beringia_app::selfupdate::runtime_script;
-    let s = runtime_script("/mnt/d/p.tar.zst", "", "/proc/modules");
+    let s = runtime_script("/mnt/d/p.tar.zst", "", "/sys/class/beringia");
     let own = s
         .find(r#"chown "$(stat -c %u:%g "$n/RELEASE")" "$n""#)
         .expect("the owner set");
     assert!(own < s.find(r#"mv "$n" "$o""#).unwrap(), "before the swap: {s}");
+    assert!(s.contains("rmmod beringia_xnu"), "unloads idle resident modules: {s}");
 }
 
 /// G5c.1: an update of the distribution's runtime installs the packages the new runtime lists and the distribution
@@ -219,7 +229,7 @@ fn the_runtime_update_keeps_the_trees_owner() {
 #[test]
 fn the_runtime_update_installs_what_the_new_runtime_lists() {
     use beringia_app::selfupdate::runtime_script;
-    let real = runtime_script("/mnt/d/p.tar.zst", "", "/proc/modules");
+    let real = runtime_script("/mnt/d/p.tar.zst", "", "/sys/class/beringia");
     assert!(
         real.contains("/opt/beringia/PACKAGES") || real.contains("$o/PACKAGES"),
         "{real}"
@@ -230,7 +240,7 @@ fn the_runtime_update_installs_what_the_new_runtime_lists() {
     let mask = real.find("$o/MASKED").expect("MASKED read");
     assert!(mask < real.find("apt-get install").unwrap(), "{real}");
     assert!(real.contains("ln -sf /dev/null"), "{real}");
-    let test = runtime_script("/tmp/p.tar.zst", "/tmp/root", "/tmp/modules");
+    let test = runtime_script("/tmp/p.tar.zst", "/tmp/root", "/tmp/sys-class");
     assert!(!test.contains("apt-get"), "{test}");
 }
 

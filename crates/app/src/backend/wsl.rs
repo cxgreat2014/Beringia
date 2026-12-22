@@ -665,6 +665,10 @@ impl WslBackend {
                     let _ = t.send(Event::AudioOutputs {
                         names: beringia_windows::sound::win::output_devices(),
                     });
+                    #[cfg(windows)]
+                    let _ = t.send(Event::AudioInputs {
+                        names: beringia_windows::sound::win::input_devices(),
+                    });
                 }
                 if up && since_doctor >= DOCTOR_EVERY {
                     if let Some(e) = read_config(&c) {
@@ -1058,15 +1062,16 @@ fn beringia_update(c: &WslCommand, t: &Sender<Event>, install: bool) {
             return Err(e);
         }
         selfupdate::swap(&exe, &new).map_err(|e| format!("{}: {e}", exe.display()))?;
-        // what runs in WSL: the release's runtime for this machine's kernel
+        // what runs in WSL: the release's runtime for this machine's kernel (or fallback to any runtime package in the
+        // release; `beringia setup --only runtime.link` builds the kernel tree + apfs.ko if not pre-bundled)
         let kernel = output_of(c.program("uname", &["-r"])).map(|k| k.trim().to_string());
-        let Some((name, url, _)) = kernel
+        let Some((name, url, _, _)) = kernel
             .as_deref()
-            .and_then(|k| selfupdate::runtime_asset(&json, &o.version, k))
+            .and_then(|k| selfupdate::runtime_asset_or_fallback(&json, &o.version, k))
         else {
             let _ = t.send(Event::Log {
                 lines: vec![format!(
-                    "update: the release has no runtime for WSL's kernel {}",
+                    "update: the release has no runtime package for WSL's kernel {}",
                     kernel.unwrap_or_default()
                 )],
             });
@@ -1080,7 +1085,7 @@ fn beringia_update(c: &WslCommand, t: &Sender<Event>, install: bool) {
         selfupdate::check(&pkg, &sum)?;
         let pkg_w = pkg.to_string_lossy().into_owned();
         let pkg_w = wsl_path(&pkg_w).unwrap_or(pkg_w);
-        let script = selfupdate::runtime_script(&pkg_w, "", "/proc/modules");
+        let script = selfupdate::runtime_script(&pkg_w, "", "/sys/class/beringia");
         let o2 = c
             .root("sh", &["-c", &script])
             .output()

@@ -32,6 +32,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let mut copy = before.clone();
     let c = &mut copy;
     let outputs = app.model.audio_outputs.clone();
+    let inputs = app.model.audio_inputs.clone();
     let mut cols = form::columns(ui, 0.5);
     cols.left(ui, |ui| {
         form::section(ui, p, s.cpu_mem, Some(s.next_boot), |l| {
@@ -119,9 +120,20 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 }
             });
             l.row(s.input, None, |r: &mut Row| {
-                // the microphone's path is the sound plan's (phase C): until then Windows' default
-                let inp = vec![c.audio_in.clone().unwrap_or_else(|| s.windows_default.into())];
-                r.popup(s.input, &inp, 0);
+                // Windows' default, then its active capture devices (and the chosen one when unplugged)
+                let mut inp = vec![s.windows_default.to_string()];
+                inp.extend(inputs.iter().cloned());
+                if let Some(d) = c.audio_in.as_ref().filter(|d| !inp.contains(d)) {
+                    inp.push(d.clone());
+                }
+                let sel = c
+                    .audio_in
+                    .as_ref()
+                    .and_then(|d| inp.iter().position(|x| x == d))
+                    .unwrap_or(0);
+                if let Some(i) = r.popup(s.input, &inp, sel) {
+                    c.audio_in = (i > 0).then(|| inp[i].clone());
+                }
             });
             l.row(s.microphone, Some(s.mic_on_demand), |r: &mut Row| {
                 r.switch(s.microphone, &mut c.mic_on_demand);

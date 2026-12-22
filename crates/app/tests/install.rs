@@ -269,19 +269,31 @@ fn a_machine_without_wsl_is_told_what_to_run() {
 }
 
 #[test]
-fn a_package_for_another_kernel_is_refused() {
+fn a_package_for_another_kernel_is_accepted_for_local_kernel_fallback() {
+    let h = Scripted::empty();
+    let name = "beringia-runtime-0.1.0-wsl6.6.87.2-microsoft-standard-WSL2.tar.zst";
+    let req = Request {
+        package: Some(PathBuf::from("/d").join(name)),
+        ..request(true)
+    };
+    let (ok, lines) = go(&req, &h);
+    assert!(ok);
+    assert_eq!(h.calls()[0], format!("import {name}"));
+    assert!(lines.iter().any(|l| l.stage == "runtime.fetch" && l.state == "skipped"));
+}
+
+#[test]
+fn a_non_runtime_file_is_refused() {
     let h = Scripted::empty();
     let req = Request {
-        package: Some(PathBuf::from(
-            "/d/beringia-runtime-0.1.0-wsl6.6.87.2-microsoft-standard-WSL2.tar.zst",
-        )),
+        package: Some(PathBuf::from("/d/not-a-beringia-package.tar.zst")),
         ..request(true)
     };
     let (ok, lines) = go(&req, &h);
     assert!(!ok);
     assert!(h.calls().is_empty());
     let m = &lines.last().unwrap().message;
-    assert!(m.contains("6.6.87.2-microsoft-standard-WSL2") && m.contains(K), "{m}");
+    assert!(m.contains("not a Beringia runtime package"), "{m}");
 }
 
 #[test]

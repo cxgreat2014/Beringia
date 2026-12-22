@@ -121,7 +121,9 @@ pub fn run(req: &Request, host: &dyn Host, emit: &mut dyn FnMut(Line)) -> bool {
                     .unwrap_or_default();
                 match package_kernel(&name) {
                     Some(k) if k == kernel => Ok(End::Skipped("a package from this PC")),
-                    Some(k) => Err(format!("this package is for WSL's kernel {k}; this PC runs {kernel}")),
+                    Some(_) => Ok(End::Skipped(
+                        "a package from this PC (will build kernel tree for this WSL)",
+                    )),
                     None => Err(format!(
                         "{name} is not a Beringia runtime package (beringia-runtime-….tar.zst)"
                     )),
@@ -436,12 +438,11 @@ mod win {
         ) -> Result<PathBuf, String> {
             let version = env!("CARGO_PKG_VERSION");
             let json = curl_text(&selfupdate::release_url(version))?;
-            let name = selfupdate::runtime_name(version, kernel);
-            let Some((url, size)) = selfupdate::asset(&json, &name) else {
+            let Some((name, url, size, _exact)) = selfupdate::runtime_asset_or_fallback(&json, version, kernel) else {
                 return Err(if selfupdate::asset(&json, selfupdate::SUMS).is_some() {
                     format!(
-                        "this release has no runtime for WSL's kernel {kernel}: update WSL (wsl --update) and open \
-                         Beringia again"
+                        "this release has no runtime package for WSL's kernel {kernel}: update WSL (wsl --update) and \
+                         open Beringia again"
                     )
                 } else {
                     format!("Beringia {version} has no release to download yet: use a runtime package from a file")

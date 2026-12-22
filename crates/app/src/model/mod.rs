@@ -162,6 +162,8 @@ pub struct Model {
     pub downloads: Vec<(String, String, u64, u64, String)>,
     /// Windows' active output devices
     pub audio_outputs: Vec<String>,
+    /// Windows' active capture (microphone) devices
+    pub audio_inputs: Vec<String>,
     /// the configuration the running macOS started with (the first one seen while it ran)
     pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
@@ -317,6 +319,7 @@ impl Model {
             }
             Event::Config(c) => self.config = Some(c),
             Event::AudioOutputs { names } => self.audio_outputs = names,
+            Event::AudioInputs { names } => self.audio_inputs = names,
             Event::Download {
                 name,
                 state,
@@ -537,5 +540,19 @@ impl Model {
         }
         backend.act(a);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_inputs_event_updates_model() {
+        let mut m = Model::default();
+        m.apply(Event::AudioInputs {
+            names: vec!["Mic Array".into(), "USB Mic".into()],
+        });
+        assert_eq!(m.audio_inputs, ["Mic Array", "USB Mic"]);
     }
 }

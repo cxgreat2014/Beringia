@@ -183,6 +183,7 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
     match step {
         "runtime.link" => {
             h.update(hp(&p.repo.join("RELEASE")));
+            h.update(running_kernel_release());
             h.update(format!("{}{}", p.work.display(), p.build.display()));
         }
         "kdk.import" => {
@@ -236,6 +237,101 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
         _ => {}
     }
     hex(&h.finalize())
+}
+
+/// The running Linux kernel release (`uname -r`), or empty if unavailable.
+fn running_kernel_release() -> String {
+    std::process::Command::new("uname")
+        .arg("-r")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Whether a usable kernel header tree (`build/Module.symvers`) and `apfs.ko` already exist for `kver`,
+/// either bundled in the runtime package (`repo/kernel/<kver>`) or built locally (`work/kernel/<kver>`).
+pub fn has_kernel_artifacts(repo: &Path, work: &Path, kver: &str) -> bool {
+    if kver.is_empty() {
+        return true;
+    }
+    [repo, work].iter().any(|base| {
+        let k = base.join("kernel").join(kver);
+        k.join("build/Module.symvers").is_file() && k.join("apfs.ko").is_file()
+    })
+}
+
+/// Pinned linux-apfs-rw revision (docs/setup/wsl2.md: >= 756ccb7 fixes __GFP_MOVABLE page-allocation failures on 6.7+).
+const APFS_RW_GIT: &str = "https://github.com/eafer/linux-apfs-rw.git";
+const APFS_RW_COMMIT: &str = "756ccb7";
+
+/// When a runtime package does not carry a prebuilt kernel tree + `apfs.ko` for the running WSL2 kernel (e.g. a user
+/// on stable WSL 6.6.x installing a runtime bundled with 6.18.x), build Microsoft's WSL2 kernel source at the exact
+/// running tag and compile `linux-apfs-rw`'s `apfs.ko` into `$BERINGIA_WORK/kernel/<kver>/`.
+fn ensure_wsl_kernel(p: &Paths, env: &[(String, String)], emit: &mut dyn FnMut(Event)) -> Result<(), String> {
+    let kver = running_kernel_release();
+    if has_kernel_artifacts(&p.repo, &p.work, &kver) {
+        return Ok(());
+    }
+    if !kver.contains("microsoft-standard-WSL2") {
+        return Ok(());
+    }
+    let wsl_kernel_sh = p.repo.join("scripts/host/wsl-kernel.sh");
+    if !wsl_kernel_sh.is_file() {
+        return Ok(());
+    }
+    let kout = p.work.join("kernel").join(&kver);
+    let kbuild = kout.join("build");
+    let apfs_ko = kout.join("apfs.ko");
+    std::fs::create_dir_all(&kout).map_err(|e| format!("{}: {e}", kout.display()))?;
+
+    if !kbuild.join("Module.symvers").is_file() {
+        emit(Event::new(
+            "runtime.link",
+            "running",
+            0.6,
+            format!("building WSL2 kernel headers for {kver} (not pre-bundled in this runtime)"),
+        ));
+        let mut kenv = env.to_vec();
+        kenv.push(("LINUX_KDIR_SRC".into(), kbuild.display().to_string()));
+        run_lines(&["bash".into(), wsl_kernel_sh.display().to_string()], &kenv, |line| {
+            emit(Event::new("runtime.link", "running", 0.7, line))
+        })?;
+    }
+
+    if !apfs_ko.is_file() {
+        emit(Event::new(
+            "runtime.link",
+            "running",
+            0.85,
+            format!("building apfs.ko for {kver}"),
+        ));
+        let apfs_src = p.work.join("deps/linux-apfs-rw");
+        let build_script = format!(
+            "set -euo pipefail; \
+             src={src}; kdir={kdir}; out={out}; \
+             if [ ! -d \"$src/.git\" ]; then git clone -q '{git}' \"$src\"; fi; \
+             git -C \"$src\" fetch -q origin '{rev}' 2>/dev/null || true; \
+             git -C \"$src\" checkout -q '{rev}'; \
+             make -C \"$kdir\" M=\"$src\" clean >/dev/null 2>&1 || true; \
+             make -C \"$kdir\" M=\"$src\" modules -j\"$(nproc)\"; \
+             cp -f \"$src/apfs.ko\" \"$out\"",
+            src = sh_q(&apfs_src),
+            kdir = sh_q(&kbuild),
+            out = sh_q(&apfs_ko),
+            git = APFS_RW_GIT,
+            rev = APFS_RW_COMMIT,
+        );
+        run_lines(&["bash".into(), "-c".into(), build_script], env, |line| {
+            emit(Event::new("runtime.link", "running", 0.92, line))
+        })?;
+    }
+    Ok(())
+}
+
+fn sh_q(p: &Path) -> String {
+    format!("'{}'", p.to_string_lossy().replace('\'', r"'\''"))
 }
 
 /// The runtime package's prebuilt artifacts (`cargo xtask release`: prebuilt/LINKS lists them, as work/... and
@@ -456,6 +552,7 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             for line in link_runtime(&pre, &p.work, &p.build)? {
                 emit(Event::new(step, "running", 0.5, line));
             }
+            ensure_wsl_kernel(p, &env, emit)?;
             Ok(Some(p.work.clone()))
         }
         "kdk.import" => {
@@ -761,6 +858,27 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.root);
         }
+    }
+
+    #[test]
+    fn kernel_artifacts_check_prefers_repo_or_work_kernel() {
+        let t = T::new("kernel-artifacts");
+        let kver = "6.6.87.2-microsoft-standard-WSL2";
+        assert!(!has_kernel_artifacts(&t.p.repo, &t.p.work, kver));
+        // Built locally in work/kernel/<kver>
+        let wk = t.p.work.join("kernel").join(kver);
+        std::fs::create_dir_all(wk.join("build")).unwrap();
+        std::fs::write(wk.join("build/Module.symvers"), "").unwrap();
+        assert!(!has_kernel_artifacts(&t.p.repo, &t.p.work, kver), "missing apfs.ko");
+        std::fs::write(wk.join("apfs.ko"), "").unwrap();
+        assert!(has_kernel_artifacts(&t.p.repo, &t.p.work, kver));
+        // Or bundled in repo/kernel/<kver>
+        std::fs::remove_dir_all(&wk).unwrap();
+        let rk = t.p.repo.join("kernel").join(kver);
+        std::fs::create_dir_all(rk.join("build")).unwrap();
+        std::fs::write(rk.join("build/Module.symvers"), "").unwrap();
+        std::fs::write(rk.join("apfs.ko"), "").unwrap();
+        assert!(has_kernel_artifacts(&t.p.repo, &t.p.work, kver));
     }
 
     #[test]

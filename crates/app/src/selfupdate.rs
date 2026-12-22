@@ -35,6 +35,22 @@ pub fn runtime_asset(json: &str, version: &str, kernel: &str) -> Option<(String,
     Some((name, a.browser_download_url, a.size))
 }
 
+/// The release's runtime package for this WSL kernel, or if none matches the kernel exactly, any
+/// `beringia-runtime-<version>-wsl*.tar.zst` package in the same release (`exact = false`; `beringia setup` builds
+/// the kernel headers and `apfs.ko` for the running WSL2 kernel in `runtime.link`).
+pub fn runtime_asset_or_fallback(json: &str, version: &str, kernel: &str) -> Option<(String, String, u64, bool)> {
+    if let Some((n, u, s)) = runtime_asset(json, version, kernel) {
+        return Some((n, u, s, true));
+    }
+    let r: Release = serde_json::from_str(json).ok()?;
+    let prefix = format!("beringia-runtime-{version}-wsl");
+    let a = r
+        .assets
+        .into_iter()
+        .find(|a| a.name.starts_with(&prefix) && a.name.ends_with(".tar.zst"))?;
+    Some((a.name, a.browser_download_url, a.size, false))
+}
+
 /// A release's file by its name: (URL, size), or None when the release has none of that name.
 pub fn asset(json: &str, name: &str) -> Option<(String, u64)> {
     let r: Release = serde_json::from_str(json).ok()?;
@@ -52,11 +68,17 @@ pub fn release_url(version: &str) -> String {
 }
 
 /// The shell script (as root, in the distribution) that puts a runtime package's /opt/beringia in place of the
-/// running one: refused while macOS runs (a beringia_ module in `modules`, /proc/modules), unpacked beside it, checked
-/// (its RELEASE), then swapped; in the distribution itself (`root` "", a test's directory otherwise) the packages the
-/// new runtime lists in PACKAGES and the distribution lacks are installed (no network when none is missing).
-pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
+/// running one: refused while any macOS instance is active (`inst[0-9]*` under `class_dir`, `/sys/class/beringia`,
+/// ADR 0019), unloads idle resident kernel modules in the real distribution, unpacks beside it, checks its RELEASE,
+/// then swaps; in the distribution itself (`root` "", a test's directory otherwise) the packages the new runtime lists
+/// in PACKAGES and the distribution lacks are installed (no network when none is missing).
+pub fn runtime_script(pkg: &str, root: &str, class_dir: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let unload = if root.is_empty() {
+        "rmmod beringia_xnu 2>/dev/null || true; rmmod beringia_host 2>/dev/null || true\n"
+    } else {
+        ""
+    };
     let packages = if root.is_empty() {
         concat!(
             "if [ -f \"$o/PACKAGES\" ]; then\n",
@@ -77,14 +99,16 @@ pub fn runtime_script(pkg: &str, root: &str, modules: &str) -> String {
     };
     format!(
         "set -e; o={r}/opt/beringia; n=$o.new\n\
-         if grep -q '^beringia_' {m}; then echo 'macOS is running: shut it down first' >&2; exit 3; fi\n\
+         if [ -d {c} ] && ls -d {c}/inst[0-9]* >/dev/null 2>&1; then echo 'macOS is running: shut it down first' >&2; exit 3; fi\n\
+         {unload}\
          rm -rf \"$n\" \"$o.old\"; mkdir -p \"$n\"\n\
          tar --zstd -xf {p} -C \"$n\" --strip-components=3 ./opt/beringia\n\
          [ -f \"$n/RELEASE\" ] || {{ echo 'the package has no opt/beringia/RELEASE' >&2; rm -rf \"$n\"; exit 4; }}\n\
          chown \"$(stat -c %u:%g \"$n/RELEASE\")\" \"$n\"\n\
          if [ -e \"$o\" ]; then mv \"$o\" \"$o.old\"; fi; mv \"$n\" \"$o\"; rm -rf \"$o.old\"\n{packages}",
         r = q(root),
-        m = q(modules),
+        c = q(class_dir),
+        unload = unload,
         p = q(pkg),
     )
 }
