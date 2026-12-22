@@ -1,0 +1,89 @@
+From: Beringia contributors
+Subject: [PATCH] xnu-m2v-remote: detect dead renderer and reconnect on next device open
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Against xnulinux (github.com/AFK-surf/xnulinux) 4a9ff2d, gpu/xnu-m2v-remote, after 0001-0017; applied by
+gpu/dxg/scripts/xnulinux.sh.
+
+Exports xm2v_remote_is_dead() so XnuCpuMetal can detect when the remote serving process died (BERINGIA_GPU_DEAD),
+makes the reader/flusher threads joinable, and tears down a dead ring/socket inside xm2v_device_open_direct() so
+a subsequent device open in the same process reconnects cleanly to a fresh beringia-gpud serving process.
+
+--- a/gpu/xnu-m2v-remote/client.c
++++ b/gpu/xnu-m2v-remote/client.c
+@@ -69,6 +69,8 @@
+ static pthread_mutex_t xr_mu = PTHREAD_MUTEX_INITIALIZER;	// the stream out, the handles
+ static int xr_fd = -1;
+ static bool xr_dead;
++static pthread_t xr_reader_tid, xr_flusher_tid;
++static bool xr_threads_started;
+ static uint8_t *xr_out; static size_t xr_outn; enum { XR_OUT = 1 << 20, XR_ROOM = 1 << 16 };
+ static uint8_t *xr_msg;	// the message being written
+ static uint64_t xr_next_serial = 1, xr_next_id = 1, *xr_free_ids; static size_t xr_nfree, xr_capfree;
+@@ -98,6 +100,7 @@
+     for (struct waiter *w = rp_waiters; w; w = w->next) { w->done = true; pthread_cond_signal(&w->cv); }
+     pthread_mutex_unlock(&rp_mu);
+     pthread_cond_broadcast(&xr_cb_done);
++    pthread_cond_broadcast(&xr_pending);
+ }
+ static void xr_write(const void *p, size_t n) {
+ #ifdef __APPLE__
+@@ -476,9 +479,18 @@
+     xr_err[d ? len : 0] = 0; free(d);
+     return xr_err;
+ }
++__attribute__((visibility("default"))) int xm2v_remote_is_dead(void) {
++    if (xr_dead) return 1;
++#ifdef __APPLE__
++    if (xr_ring && xr_ring_is_dead()) return 1;
++#endif
++    return 0;
++}
+ static void xr_start_threads(void) {
+-    xr_out = malloc(XR_OUT);
+-    pthread_t t; pthread_create(&t, 0, xr_reader, 0); pthread_detach(t); pthread_create(&t, 0, xr_flusher, 0); pthread_detach(t);
++    if (!xr_out) xr_out = malloc(XR_OUT);
++    pthread_create(&xr_reader_tid, 0, xr_reader, 0);
++    pthread_create(&xr_flusher_tid, 0, xr_flusher, 0);
++    xr_threads_started = true;
+ }
+ static bool xr_connect(void) {
+     char addr[256] = "";
+@@ -515,6 +527,37 @@
+ Xm2vDevice *xm2v_device_open_direct(const char *loader, void *pfn, const char *icd, const char *cache) {
+     (void)loader; (void)pfn; (void)icd; (void)cache;
+     xr_lock();
++    if (xr_fd >= 0 && xm2v_remote_is_dead()) {
++        xr_dead = true;
++        bool join = xr_threads_started;
++        pthread_t rt = xr_reader_tid, ft = xr_flusher_tid;
++        xr_threads_started = false;
++        pthread_cond_broadcast(&xr_pending);
++#ifdef __APPLE__
++        if (!xr_ring && xr_fd >= 0) shutdown(xr_fd, SHUT_RDWR);
++#else
++        if (xr_fd >= 0) shutdown(xr_fd, SHUT_RDWR);
++#endif
++        xr_unlock();
++        if (join) {
++            pthread_join(rt, 0);
++            pthread_join(ft, 0);
++        }
++        xr_lock();
++#ifdef __APPLE__
++        if (xr_ring) {
++            xr_ring_close();
++            xr_ring = false;
++        } else
++#endif
++        if (xr_fd >= 0) {
++            close(xr_fd);
++        }
++        xr_fd = -1;
++        xr_dead = false;
++        xr_outn = 0;
++        xr_nfree = 0;
++    }
+     if (xr_fd >= 0 || !xr_connect()) { if (xr_fd >= 0) snprintf(xr_err, sizeof xr_err, "one device a process"); xr_unlock(); return 0; }
+     struct xh *d = xr_new(K_Xm2vDevice, 0);
+     uint8_t *m = xr_begin(OP_xm2v_device_open, xr_req()); uint64_t req = xr_cur_req;

@@ -239,14 +239,20 @@ impl Pairing {
                     };
                     base.iter()
                         .map(|w| {
-                            let same =
-                                |l: &[Win]| l.iter().find(|o| o.wid == w.wid && (o.w, o.h) == (w.w, w.h)).cloned();
-                            match (same(la), same(lb)) {
-                                (Some(p), Some(q)) => Win {
-                                    x: part(p.x, q.x),
-                                    y: part(p.y, q.y),
-                                    ..w.clone()
-                                },
+                            let find = |l: &[Win]| l.iter().find(|o| o.wid == w.wid).cloned();
+                            match (find(la), find(lb)) {
+                                (Some(p), Some(q))
+                                    if (p.w as i32 - q.w as i32).abs() <= 200
+                                        && (p.h as i32 - q.h as i32).abs() <= 200 =>
+                                {
+                                    Win {
+                                        x: part(p.x, q.x),
+                                        y: part(p.y, q.y),
+                                        w: part(p.w as i32, q.w as i32).max(1) as u32,
+                                        h: part(p.h as i32, q.h as i32).max(1) as u32,
+                                        ..w.clone()
+                                    }
+                                }
                                 _ => w.clone(),
                             }
                         })
@@ -350,19 +356,62 @@ mod tests {
     fn a_window_of_another_size_or_in_one_read_only_stays_where_the_nearer_read_had_it() {
         let mut p = pairing();
         let now = Instant::now();
+        // A discrete jump (> 200 px, e.g. maximize/restore) snaps to the nearer read; a window only in one read stays there.
         let mut b = at(120);
-        b[0].w = 140;
+        b[0].w = 420;
         b.push(Win {
             wid: 8,
             ..at(500)[0].clone()
         });
         p.list(1000, &at(100));
         p.list(1020, &b);
-        assert_eq!(x(p.frame(1035, now)), 100, "resized between the reads: not a move");
+        assert_eq!(x(p.frame(1035, now)), 100, "large jump between reads: not interpolated");
         match p.frame(1046, now) {
-            Choice::Use(l) => assert_eq!((l.len(), l[0].x, l[0].w, l[1].x), (2, 120, 140, 500)),
+            Choice::Use(l) => assert_eq!((l.len(), l[0].x, l[0].w, l[1].x), (2, 120, 420, 500)),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn interactive_corner_resize_interpolates_origin_and_size() {
+        let mut p = pairing();
+        let now = Instant::now();
+        let mut a = at(100);
+        a[0].y = 80;
+        a[0].w = 200;
+        a[0].h = 160;
+        let mut b = at(80);
+        b[0].y = 60;
+        b[0].w = 220;
+        b[0].h = 180;
+        p.list(1000, &a);
+        p.list(1020, &b);
+        // Halfway through a top-left corner resize: both origin and size track smoothly.
+        match p.frame(1040, now) {
+            Choice::Use(l) => assert_eq!((l[0].x, l[0].y, l[0].w, l[0].h), (90, 70, 210, 170)),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn high_speed_1500px_drag_stays_within_4px_with_quick_reads() {
+        // Simulate a 1500 px/s drag (9 px every 6 ms) with 5 ms agent reads (Pace::QUICK = 3 ms):
+        // every 60 Hz frame (16.67 ms apart) must pair within 4 px of the true position.
+        let mut p = Pairing::new(Duration::from_millis(0), Duration::from_millis(100));
+        p.clock(1000);
+        let now = Instant::now();
+        for t in (0..=400u64).step_by(5) {
+            let x = 100 + ((t as i32 * 1500) / 1000);
+            p.list(1000 + t, &at(x));
+        }
+        let mut max_off = 0i32;
+        for f in 1..20u64 {
+            let ft = f * 17;
+            let truth = 100 + ((ft as i32 * 1500) / 1000);
+            let got = x(p.frame(1000 + ft, now));
+            max_off = max_off.max((got - truth).abs());
+        }
+        assert!(max_off <= 4, "max edge offset {max_off} px > 4 px");
     }
 
     #[test]

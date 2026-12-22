@@ -332,11 +332,13 @@ if beringia_panicked "$out/dmesg-after-stop.txt"; then
 	res clean-halt FAIL "XNU panicked: $(grep -a -F "$BERINGIA_LOG_PREFIX" "$out/dmesg-after-stop.txt" | grep -a -m1 'panic(cpu' | cut -c1-200)"
 elif grep -q 'shut down and halted' "$out/stop.txt"; then res clean-halt PASS "$(grep -m1 'halted' "$out/stop.txt")"
 else res clean-halt FAIL "$(grep -m1 '^XNU' "$out/stop.txt" || tail -1 "$out/stop.txt")"; fi
-if grep -q -E "^($BERINGIA_XNU_MOD|$BERINGIA_HOST_MOD) " /proc/modules; then
-	res modules-unloaded FAIL "$(grep -o -E "^(($BERINGIA_XNU_MOD|$BERINGIA_HOST_MOD) )" /proc/modules | tr '\n' ' ')still loaded: the rest skipped"
+# Under ADR 0019 dynamic multi-instance, beringia_host and beringia_xnu remain resident after an instance stops;
+# verify this instance was cleanly destroyed instead of requiring module unload.
+if [ -d "$BERINGIA_INST_SYSFS" ]; then
+	res instance-stopped FAIL "$BERINGIA_INST_SYSFS still active: the rest skipped"
 	finish
 fi
-res modules-unloaded PASS "beringia_xnu and beringia_host"
+res instance-stopped PASS "instance $bi destroyed cleanly"
 n=$(grep -c -E "$badre" "$out/dmesg-after-stop.txt")
 if [ "$n" = 0 ]; then res linux-log-clean PASS "dmesg after the shutdown"
 else res linux-log-clean FAIL "$n lines in stress/dmesg-after-stop.txt"; fi

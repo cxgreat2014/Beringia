@@ -13,6 +13,9 @@
 // takes the CPU device). Once open, it stays open for the life of the process.
 int xr_ring_open(char *err, size_t errlen);
 bool xr_ring_is_open(void);
+bool xr_ring_is_dead(void);
+// Tears down a dead or closed ring so xr_ring_open() can reconnect a fresh ring in the same process.
+void xr_ring_close(void);
 // All n bytes of the message stream (client.c's TCP stream: the padding in the ring is ring.h's business), or false
 // once the ring is dead, closed or broken (xr_ring_error() says how). One writer at a time, and one reader.
 bool xr_ring_write(const void *p, size_t n);

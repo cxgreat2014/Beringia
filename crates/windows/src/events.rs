@@ -13,7 +13,10 @@ use windows::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_F11, VK_MENU};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_F11,
+    VK_MENU,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetParent, GetSystemMetrics, GetWindowTextW, IsZoomed, PostMessageW,
     PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
@@ -21,8 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_DESTROY,
     WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT,
+    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +94,10 @@ thread_local! {
     static BAR: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     /// Whether the desktop window is the active one: its bar's buttons are grey when it is not.
     static ACTIVE: Cell<bool> = const { Cell::new(true) };
+    /// Whether the pointer is hovering over the three traffic-light buttons (shows ×, −, zoom symbols).
+    static LIGHTS_HOVERED: Cell<bool> = const { Cell::new(false) };
+    /// Whether TrackMouseEvent(TME_NONCLIENT | TME_LEAVE) is armed on the desktop window.
+    static TRACKING_NC: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The window property that holds the title bar's height in pixels, for examples/poke.rs.
@@ -142,6 +149,25 @@ fn repaint_bar() {
     }
 }
 
+fn set_lights_hover(hwnd: HWND, on: bool) {
+    if on && !TRACKING_NC.get() {
+        let mut tme = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        // SAFETY: valid TRACKMOUSEEVENT for this window
+        if unsafe { TrackMouseEvent(&mut tme) }.is_ok() {
+            TRACKING_NC.set(true);
+        }
+    }
+    if LIGHTS_HOVERED.get() != on {
+        LIGHTS_HOVERED.set(on);
+        repaint_bar();
+    }
+}
+
 /// The title bar: its picture (chrome.rs) and the window's title over it. The pointer goes through it to the desktop
 /// window, which says what each part of the bar is (WM_NCHITTEST there).
 pub extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -158,7 +184,9 @@ pub extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 let dpi = GetDpiForWindow(hwnd).max(96);
                 let (w, h) = (r.right - r.left, chrome::bar_height(dpi));
                 let active = ACTIVE.get();
-                let pic = chrome::picture(w, dpi, active);
+                let hovered = LIGHTS_HOVERED.get();
+                let zoomed = GetParent(hwnd).is_ok_and(|p| IsZoomed(p).as_bool());
+                let pic = chrome::picture_state(w, dpi, active, hovered, zoomed);
                 let bmi = BITMAPINFO {
                     bmiHeader: BITMAPINFOHEADER {
                         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -385,6 +413,22 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         // the three buttons are this program's: Windows would draw its own over them on a press
+        WM_NCMOUSEMOVE => {
+            // SAFETY: convert screen coordinates in lParam to client coordinates and update hover glyphs
+            unsafe {
+                let (x, y) = xy(lp);
+                let mut p = POINT { x, y };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let dpi = GetDpiForWindow(hwnd).max(96);
+                set_lights_hover(hwnd, chrome::lights_hovered(p.x, p.y, dpi));
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        WM_NCMOUSELEAVE => {
+            TRACKING_NC.set(false);
+            set_lights_hover(hwnd, false);
+            LRESULT(0)
+        }
         WM_NCLBUTTONDOWN if [HTCLOSE, HTMINBUTTON, HTMAXBUTTON].contains(&(wp.0 as u32)) => LRESULT(0),
         WM_NCLBUTTONUP if [HTCLOSE, HTMINBUTTON, HTMAXBUTTON].contains(&(wp.0 as u32)) => {
             // SAFETY: this window closed, minimized, or maximized and back
@@ -430,6 +474,9 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         // the pointer's points count from the picture's top, below the bar
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP
         | WM_MBUTTONUP => {
+            if msg == WM_MOUSEMOVE {
+                set_lights_hover(hwnd, false);
+            }
             let (x, y) = xy(lp);
             let y = y - bar_of(hwnd);
             let lp = LPARAM(((y as u16 as isize) << 16) | (x as u16 as isize));

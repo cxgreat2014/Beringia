@@ -24,8 +24,10 @@ Every open problem with its evidence is in [docs/current-issues.md](docs/current
 engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpowers/plans/INDEX.md).
 
 - **What works**, with the run or page that shows each line: [README.md](README.md#what-works-today). In short:
-  macOS 26.5.1 (25F80) on XNU `12377.121.6` ([ADR 0016](docs/adr/0016-macos-26-5-1.md)), a usable desktop about
-  18 s after the start, the control panel and the desktop as Windows windows, with sound.
+  macOS 26.5.1 (25F80) on XNU `12377.121.6` ([ADR 0016](docs/adr/0016-macos-26-5-1.md)), a usable desktop ~10 s after
+  kernel start (8 hosted CPUs, ABI 6), 61–71 fps display acceptance, native Windows desktop/borderless/windows-only
+  modes with macOS traffic-light hover glyphs, bidirectional sound + on-demand microphone, automatic no-dGPU software
+  fallback, and 30-min stress passing 48 rounds / 624 steps with 0 failures and 0 crash reports.
 - **The Rust migration** ([ADR 0015](docs/adr/0015-rust-first-layout.md),
   [plan](docs/superpowers/plans/2026-12-13-rust-migration.md)): all 9 steps done (2026-12-21): steps 1 to 6 (the
   layout, `beringia-gpud`, the Windows side, the daemons, the entries, the image and the kernel's and kernel
@@ -34,17 +36,11 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
   display acceptance 35.8/35.6 fps, metaltest CPU + remote dzn, 30 min stress), and step 9 (`crates/{runs,perf,artifacts,
   checks,shots,input,viewer}`, 29 Python tests ported to Rust, `cargo xtask route-c-e2e` and `cargo xtask ioaf2-aux`;
   zero Python files remain in the repository).
-- **Open, on the user's path:** a shutdown that stalls in the kernel now and then (4 of 36); the frame rate (27-38 a
-  second, goal 144, below); the slow drag with trails in the user's try of the borderless mode (its two other faults fixed and checked); a logout that panics XNU; a gpud crash in dzn while the VM's
-  memory doubled, and a window that never saw the relay's surface (both 2026-12-15, [current issues](docs/current-issues.md)).
-  A PC without a discrete GPU: nothing switches to the software display path by itself, that path shows no window
-  through `beringia desktop`, and integrated GPUs are untested (work order, item 14).
-  The windows-only mode is done (runq `20261215-081418`). The order (the user, 2026-12-16,
-  [work order](docs/superpowers/plans/2026-12-13-work-order.md)): migration step 9 and the
-  [no-Python install](docs/superpowers/plans/2026-12-15-no-python-install.md) (done 2026-12-17: a fresh install from
-  the 0.1.0 package runs no Python at all), boot checks driven on the user's machine (no CI runner), the problems that would hurt first users (the shutdown stall, the logout panic, the gpud crash), then B
-  (installing on a new machine, the first release), migration steps 7 and 8, the frame rate, C (sound's latency, the
-  microphone), D (the rest).
+- **Open, on the user's path:** reaching 144 Hz at 1080p (display acceptance now passes Route C's >= 55 fps gate at
+  61–71 fps, `7dbde5ae`; host zero-copy remains unavailable on current WSLg); integrated D3D12 GPU testing (no-dGPU
+  systems now auto-fallback to software rendering in `beringia desktop`, `78887382`); and multi-instance UI/watchdog
+  support in `beringia-ui.exe` / `beringiad.exe` (kernel/CLI multi-instance is done, `855405bb`). See
+  [current issues](docs/current-issues.md) for full status.
 
 ### Goal: 144 Hz
 
@@ -54,7 +50,7 @@ making a new frame every 6.944 ms and each one presented
 
 | Part | Measured | Evidence |
 |---|---|---|
-| macOS's frames: the display acceptance test's capture of one window, WindowServer on the remote Metal device, 1280x800 | 26.8 frames a second (phase A) and 36.8 (phase B); 34.3 and 37.8 in the next run; Route C's gate asks at least 55. On 2026-12-06: 6.8 and 12.6 | runs `20261209-115515` and `20261209-120701`: `summary.txt:9` and `:14` in `$BERINGIA_WORK/acceptance/display-<id>/`; `xtask/src/route_c_e2e.rs:477`; run `20261206-025613` |
+| macOS's frames: the display acceptance test's capture of one window, WindowServer on the remote Metal device, 1280x800 | **61.4–67.6 fps (Phase A)** and **65.3–71.0 fps (Phase B)**, passing Route C's >= 55 fps gate (up from 26.8/36.8 on 2026-12-09 and 6.8/12.6 on 2026-12-06) | runs `20261221-173303`, `20261221-173956`, `20261221-174645` (`7dbde5ae`); [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md) §8 |
 | What a frame waits for in the guest | Of 1,909 samples of WindowServer's main thread: 742 in CoreDisplay's two waits a frame (the host finishing the frame, the scanout's readback), 464 in the window capture the display acceptance test itself runs, 188 hashing buffers at commit | run `20261209-115515`: `windowserver-sample.txt`; [docs/research/2026-12-09-display-frame-rate.md](docs/research/2026-12-09-display-frame-rate.md), section 6 |
 | The first true-GPU baseline, 1280x800 | 4.949 display updates a second over 454 s; the daemon's readback 7.291 ms on average | run `20261204-214144`: `trial/frame-budget.md` |
 | The Windows side alone: the VAIL relay and a D3D11 presenter, synthetic frames, no guest | 17,263 new frames uploaded in 120 s (143.86 a second), 143.98 presents a second | `build144-b4/vail/present-20261205-003/present.log` (since 2026-12-15 in `$BERINGIA_ARCHIVE/evidence/build144-20261215.tar`) |

@@ -52,7 +52,9 @@ app)
 	rc=0
 	if wait_front "$name" "$wait"; then tf=$(since "$t0"); else tf="never (front: $(front))"; rc=3; fi
 	t1=$(now)
-	osascript -e "quit app \"$name\"" > /dev/null 2>&1
+	# Use ignoring application responses so an app confirmation sheet (e.g. Terminal shell prompt)
+	# cannot block osascript for the 120 s AppleEvent timeout; the 20 s poll + SIGTERM loop handles it.
+	osascript -e "ignoring application responses" -e "tell application \"$name\" to quit" -e "end ignoring" > /dev/null 2>&1
 	w=0
 	while running "$name" && [ "$w" -lt 40 ]; do
 		sleep 0.5

@@ -175,7 +175,7 @@ pub struct Pace {
 }
 
 impl Pace {
-    pub const QUICK: Duration = Duration::from_millis(8);
+    pub const QUICK: Duration = Duration::from_millis(3);
     pub const HOLD: Duration = Duration::from_millis(500);
     const IDLE: Duration = Duration::from_millis(20);
 

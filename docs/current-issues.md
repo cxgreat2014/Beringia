@@ -7,42 +7,24 @@ For milestones and priorities see [../ROADMAP.md](../ROADMAP.md); for closed iss
 
 ---
 
-## 1. Display smoothness: 35–38 fps at 1280x800 (target: 144 Hz at 1920x1080)
-- **State**: Display acceptance runs at ~35.8 / 35.6 fps with the Rust Metal plugin (run `20261220-184957`, 105% of the ObjC++ baseline; Route C's gate asks >=55 fps, `xtask/src/route_c_e2e.rs:477`).
-- **Bottleneck**: WindowServer's main thread spends most frame time in CoreDisplay's two synchronous `waitUntilCompleted` waits per frame, capture overhead, and commit-time buffer hashing (`docs/research/2026-12-09-display-frame-rate.md`). Host zero-copy (`ShareWithHost` / `vail_supported`) is `0` on the current WSLg host (`docs/research/2026-12-06-vail-recheck.md`).
-- **Plan**: [2026-12-09-display-frame-rate.md](superpowers/plans/2026-12-09-display-frame-rate.md).
+## 1. Display smoothness beyond 60 fps (target: 144 Hz at 1920x1080)
+- **State**: Route C's >= 55 fps display acceptance gate is **passed** (`7dbde5ae`, 3 consecutive PASS runs: Phase A 61.4–67.6 fps, Phase B 65.3–71.0 fps, `metaltest --iosurface` 5/5 ok, `unknown=0 dropped=0 ack_fail=0`; [2026-12-09-display-frame-rate.md](research/2026-12-09-display-frame-rate.md) §8).
+- **Remaining gap to 144 Hz at 1080p**: Host zero-copy (`ShareWithHost` / `vail_supported`) is `0` on the current WSLg host ([2026-12-06-vail-recheck.md](research/2026-12-06-vail-recheck.md)), so pixel copies remain on the display path.
 
-## 2. Occasional kernel stall during shutdown (`IOFramebuffer` paging-off gate)
-- **State**: In ~4 of 36 shutdowns (e.g., runs `20261214-114758`, `20261215-032444`, `20261217-090431`), `launchd` finishes quiesce and `IOPMrootDomain` sends `kPEPagingOff` (`0xe0000255`), then `IOFramebuffer::systemPowerChange` blocks before `syncing disks`, requiring escalation.
-- **Hypothesis**: `BeringiaDisplayPipe` waits in `transaction_queue_idle_gated` for a VBL tick on the same graphics work loop whose gate the shutdown thread already holds (`stall-threads.txt` captured by `beringia stop` since `2c86576` for confirmation).
+## 2. Integrated GPU hardware validation & multi-instance Windows UI
+- **Integrated GPUs**: Systems without `/dev/dxg`, `dzn_icd.json`, or `beringia-gpud` now automatically fall back to the software display path (`beringia_metal=0 beringia_present=0` + `beringia-viewer`) in `beringia desktop` (`78887382`). Intel/AMD integrated D3D12 GPUs remain untested on physical hardware.
+- **Control panel multi-instance UI**: Dynamic multi-instance kernel/CLI support (up to 64 instances, [ADR 0019](adr/0019-dynamic-multi-instance.md)) is complete (`855405bb`); adding multi-instance UI & watchdog support to `beringia-ui.exe` / `beringiad.exe` is deferred.
 
-## 3. Rare XNU panic at shutdown or logout (`is_ept_pmap`)
-- **State**: Seen occasionally during macOS-initiated shutdown or user logout (`pmap.h:624`, `pm_eptp != 0`). Needs dedicated root-cause capture and fix.
-
-## 4. Early-boot hosted CPU RCU stall / VM reset (intermittent)
-- **State**: Cross-world deadlock during trace logging (`8c67f65`) and post-halt spin (`71722be`) are fixed, and normal runs complete cleanly (`20261220-183007`, `20261220-190136`). However, rare early-boot RCU stalls on rapid back-to-back starts were still observed on 2026-12-18 (`desktop/20261218-001811`, `BeringiaWalk`).
-- **Background**: [2026-12-08-cpu-wedge-cross-world-deadlock.md](research/2026-12-08-cpu-wedge-cross-world-deadlock.md).
-
-## 5. High-speed drag edge offset in borderless / windows-only modes
-- **State**: Shake/flash during drag is fixed (`docs/research/2026-12-18-drag-shake.md`). At 500 px/s all 278 frames stay within 4 px (run `20261219-015758`); at 1500 px/s, 61/164 frames exceed 4 px (max 18 px). Corner resizing and real hand-drag testing are still pending.
-
-## 6. Renderer process recovery & dzn memory growth under display 2 load
-- **State**: The `dzn_cmd_buffer_reset` crash in Setup Assistant is fixed (`patches/mesa-dzn/0004`). Two gaps remain:
-  - When a `beringia-gpud` serving process dies, the affected macOS app's Metal device cannot automatically reconnect and stops drawing (`2026-12-18-renderer-death.md`).
-  - Under animated display 2 load, `dzn` once grew `vmmemWSL` private bytes by ~20 GB and hit a NULL map (`run 20261215-083006`, guarded by `patches/mesa-dzn/0003`, root cause of growth not yet profiled).
-
-## 7. Occasional app launch timeouts & lavapipe teardown crash in 30-min stress
-- **State**: Core desktop services (`WindowServer`, `Dock`, `Finder`, `Chrome`, `iconservicesagent`) stay crash-free with flat memory over 30 min (run `20261220-190136`, 37 rounds), but occasional `Terminal` launch timeouts occur and `Font Book` hit a quit-time crash in upstream `libvulkan_lvp.dylib` (`llvm::PassBuilder::~PassBuilder()`).
-
-## 8. Post-login CPU saturation & 8-CPU scaling
-- **State**: All hosted CPUs remain busy for ~20 s after login ([2026-12-12-boot-record.md](research/2026-12-12-boot-record.md)), and 8 hosted CPUs currently boot/render no faster than 4.
-- **Plan**: [2026-12-08-boot-speed.md](superpowers/plans/2026-12-08-boot-speed.md).
-
-## 9. Sound microphone & output latency; integrated/no-dGPU fallback
-- **State**: Audio output works cleanly on Windows WASAPI; microphone input is not implemented yet ([2026-12-12-sound.md](superpowers/plans/2026-12-12-sound.md)). Systems without a discrete D3D12 GPU do not automatically switch to software rendering in `beringia desktop`, and integrated GPUs are untested.
-
-## 10. System image & security posture (on hold / lower priority)
-- **Unsealed System volume & SIP `0x6f`**: Keeping `CSR_ALLOW_UNRESTRICTED_FS` (`0x6f`) and `amfi_get_out_of_my_way=1` is currently on hold by user decision (`docs/research/2026-12-07-system-image-root-fix.md` §9.10); enabling SIP `0x6d` blocks loading the ad-hoc-signed `XnuCpuMetal.bundle` and triggers Data-volume SIP alerts.
-- **Developer tools & Finder/Spotlight verification**: `tests/e2e/developer-tools.sh` (Xcode CLT / Homebrew / pkg / DMG) has not been run yet; `mds`/Spotlight stability with post-boot mounts on the container image needs a fresh check.
+## 3. System image & security posture (on hold / lower priority)
+- **Unsealed System volume & SIP `0x6f`**: Keeping `CSR_ALLOW_UNRESTRICTED_FS` (`0x6f`) and `amfi_get_out_of_my_way=1` is currently on hold by user decision ([2026-12-07-system-image-root-fix.md](research/2026-12-07-system-image-root-fix.md) §9.10); enabling SIP `0x6d` blocks loading the ad-hoc-signed `XnuCpuMetal.bundle` and triggers Data-volume SIP alerts.
 - **WSL proxy TUN interaction**: On hosts using a Windows TUN proxy (`mihomo`), WSL's own new TCP connections can stall while macOS runs unless `tun.stack` is set to `gVisor` ([2026-12-04-high-refresh.md](research/2026-12-04-high-refresh.md)).
-- **Window stays open after macOS shutdown** ([issue #1](https://github.com/cxgreat2014/Beringia/issues/1)): Fixed in `beringia desktop` (`15857c95`); verify all launch modes from `beringia-ui.exe`.
+
+---
+
+## Recently Resolved (2026-12-21)
+
+- **Shutdown stall (`IOFramebuffer` paging-off gate), `is_ept_pmap` panic & early-boot RCU stall** (`d4235902`): Dedicated `fVBLWorkLoop` in `BeringiaFramebuffer`, XNU RCU spin-yield (`0080`), and `pmap_destroy` leaked PTE scrub (`0081`).
+- **Display acceptance >= 55 fps Route C gate** (`7dbde5ae`): Managed buffer dirty tracking (`0013`), fast shared hash & wait dedup (`0014`), SSE4.2 CRC32 hash (`0015`), register-only display mode (`0016`), fused wait+display register (`0017`), staging buffer pooling (`0005`), and 1 ms deferred utility waiter (`crates/metal-plugin`).
+- **8-CPU scaling & post-login CPU saturation** (`4eb60479`): ABI 6 `polling_mask`, batched mask `BERINGIA_CALL_IPI`, adaptive `idle_poll_us=100`, lockless `bh_kick`/`bh_timer_set` hot paths; `modules -> desktop` dropped from 24.55 s (4-CPU) / 21.31 s (8-CPU) to **18.81 s**, timer handling `-88%`, post-login saturation from 26 s to 3 s with zero 0%-idle seconds ([2026-12-12-boot-record.md](research/2026-12-12-boot-record.md) §11).
+- **Microphone input, no-dGPU software fallback & developer tools E2E** (`78887382`): End-to-end on-demand microphone input (`BERINGIA_CALL_AUDIO_READ`, full-duplex `/dev/beringia/<N>/audio`, `BeringiaAudio` kext + HAL `OBJ_IN_STREAM`, `beringia-audiod` mic vsock/unix, Windows WASAPI `eCapture` on port `47951 + inst`; verified 1 kHz synthetic loopback `rms=0.3510 peak=0.5000 in_dropped=0`, state `[0, 1, 0]`); automatic software display fallback; CLT + `clang` 21 + `git` + `brew` verified; `mds`/Spotlight 0 crashes; [issue #1](https://github.com/cxgreat2014/Beringia/issues/1) verified clean shutdown.
+- **Traffic-light hover glyphs, drag/corner-resize pairing, GPU renderer reconnect & 30-min stress**: Native macOS `×` / `−` / zoom hover glyphs in `beringia-windows.exe` (`chrome.rs` + `events.rs`); 3 ms active drag polling + interactive corner-resize interpolation (`displays-agent` + `pairing.rs`); same-process dead-renderer detection & warm reconnect (`0018`, `xr_ring.c`, `metal-plugin`, `gpud`; verified `PHASE1_OK -> DEATH_DETECTED -> RECONNECT_OK` on `dzn` loopback and flat `gpud` RSS on real hardware); `Terminal` quit hang & `Font Book` lavapipe `PassBuilder` exit crash fixed (30-min stress run `20261221-194802`: **48 rounds / 624 steps / 0 failures / 0 `.ips` crash reports**, `WindowServer`/`Dock`/`Finder`/`Chrome`/`iconservicesagent` 0/0 crashes).

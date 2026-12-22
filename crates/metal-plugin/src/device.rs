@@ -4,7 +4,7 @@
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use block2::StackBlock;
@@ -24,12 +24,13 @@ use crate::library::{
 };
 use crate::m2v::{
     xm2v_buffer_contents, xm2v_buffer_new, xm2v_buffer_new_no_copy_dealloc, xm2v_buffer_new_page_aligned,
-    xm2v_buffer_new_texture_with_iosurface_ycbcr, xm2v_compute_pipeline_new, xm2v_compute_pipeline_new_with_linked,
-    xm2v_compute_pipeline_new_with_stage_in, xm2v_depth_stencil_new, xm2v_device_max_buffer_length,
-    xm2v_device_max_threads_per_threadgroup, xm2v_device_name, xm2v_device_open_direct, xm2v_device_supports_family,
-    xm2v_event_new, xm2v_fence_new, xm2v_function_release, xm2v_last_error,
+    xm2v_buffer_new_texture_with_iosurface_ycbcr, xm2v_command_buffer_commit, xm2v_command_buffer_new,
+    xm2v_command_buffer_release, xm2v_command_buffer_wait_until_completed, xm2v_compute_pipeline_new,
+    xm2v_compute_pipeline_new_with_linked, xm2v_compute_pipeline_new_with_stage_in, xm2v_depth_stencil_new,
+    xm2v_device_max_buffer_length, xm2v_device_max_threads_per_threadgroup, xm2v_device_name, xm2v_device_open_direct,
+    xm2v_device_supports_family, xm2v_event_new, xm2v_fence_new, xm2v_function_release, xm2v_last_error,
     xm2v_library_new_function_specialized_zero_rest, xm2v_library_new_with_data, xm2v_pixel_format_is_ycbcr,
-    xm2v_queue_new, xm2v_render_pipeline_new, xm2v_sampler_new, xm2v_shared_event_new,
+    xm2v_queue_new, xm2v_queue_release, xm2v_render_pipeline_new, xm2v_sampler_new, xm2v_shared_event_new,
     xm2v_shared_event_new_with_handle, xm2v_texture_new, Xm2vDepthStencilDesc, Xm2vDevice, Xm2vFunction,
     Xm2vRenderPipelineDesc, Xm2vSamplerDesc, Xm2vStageInAttribute, Xm2vStageInDesc, Xm2vStageInLayout, Xm2vStencilDesc,
     Xm2vTextureDesc, Xm2vVertexAttribute, Xm2vVertexLayout, XM2V_STAGE_IN_MAX,
@@ -91,6 +92,94 @@ static G_XM2V_DEVICE: AtomicPtr<Xm2vDevice> = AtomicPtr::new(ptr::null_mut());
 static G_REGISTRY_ID: AtomicU64 = AtomicU64::new(0x584e_5543_5055_0001);
 static G_SINGLETON_DEVICE: OnceLock<Mutex<StrongObj>> = OnceLock::new();
 static KEPT_DEVICES: OnceLock<Mutex<Vec<StrongObj>>> = OnceLock::new();
+/// Set during NSApplicationWillTerminateNotification on in-process lavapipe so no new Vulkan submits race
+/// LLVM's C++ static destructors inside exit() / __cxa_finalize_ranges().
+pub(crate) static G_LAVAPIPE_EXITING: AtomicBool = AtomicBool::new(false);
+
+fn remote_renderer_dead() -> bool {
+    unsafe {
+        let p = libc::dlsym(libc::RTLD_DEFAULT, c"xm2v_remote_is_dead".as_ptr());
+        if p.is_null() {
+            return false;
+        }
+        let f: unsafe extern "C" fn() -> c_int = std::mem::transmute(p);
+        f() != 0
+    }
+}
+
+unsafe extern "C" fn on_app_will_terminate(_this: *mut AnyObject, _cmd: Sel, _note: *mut AnyObject) {
+    if G_LAVAPIPE_EXITING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let dev = xm2v_dev();
+    if dev.is_null() {
+        return;
+    }
+    // Drain the in-process lavapipe queue before AppKit calls exit(0) so vk_queue_submit_thread_func
+    // finishes any in-flight gallivm/LLVM PassBuilder compilation while LLVM statics are still alive.
+    let q = xm2v_queue_new(dev);
+    if !q.is_null() {
+        let cb = xm2v_command_buffer_new(q);
+        if !cb.is_null() {
+            xm2v_command_buffer_commit(cb);
+            xm2v_command_buffer_wait_until_completed(cb, 5_000);
+            xm2v_command_buffer_release(cb);
+        }
+        xm2v_queue_release(q);
+    }
+}
+
+unsafe fn install_lavapipe_terminate_observer() {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        let base = objc_getClass(c"NSObject".as_ptr());
+        if base.is_null() {
+            return;
+        }
+        let cls: *const AnyClass = {
+            let existing = objc_getClass(c"XcmTerminateObserver".as_ptr());
+            if !existing.is_null() {
+                existing
+            } else {
+                let new_cls = objc_allocateClassPair(base, c"XcmTerminateObserver".as_ptr(), 0);
+                if new_cls.is_null() {
+                    return;
+                }
+                add_method(
+                    new_cls,
+                    c"onAppWillTerminate:",
+                    on_app_will_terminate as *const c_void,
+                    c"v24@0:8@16",
+                );
+                objc_registerClassPair(new_cls);
+                new_cls as *const AnyClass
+            }
+        };
+        let alloc_obj: *mut AnyObject = msg_send![cls, alloc];
+        let obs: *mut AnyObject = msg_send![alloc_obj, init];
+        if obs.is_null() {
+            return;
+        }
+        let nc_cls = objc_getClass(c"NSNotificationCenter".as_ptr());
+        if nc_cls.is_null() {
+            return;
+        }
+        let nc: *mut AnyObject = msg_send![nc_cls, defaultCenter];
+        if nc.is_null() {
+            return;
+        }
+        let name = ns_string("NSApplicationWillTerminateNotification");
+        let _: () = msg_send![
+            nc,
+            addObserver: obs,
+            selector: sel!(onAppWillTerminate:),
+            name: name.as_ptr(),
+            object: ptr::null_mut::<AnyObject>()
+        ];
+        // Intentionally leaked for process lifetime so the observer stays alive until exit().
+        let _ = StrongObj::from_owned(obs).into_raw_owned();
+    });
+}
 
 #[inline]
 fn xm2v_dev() -> *mut Xm2vDevice {
@@ -2847,10 +2936,18 @@ pub unsafe extern "C" fn xnu_cpu_metal_open_device_direct(
     port: u32,
 ) -> *mut AnyObject {
     let lock = G_SINGLETON_DEVICE.get_or_init(|| Mutex::new(StrongObj::null()));
+    let mut reconnecting = false;
     {
         let g = lock.lock().unwrap();
         if !g.is_null() {
-            return g.to_autoreleased();
+            if !remote_renderer_dead() {
+                return g.to_autoreleased();
+            }
+            reconnecting = true;
+            os_log_error(&format!(
+                "XnuCpuMetal: remote renderer died (prog={}); reconnecting a new Metal device",
+                progname()
+            ));
         }
     }
     let dev_h = xm2v_device_open_direct(loader, direct_driver_pfn, icd_json, cache_dir);
@@ -2883,7 +2980,19 @@ pub unsafe extern "C" fn xnu_cpu_metal_open_device_direct(
     fill_base_limits(dev_strong.as_ptr());
     crate::shim::install(dev_strong.as_ptr(), port);
     let ret = dev_strong.to_autoreleased();
-    *lock.lock().unwrap() = dev_strong;
+    {
+        let mut g = lock.lock().unwrap();
+        if reconnecting && !g.is_null() {
+            let old = std::mem::replace(&mut *g, dev_strong);
+            KEPT_DEVICES
+                .get_or_init(|| Mutex::new(Vec::new()))
+                .lock()
+                .unwrap()
+                .push(old);
+        } else {
+            *g = dev_strong;
+        }
+    }
     ret
 }
 
@@ -3117,6 +3226,7 @@ unsafe extern "C" fn principal_init_with_port(this: *mut AnyObject, _cmd: Sel, p
 
     if !custom_driver && !use_venus && !remote {
         configure_lavapipe_env(&cache_dir);
+        install_lavapipe_terminate_observer();
     }
 
     let direct_pfn = if direct_dylib.is_empty() || remote {
@@ -3141,6 +3251,7 @@ unsafe extern "C" fn principal_init_with_port(this: *mut AnyObject, _cmd: Sel, p
             last_m2v_error()
         ));
         configure_lavapipe_env(&cache_dir);
+        install_lavapipe_terminate_observer();
         let lvp_pfn = load_direct_driver(&lvp_dylib);
         let c_lvp_icd = CString::new(lvp_icd.as_str()).unwrap_or_default();
         dev = xnu_cpu_metal_open_device_direct(c_loader.as_ptr(), lvp_pfn, c_lvp_icd.as_ptr(), c_cache.as_ptr(), port);

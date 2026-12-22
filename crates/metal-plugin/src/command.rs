@@ -488,6 +488,12 @@ unsafe extern "C" fn cb_commit(this: *mut AnyObject, _cmd: Sel) {
         if st.committed.swap(true, Ordering::SeqCst) {
             return;
         }
+        if crate::device::G_LAVAPIPE_EXITING.load(Ordering::Acquire) {
+            drop(_lock);
+            cmd_buf_fire_handlers_once(this);
+            cmd_buf_release_retained_once(this);
+            return;
+        }
         let n_sched = st.scheduled_handlers.len();
         let n_comp = st.completed_handlers.len();
         if n_sched > 0 || n_comp > 0 {

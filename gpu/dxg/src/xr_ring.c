@@ -42,6 +42,9 @@ static bool rg_open;
 static uint64_t rg_spin;        // RG_SPIN_NS in mach_absolute_time units
 static volatile bool rg_dead;
 static char rg_err[256] = "the ring is not open";
+#ifndef XR_RING_FAKE
+static mach_vm_address_t rg_map_addr;
+#endif
 
 static bool rg_fail(const char *what, kern_return_t kr) {
     if (!rg_dead) {
@@ -84,7 +87,11 @@ int xr_ring_open(char *err, size_t errlen) {
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
     rg_spin = (uint64_t)RG_SPIN_NS * tb.denom / tb.numer;
+#ifndef XR_RING_FAKE
+    rg_map_addr = addr;
+#endif
     rg_open = true;
+    rg_dead = false;
     if (getenv("XM2V_STATS"))
         fprintf(stderr, "xm2v ring: device %llu, %llu-byte rings, device events %s\n", (unsigned long long)out[0],
             (unsigned long long)out[1], out[3] & BERINGIA_GPU_FLAG_EVENTS ? "on" : "off (the kernel polls)");
@@ -92,6 +99,26 @@ int xr_ring_open(char *err, size_t errlen) {
 }
 
 bool xr_ring_is_open(void) { return rg_open; }
+bool xr_ring_is_dead(void) {
+    if (rg_dead) return true;
+    if (!rg_open) return false;
+    return rg.broken || bgr_state(&rg) != BERINGIA_GPU_OPEN_STATE;
+}
+void xr_ring_close(void) {
+#ifndef XR_RING_FAKE
+    if (rg_conn && rg_map_addr) {
+        IOConnectUnmapMemory64(rg_conn, BERINGIA_GPU_MEMORY_RING, mach_task_self(), rg_map_addr);
+        rg_map_addr = 0;
+    }
+#endif
+    if (rg_conn) {
+        IOServiceClose(rg_conn);
+        rg_conn = 0;
+    }
+    memset(&rg, 0, sizeof rg);
+    rg_open = false;
+    rg_dead = false;
+}
 const char *xr_ring_error(void) { return rg_err; }
 
 static bool rg_alive(void) {

@@ -103,9 +103,10 @@ pub struct Supervisor {
     cap: Vec<Option<CaptureRing>>, // the capture rings mapped and served here
     registry: Option<Registry>,    // made at the first capture ring
     link2: Option<Link2Server>,
-    test_sink: bool,     // BERINGIA_CAPTURE_SINK
-    capture_check: bool, // BERINGIA_CAPTURE_CHECK
-    captured: u64,       // frames published
+    test_sink: bool,      // BERINGIA_CAPTURE_SINK
+    capture_check: bool,  // BERINGIA_CAPTURE_CHECK
+    captured: u64,        // frames published
+    renderer_deaths: u64, // unexpected serving process exits (for reconnect diagnostics)
     link2_warned: bool,
     pdump: Option<crate::present_dump::PresentDump>, // BERINGIA_GPUD_PRESENT_DUMP
 }
@@ -541,6 +542,9 @@ impl Supervisor {
                 n(&DISPLAY2_MISSED)
             );
         }
+        if self.renderer_deaths > 0 {
+            eprintln!("[{me}] RENDERER deaths={}", self.renderer_deaths);
+        }
     }
 
     fn warm_pipelines(&self) {
@@ -712,6 +716,7 @@ impl Supervisor {
                 self.confirm_close(id as u32);
                 continue;
             }
+            self.renderer_deaths += 1;
             if signaled {
                 eprintln!("beringia-gpud: ring {id}: process {p} died of signal {code}; the ring is dead");
             } else {
@@ -1208,6 +1213,7 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         test_sink,
         capture_check: std::env::var_os("BERINGIA_CAPTURE_CHECK").is_some(),
         captured: 0,
+        renderer_deaths: 0,
         link2_warned: false,
         pdump: crate::present_dump::PresentDump::from_env(), // None unless BERINGIA_GPUD_PRESENT_DUMP is set
     };

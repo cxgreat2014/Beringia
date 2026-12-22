@@ -10,9 +10,13 @@
 //! - Without XM2V_RING it is client.c over TCP (XM2V_REMOTE), as xnulinux's libxnu_m2v_remote.
 use beringia_gpud::loopdev::{open_dev, open_loop, ClientRing};
 use libc::{c_char, c_int, c_void, size_t, sockaddr, socklen_t, ssize_t};
-use std::sync::OnceLock;
+use std::sync::{Arc, RwLock};
 
-static RING: OnceLock<ClientRing> = OnceLock::new();
+static RING: RwLock<Option<Arc<ClientRing>>> = RwLock::new(None);
+
+fn current_ring() -> Option<Arc<ClientRing>> {
+    RING.read().ok().and_then(|g| g.clone())
+}
 
 fn set_errno(e: i32) {
     // SAFETY: this thread's errno
@@ -55,7 +59,9 @@ pub unsafe extern "C" fn lc_connect(fd: c_int, a: *const sockaddr, l: socklen_t)
     };
     match r {
         Ok(ring) => {
-            let _ = RING.set(ring);
+            if let Ok(mut g) = RING.write() {
+                *g = Some(Arc::new(ring));
+            }
             0
         }
         Err(e) => {
@@ -71,7 +77,7 @@ pub unsafe extern "C" fn lc_connect(fd: c_int, a: *const sockaddr, l: socklen_t)
 /// As send(2): `p` holds `n` readable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn lc_send(fd: c_int, p: *const c_void, n: size_t, flags: c_int) -> ssize_t {
-    let Some(ring) = RING.get() else {
+    let Some(ring) = current_ring() else {
         return libc::send(fd, p, n, flags);
     };
     match ring.io.write(std::slice::from_raw_parts(p as *const u8, n)) {
@@ -90,7 +96,7 @@ pub unsafe extern "C" fn lc_send(fd: c_int, p: *const c_void, n: size_t, flags: 
 /// As recv(2): `p` holds `n` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn lc_recv(fd: c_int, p: *mut c_void, n: size_t, flags: c_int) -> ssize_t {
-    let Some(ring) = RING.get() else {
+    let Some(ring) = current_ring() else {
         return libc::recv(fd, p, n, flags);
     };
     let k = ring.io.read(std::slice::from_raw_parts_mut(p as *mut u8, n));
@@ -107,7 +113,7 @@ pub unsafe extern "C" fn lc_recv(fd: c_int, p: *mut c_void, n: size_t, flags: c_
 /// `buf` holds `size` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn xm2v_ring_stats(buf: *mut c_char, size: size_t) -> c_int {
-    let Some(ring) = RING.get() else {
+    let Some(ring) = current_ring() else {
         return 0;
     };
     if size == 0 {
