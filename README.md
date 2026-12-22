@@ -127,7 +127,8 @@ sudo beringia selftest    # 10 seconds: the world switch alone, without macOS. R
 sudo beringia desktop     # boots macOS to the desktop and opens a window with its screen
 ```
 
-The first start shows macOS's own setup: choose a language, make your account (skip the Apple Account sign-in), and
+The first start shows macOS's own setup: choose a language, make your account (skip the Apple Account sign-in and
+**leave macOS Automatic Updates off** — hosted macOS updates are installed by Beringia, not macOS Software Update), and
 you are at the desktop. It is your system from then on: every later start boots the same disk
 (`$BERINGIA_WORK/system/macos.img`) and stops at macOS's login window. `beringia disk reset --yes` throws it away and
 the next start begins the setup again. In the window the Windows key is Command and Alt is Option. Close the window,
@@ -142,23 +143,24 @@ Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the sym
 
 ## What works today
 
-Status of 2026-12-15. Every line names the run or the page that shows it; what nobody has checked is said so.
+Status of 2026-12-22. Every line names the run or the page that shows it; what nobody has checked is said so.
 
 | | State | Evidence |
 |---|---|---|
-| Boot to the desktop | macOS 26.5.1 (25F80) on 8 hosted CPUs; the desktop is usable about 18 s after the start (warm image) | run `20261214-093724`, [ADR 0016](docs/adr/0016-macos-26-5-1.md) |
+| Boot to the desktop | macOS 26.5.1 (25F80) on 8 hosted CPUs (ABI 6); the desktop is usable ~10–18 s after start (18.81 s `modules → desktop`, post-login settles to 92.6% idle) | run `20261221-182003`, [ADR 0016](docs/adr/0016-macos-26-5-1.md), [the boot record](docs/research/2026-12-12-boot-record.md) |
 | Control panel | `beringia-ui.exe` on Windows: start and stop, the live picture and figures, the disk as a VHDX (grow, compact, snapshots), settings, macOS's and Beringia's updates; translucent like a macOS window, its type and layout measured against the design text by text | runs `20261214-101435`, `20261214-101536`, `20261214-151351`; `crates/app/tests/fidelity.rs` (`8ea9afb`); [docs/control-panel.md](docs/control-panel.md) |
-| Applications | Google Chrome takes typing, opens its menus and scrolls a page; Safari loads a page; Notes, System Settings, TextEdit and Calculator open and draw | the end-to-end test, 26 of 26 checks in run `20261214-192133` |
+| Applications & stress | Chrome, Safari, Notes, System Settings, TextEdit, Calculator, Font Book, Terminal, Xcode CLT (`clang` 21), `git`, Homebrew; 30-min desktop stress passes **48 rounds / 624 steps / 0 failures / 0 crash reports** | runs `20261221-190658`, `20261221-194802` |
 | Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `ssh` into macOS; a Windows folder mounted in Finder; `beringia exec` runs a command in it | end-to-end runs `20261212-124954`, `20261214-192133` |
-| Display | Rendered on the host's GPU through a remote Metal device into a Windows window: 27-38 frames a second at 1280x800. **Not smooth yet**; the goal is 144 at 1920x1080. A borderless mode makes a window dragged out of the desktop a Windows window of its own (115 frames a second there) | run `20261214-160759` (36.0 a second), [the display record](docs/research/2026-12-09-display-frame-rate.md); `tests/acceptance/seamless.sh` all checks (runq `20261215-051228`) |
-| Sound | macOS's sound on Windows' speakers; no microphone yet | end-to-end `sound-plays` (run `20261212-185010`) |
-| CPUs | 1 to 64 hosted CPUs can be configured; 8 by default. A host call's round trip takes 1.4 us in the self-test (it was 20 us) | [the boot record](docs/research/2026-12-09-boot-speed.md) |
-| Two macOS at once | Two instances side by side, each with its own CPUs, memory, display, network and disk; memory runs short with two. Not a goal any more (2026-12-15) and no longer tested | [ADR 0009](docs/adr/0009-two-instances.md) |
-| Shutdown | A run ends in order and unloads cleanly, except now and then: 4 of 36 shutdowns stalled in the kernel (2026-12-14/15) | [docs/current-issues.md](docs/current-issues.md) |
+| Display | Rendered on the host's GPU through a remote Metal device into a Windows window (with native macOS traffic-light hover glyphs and automatic software fallback when no dGPU is present): **61.4–71.0 fps** at 1280x800, passing Route C's >= 55 fps gate (goal: 144 Hz at 1920x1080). Borderless / windows-only modes present macOS windows natively on Windows | runs `20261221-173303`, `20261221-173956`, `20261221-174645`, [the display record](docs/research/2026-12-09-display-frame-rate.md) |
+| Sound | Bidirectional audio: macOS sound on Windows speakers + on-demand Windows microphone input (`Beringia Audio`, WASAPI capture opens only while macOS records) | run `20261221-190658` (1 kHz loopback, `in_dropped=0`) |
+| CPUs & multi-instance | 1 to 64 hosted CPUs (8 by default); dynamic kernel/CLI multi-instance pool up to 64 instances ([ADR 0019](docs/adr/0019-dynamic-multi-instance.md)); 1.4 us host-call round trip | [ADR 0019](docs/adr/0019-dynamic-multi-instance.md), [the boot record](docs/research/2026-12-09-boot-speed.md) |
+| Shutdown | Clean orderly halt (`BeringiaFramebuffer` dedicated VBL workloop, RCU spin-yield, pmap scrub); 0 stalls and 0 lingering host processes | run `20261221-194802`, [docs/current-issues.md](docs/current-issues.md) |
 
-Known rough edges, with their evidence and plans, are in [docs/current-issues.md](docs/current-issues.md): the display
-frame rate, a shutdown that stalls now and then, a logout that panics the kernel, a slow login, relaxed code-signing
-checks (AMFI off, parts of SIP off), a System volume without Apple's seal. Where it is going: [ROADMAP.md](ROADMAP.md).
+Remaining gaps and accepted design trade-offs are tracked in [docs/current-issues.md](docs/current-issues.md):
+reaching 144 Hz at 1080p (host zero-copy), physical iGPU testing, multi-instance UI in `beringia-ui.exe`, and the
+accepted security posture for personal/developer installs (relaxed SIP `0x6f`, AMFI off, unsealed read-only System
+volume — not needed for self-setup; see [docs/image-deviations.md](docs/image-deviations.md)). Where it is going:
+[ROADMAP.md](ROADMAP.md).
 
 ## How it works
 

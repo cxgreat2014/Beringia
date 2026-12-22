@@ -115,7 +115,7 @@ sudo beringia selftest    # 10 秒：只测 world switch，不需要 macOS。先
 sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它屏幕的窗口
 ```
 
-首次启动会进入 macOS 自己的 Setup Assistant：选择语言并创建你的账号（跳过 Apple Account 登录）即可进入桌面。之后每次启动都会直接引导同一块系统盘（`$BERINGIA_WORK/system/macos.img`）并停在登录界面；运行 `beringia disk reset --yes` 可清空重来。窗口里 Windows 键是 Command，Alt 是 Option；关掉窗口或执行 `sudo beringia desktop --stop`，macOS 会正常关机。
+首次启动会进入 macOS 自己的 Setup Assistant：选择语言并创建你的账号（跳过 Apple Account 登录，并**关闭/不要开启 macOS 自动更新**——托管系统的更新应通过 Beringia 侧完成，而非 macOS 内置“软件更新”）即可进入桌面。之后每次启动都会直接引导同一块系统盘（`$BERINGIA_WORK/system/macos.img`）并停在登录界面；运行 `beringia disk reset --yes` 可清空重来。窗口里 Windows 键是 Command，Alt 是 Option；关掉窗口或执行 `sudo beringia desktop --stop`，macOS 会正常关机。
 
 如果需要在无人值守的测试/门控中自动进入桌面，改用预热账号镜像：`beringia setup --account ready`（末尾执行 `image.warm`，账号 `beringia` / `beringia`，每次运行使用写时复制快照；见 [ADR 0018](../adr/0018-the-user-sets-macos-up.md)）。
 
@@ -123,22 +123,20 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 
 ## 现在能做什么
 
-2026-12-15 的状态。每一行都写了出处（run 或文档）；没人核实过的会写明。
+2026-12-22 的状态。每一行都写了出处（run 或文档）；没人核实过的会写明。
 
 | | 状态 | 证据 |
 |---|---|---|
-| 启动到桌面 | 8 个托管 CPU 上的 macOS 26.5.1（25F80）；开机后约 18 秒桌面可用（预热过的镜像） | run `20261214-093724`，[ADR 0016](../adr/0016-macos-26-5-1.md) |
+| 启动到桌面 | 8 个托管 CPU（ABI 6）上的 macOS 26.5.1（25F80）；开机后约 10–18 秒桌面可用（`modules → desktop` 18.81 s，登录后稳态 idle 92.6%） | run `20261221-182003`，[ADR 0016](../adr/0016-macos-26-5-1.md)，[开机记录](../research/2026-12-12-boot-record.md) |
 | 控制面板 | Windows 上的 `beringia-ui.exe`：开关机、实时画面和数字、VHDX 磁盘（扩容、压缩、快照）、设置、macOS 和 Beringia 的更新 | run `20261214-101435`、`20261214-101536`、`20261214-151351`；[control-panel.md](../control-panel.md) |
-| 应用 | Google Chrome 能输入、开菜单、滚动页面；Safari 能打开网页；备忘录、系统设置、文本编辑、计算器能打开并绘制 | 端到端测试 26 项全过（run `20261214-192133`） |
+| 应用与压测 | Chrome、Safari、备忘录、系统设置、文本编辑、计算器、字体册、终端、Xcode CLT（`clang` 21）、`git`、Homebrew；30 分钟桌面压测 **48 轮 / 624 步 / 0 失败 / 0 崩溃报告** | run `20261221-190658`、`20261221-194802` |
 | 网络 | macOS 通过半虚拟化以太网用 DHCP 拿到地址；能 `ssh` 进 macOS；Finder 里挂上 Windows 文件夹；`beringia exec` 可以在里面执行命令 | 端到端 run `20261212-124954`、`20261214-192133` |
-| 显示 | 通过远端 Metal 设备在主机显卡上渲染，显示在一个 Windows 窗口里：1280x800 下每秒 27–38 帧。**还不流畅**；目标是 1920x1080 下 144 帧。无边框模式下，拖出桌面的窗口会成为独立的 Windows 窗口 | run `20261214-160759`（每秒 36.0），[显示记录](../research/2026-12-09-display-frame-rate.md)；`tests/acceptance/seamless.sh` 8/8（runq `20261215-011253`） |
-| 声音 | macOS 的声音从 Windows 的扬声器放出；还没有麦克风 | 端到端 `sound-plays`（run `20261212-185010`） |
-| CPU | 可配置 1 到 64 个托管 CPU，默认 8 个。自测里一次 host call 往返 1.4 微秒（原来是 20 微秒） | [开机记录](../research/2026-12-09-boot-speed.md) |
-| 两个 macOS 同时运行 | 两个实例并排运行，各有自己的 CPU、内存、显示、网络和磁盘；两个同时跑时内存紧张。2026-12-15 起不再是目标，也不再测试 | [ADR 0009](../adr/0009-two-instances.md) |
-| 关机 | 一次运行能按顺序结束并干净卸载，但偶尔例外：2026-12-14、15 两天 36 次关机里有 4 次卡在内核里 | [current-issues.md](../current-issues.md) |
+| 显示 | 远端 Metal 设备在主机显卡上渲染到 Windows 窗口（支持原生红绿灯悬停符号，无独显时自动回退软件渲染）：1280x800 下 **61.4–71.0 fps**，通过 Route C ≥ 55 fps 门禁（目标：1920x1080 144 Hz）。无边框/独立窗口模式可将 macOS 窗口原生呈现到 Windows | run `20261221-173303`、`20261221-173956`、`20261221-174645`，[显示记录](../research/2026-12-09-display-frame-rate.md) |
+| 声音 | 双向音频：macOS 声音从 Windows 扬声器输出，并支持按需麦克风输入（`Beringia Audio`，仅在 macOS 录音时占用宿主机 WASAPI 麦克风） | run `20261221-190658`（1 kHz 回环，`in_dropped=0`） |
+| CPU 与多实例 | 支持 1–64 个托管 CPU（默认 8 个）；内核/CLI 动态多实例池最多支持 64 实例（[ADR 0019](../adr/0019-dynamic-multi-instance.md)）；自测 host call 往返 1.4 微秒 | [ADR 0019](../adr/0019-dynamic-multi-instance.md)，[开机记录](../research/2026-12-09-boot-speed.md) |
+| 关机 | 有序停机与干净退出（独立 VBL workloop、RCU spin-yield、pmap 泄漏清理），无卡死、无残留进程 | run `20261221-194802`，[current-issues.md](../current-issues.md) |
 
-已知的毛病连同证据和计划都在 [current-issues.md](../current-issues.md)：显示帧率、偶发的关机卡死、注销会让内核 panic、登录偏慢、
-放宽的代码签名检查（AMFI 关闭、SIP 部分关闭）、系统卷还没有苹果的封签。接下来要做什么：[ROADMAP.md](../../ROADMAP.md)。
+剩余待办与已确认的设计取舍见 [current-issues.md](../current-issues.md)：1080p 144 Hz（宿主机零拷贝）、核显实机验证、`beringia-ui.exe` 多实例界面支持，以及面向个人/开发者与自助安装场景的**既定安全姿态**（保持 SIP `0x6f`、AMFI 关闭及只读未封装系统卷——自助安装不需要收紧 SIP 或 SSV，详见 [image-deviations.md](../image-deviations.md)）。路线图见 [ROADMAP.md](../../ROADMAP.md)。
 
 ## 原理
 

@@ -35,7 +35,9 @@ asked for again until a try has stored it). When the distribution is there and c
 over…** removes it (asked twice). The panel
 remembers an install that was begun (`prefs.json`: its folder and that it is pending, never the key), so closing it or
 restarting the PC leaves a page with **Continue**. At the end **Start** boots macOS, whose own setup asks for a
-language and an account.
+language and an account (skip Apple Account sign-in and leave macOS's built-in **Automatic Updates** off — system
+updates are installed from Beringia's **安装与更新** page, not inside macOS; see
+[ADR 0018](adr/0018-the-user-sets-macos-up.md)).
 
 The same install without the window, for scripts and for testing:
 `beringia-ui.exe --install --dir <folder> --key-file <file> [--package <file>] [--distro <name>] [--log <file>]
@@ -121,8 +123,9 @@ deleted.
 
 ## Not yet
 
-- Scaling, refresh rate, the microphone on demand and "put macOS to sleep" on close are kept but not applied yet
-  (`docs/config.md` says which).
+- Scaling, refresh rate, and "put macOS to sleep" on close are kept in config but not applied yet
+  (`docs/config.md` says which). Multi-instance UI and watchdog management in `beringia-ui.exe` / `beringiad.exe` are
+  deferred (kernel/CLI dynamic multi-instance up to 64 instances is complete, [ADR 0019](adr/0019-dynamic-multi-instance.md)).
 - Reinstalling writes the system image Beringia's builder made on this machine into the new disk. Building it from the
   downloaded package on a machine without one needs a booted macOS once (Apple's `RawImagePatch` restores the OS
   cryptex): a bootstrap stage, with the runtime package (r0 install plan B1, B3).

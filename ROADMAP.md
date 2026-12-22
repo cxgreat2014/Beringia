@@ -76,9 +76,12 @@ Tracked as issues once the repository is public; listed here so they are not for
   (`crates/cli/src/install/xnu.rs`; `tools/build/iig_fixup.py` until 2026-12-15).
 - **Hyper-V specifics.** TSC frequency, x2APIC, synthetic timers and MSRs that Hyper-V refuses (#GP) on paths XNU
   takes at boot (power management, MCA, microcode).
-- **Code signing.** The desktop runs with `amfi_get_out_of_my_way=1` (platform processes load the ad-hoc-signed CPU
-  Metal plugin only with library validation off, as on xnulinux) and `CSR_ALLOW_UNRESTRICTED_FS`. Keeping AMFI on
-  would need our own trust cache for Beringia's binaries.
+- **Code signing, SIP & SSV (accepted posture, 2026-12-22).** The desktop intentionally runs with
+  `amfi_get_out_of_my_way=1`, `csrActiveConfig = 0x6f` (`CSR_ALLOW_UNRESTRICTED_FS`), and an unsealed read-only System
+  volume for personal/developer and self-setup (`own` mode) installs: platform processes load the ad-hoc-signed
+  `XnuCpuMetal.bundle` only with relaxed SIP/AMFI, and macOS system updates go through Beringia rather than Apple's
+  in-guest OTA. Revisit SIP tightening (`0x6d` + Data-volume `rootless.conf` flags + a custom trust cache) only if
+  future enterprise/compliance requirements demand it; SSV remains a long-term non-goal ([docs/current-issues.md](docs/current-issues.md)).
 - **Sandbox and JIT.** WindowServer's sandbox denies run-time code generation, which the CPU Metal device needs, and
   stays as macOS ships it: WindowServer gets Metal from the remote device (`beringia_metal=2`, ADR 0008), which
   compiles no shaders in the process (display acceptance run `20261207-155131`: WindowServer's ring open, no device-open failure);

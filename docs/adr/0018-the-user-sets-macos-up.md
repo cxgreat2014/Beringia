@@ -72,7 +72,14 @@ login window, took the password and reached the desktop (run `20261217-163705`).
   the desktop with nobody at the window needs an account that logs in by itself.
 - Setup Assistant offers things a hosted macOS does not have: signing in with an Apple Account (未核实 whether it
   works; the test skipped it), Location Services, automatic macOS updates (an update of the hosted system is installed
-  by Beringia's own update, not by macOS).
+  by Beringia's own update, not by macOS — users should leave macOS's built-in **Automatic Updates** off so macOS does
+  not attempt an OTA that mismatches the host-supplied XNU/KC).
+- **Security posture (`0x6f`, AMFI off, unsealed System volume) stays as-is (2026-12-22)**: Self-setup does not require
+  SIP tightening (`0x6d`) or a Sealed System Volume (SSV). SSV's primary benefit (native Apple OTA verification) does
+  not apply under Beringia's update model, and tightening SIP to `0x6d` blocks the ad-hoc-signed `XnuCpuMetal.bundle`
+  needed for GPU acceleration; meanwhile `beringia disk reset` lets users cleanly recreate `macos.img` from the
+  immutable golden image at any time. See [current-issues.md](../current-issues.md#3-system-image--security-posture-accepted-design-posture)
+  and [image-deviations.md](../image-deviations.md).
 - Open: on 2 of 6 first boots before the Metal fixes Language Chooser never showed its window (its main thread
   waited in `-[IOBluetoothCoreBluetoothCoordinator init]`; bluetoothd is disabled because there is no controller).
   Not seen in the 9 first boots since; not explained. [current-issues.md](../current-issues.md) has the row.
