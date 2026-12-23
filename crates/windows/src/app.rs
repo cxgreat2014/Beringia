@@ -50,7 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
 [--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] [--redock full|explicit] \
-[--refresh 60|120|144] [--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME]
+[--refresh 60|120|144] [--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME] [--no-mic-on-demand]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
 struct Options {
@@ -67,6 +67,7 @@ struct Options {
     input: input::Prefs,
     sound_output: Option<String>,
     sound_input: Option<String>,
+    mic_on_demand: bool,
     mode: Mode,
     menubar: bool,
     redock: RedockPolicy,
@@ -105,6 +106,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         input: input::Prefs::default(),
         sound_output: None,
         sound_input: None,
+        mic_on_demand: true,
         mode: Mode::Desktop,
         menubar: true,
         redock: RedockPolicy::FullBounds,
@@ -139,6 +141,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--window-cap" => o.window_cap = num(val()?)? as usize,
             "--sound-output" => o.sound_output = Some(val()?).filter(|v| !v.is_empty()),
             "--sound-input" => o.sound_input = Some(val()?).filter(|v| !v.is_empty()),
+            "--no-mic-on-demand" => o.mic_on_demand = false,
             "--mode" => {
                 o.mode = match val()?.as_str() {
                     "desktop" => Mode::Desktop,
@@ -1067,6 +1070,8 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     };
     let mut control = Control::start(target);
     let quit = Arc::new(AtomicBool::new(false));
+    let audio_ctrl =
+        crate::live_config::AudioControl::new(o.sound_output.clone(), o.sound_input.clone(), o.mic_on_demand);
     if let (false, Some(vm)) = (o.no_sound, o.vm.as_deref()) {
         let guid = hvsock::parse_guid(vm).unwrap();
         let so = sound::win::Options {
@@ -1076,6 +1081,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             max_ms: 150,
             idle_exit: 10,
             device: o.sound_output.clone(),
+            control: Some(audio_ctrl.clone()),
         };
         let q = quit.clone();
         std::thread::spawn(move || sound::win::run(so, q));
@@ -1084,6 +1090,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             port: 47951 + n,
             idle_exit: 10,
             device: o.sound_input.clone(),
+            control: Some(audio_ctrl.clone()),
         };
         let q = quit.clone();
         std::thread::spawn(move || sound::win::run_mic(mo, q));
@@ -1165,6 +1172,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     let mut result = 0;
     let mut was_minimized = None;
     let mut last_presented = Instant::now();
+    let mut target_refresh = o.refresh;
     'run: loop {
         // SAFETY: this thread's messages
         unsafe {
@@ -1280,6 +1288,78 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     println!("beringia-windows: live redock policy -> {policy:?}");
                     side.pointer.set_policy(policy);
                     side.dropzone.set(None);
+                }
+                Ev::SetConfig { key, value } => {
+                    println!("beringia-windows: live config {key}={value}");
+                    match key.as_str() {
+                        "display.mode" => {
+                            let next = match value.as_str() {
+                                "borderless" => Mode::Borderless,
+                                "windows" => Mode::Windows,
+                                _ => Mode::Desktop,
+                            };
+                            side.set_mode(next, &mut desktop);
+                        }
+                        "display.redock" => {
+                            let policy = if value == "explicit" {
+                                RedockPolicy::Explicit
+                            } else {
+                                RedockPolicy::FullBounds
+                            };
+                            side.pointer.set_policy(policy);
+                            side.dropzone.set(None);
+                        }
+                        "display.menubar" => {
+                            let shown = value != "hidden";
+                            if side.menubar != shown {
+                                side.menubar = shown;
+                                side.asked = None;
+                            }
+                        }
+                        "display.refresh" => {
+                            if let Ok(hz) = value.parse::<u32>() {
+                                if matches!(hz, 60 | 120 | 144) {
+                                    target_refresh = hz;
+                                }
+                            }
+                        }
+                        "input.win_as_cmd" => {
+                            let on = value == "true";
+                            inp.prefs.win_key_command = on;
+                            // SAFETY: check whether our desktop window is currently focused
+                            let focused = unsafe { GetForegroundWindow() } == desktop.hwnd;
+                            inp.hook.focus((on && focused).then_some(desktop.hwnd));
+                        }
+                        "input.natural_scroll" => {
+                            inp.prefs.reverse_wheel = value != "true";
+                        }
+                        "input.scroll_speed" => {
+                            inp.prefs.wheel_scale = match value.as_str() {
+                                "slow" => 0.5,
+                                "fast" => 2.0,
+                                _ => 1.0,
+                            };
+                        }
+                        "input.ime_passthrough" => {
+                            side.ime_passthrough = value == "true";
+                        }
+                        "share.clipboard" => {
+                            side.clipboard.set_enabled(value == "true");
+                        }
+                        "share.clipboard_files" => {
+                            side.clipboard.files_enabled = value == "true";
+                        }
+                        "sound.output" => {
+                            audio_ctrl.set_output(&value);
+                        }
+                        "sound.input" => {
+                            audio_ctrl.set_input(&value);
+                        }
+                        "sound.mic_on_demand" => {
+                            audio_ctrl.set_mic_on_demand(value == "true");
+                        }
+                        _ => {}
+                    }
                 }
                 Ev::Char { text, .. } => {
                     if !inp.off && side.ime_passthrough && side.link.as_ref().is_some_and(|l| l.alive()) {
@@ -1412,7 +1492,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         // Adaptive wait for 60 / 120 / 144 Hz across Window, Hybrid, and Coherence modes:
         // when targeting high refresh (>= 120 Hz) and actively presenting frames, avoid 1 ms sleep overshoot by
         // draining messages with a 0 ms probe + short CPU yield, falling back to 1 ms wait once idle.
-        let high_refresh_active = o.refresh >= 120 && last_presented.elapsed() < Duration::from_millis(50);
+        let high_refresh_active = target_refresh >= 120 && last_presented.elapsed() < Duration::from_millis(50);
         if high_refresh_active {
             // SAFETY: non-blocking check for pending window messages, then yield
             unsafe { MsgWaitForMultipleObjectsEx(None, 0, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };

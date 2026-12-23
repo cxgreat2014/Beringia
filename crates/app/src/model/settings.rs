@@ -269,7 +269,15 @@ impl Config {
                 .iter()
                 .flat_map(|d| ["--sound-output".to_string(), d.clone()]),
         )
+        .chain(
+            self.audio_in
+                .iter()
+                .flat_map(|d| ["--sound-input".to_string(), d.clone()]),
+        )
         .collect();
+        if !self.mic_on_demand {
+            out.push("--no-mic-on-demand".into());
+        }
         if matches!(self.refresh, 120 | 144) {
             out.push("--refresh".into());
             out.push(self.refresh.to_string());

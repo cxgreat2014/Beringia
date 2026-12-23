@@ -1823,6 +1823,9 @@ impl Backend for WslBackend {
                         } else if k == "display.redock" {
                             #[cfg(windows)]
                             notify_window_redock(c.instance_id(), v);
+                        } else if beringia_windows::live_config::is_live_key(k) {
+                            #[cfg(windows)]
+                            let _ = beringia_windows::live_config::send(c.instance_id(), k, v);
                         }
                     }
                     // what beringia keeps, read back: a refused value shows as it was

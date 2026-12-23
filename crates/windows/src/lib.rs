@@ -10,6 +10,7 @@ pub mod drop;
 pub mod fps;
 pub mod input;
 pub mod link;
+pub mod live_config;
 pub mod pairing;
 pub mod sound;
 pub mod vail;

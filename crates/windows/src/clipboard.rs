@@ -126,6 +126,14 @@ impl Bridge {
         }
     }
 
+    /// Hot-toggle clipboard syncing; refreshes sequence counter on enable so stale clipboard items are not echoed.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        if enabled && !self.enabled {
+            self.last_seq = current_seq();
+        }
+        self.enabled = enabled;
+    }
+
     /// Poll Windows clipboard for external changes and convert to a protocol `Msg`.
     pub fn poll(&mut self) -> Option<Msg> {
         if !self.enabled {

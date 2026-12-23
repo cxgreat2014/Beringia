@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, DIB_RGB_COLORS, DT_CENTER, DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, HBRUSH, PAINTSTRUCT,
     TRANSPARENT,
 };
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_F11,
@@ -21,11 +22,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetParent, GetSystemMetrics, GetWindowTextW, IsZoomed, PostMessageW,
     PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
     HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
-    SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
-    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_COPYDATA,
+    WM_DESTROY, WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone)]
@@ -83,6 +84,11 @@ pub enum Ev {
     SetMode(u32),
     /// Live re-dock policy switch sent by the Control Panel (0 = full bounds, 1 = explicit Alt+drop).
     SetRedock(u32),
+    /// Live configuration update pushed by the Control Panel via `WM_COPYDATA`.
+    SetConfig {
+        key: String,
+        value: String,
+    },
     /// Non-ASCII Unicode text committed via Windows IME (CJK / Emoji / symbols, v0.4.0).
     Char {
         hwnd: HWND,
@@ -443,6 +449,23 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
     if msg == redock_message() {
         push(Ev::SetRedock(wp.0 as u32));
+        return LRESULT(0);
+    }
+    if msg == WM_COPYDATA {
+        // SAFETY: lParam points to a caller-owned COPYDATASTRUCT for the duration of SendMessage
+        let cds = unsafe { (lp.0 as *const COPYDATASTRUCT).as_ref() };
+        if let Some(cds) = cds {
+            if cds.dwData == crate::live_config::LIVE_CONFIG_MAGIC
+                && !cds.lpData.is_null()
+                && (cds.cbData as usize) <= crate::live_config::MAX_PAYLOAD_BYTES
+            {
+                let slice = unsafe { std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize) };
+                if let Some((key, value)) = crate::live_config::decode(slice) {
+                    push(Ev::SetConfig { key, value });
+                    return LRESULT(1);
+                }
+            }
+        }
         return LRESULT(0);
     }
     match msg {

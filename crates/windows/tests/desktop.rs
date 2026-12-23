@@ -427,3 +427,45 @@ fn hybrid_manual_resize_sends_dynamic_resize_without_snapping_back() {
     );
     drop(app);
 }
+
+#[test]
+fn live_config_wm_copydata_updates_settings_without_restarting_window() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+    let p = Producer::new("live_cfg", 8 << 20);
+    let e = Endpoint::new();
+    let mut app = App::start(&p, e.port, &["--instance", "7", "--mode", "desktop"]);
+    p.publish(0, 0x1000, &surface(0, 1, 320, 200, (0, 0)), 1);
+    wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
+
+    // Non-matching instance must not accept the live config update.
+    assert!(!beringia_windows::live_config::send(8, "display.refresh", "144"));
+
+    let updates = [
+        ("input.win_as_cmd", "false"),
+        ("input.natural_scroll", "false"),
+        ("input.scroll_speed", "fast"),
+        ("input.ime_passthrough", "false"),
+        ("share.clipboard", "false"),
+        ("share.clipboard_files", "false"),
+        ("sound.output", "Realtek Test Output"),
+        ("sound.input", "USB Test Mic"),
+        ("sound.mic_on_demand", "false"),
+        ("display.menubar", "hidden"),
+        ("display.refresh", "144"),
+    ];
+    for (k, v) in updates {
+        assert!(
+            beringia_windows::live_config::send(7, k, v),
+            "WM_COPYDATA live config {k}={v} was not accepted"
+        );
+    }
+
+    let h = desktop_window(app.pid()).unwrap().hwnd;
+    unsafe {
+        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    let status = app.child.wait().unwrap();
+    assert_eq!(status.code(), Some(0), "window exited abnormally: {status:?}");
+}

@@ -5,6 +5,7 @@
 use super::jitter::Jitter;
 use super::wire::{parse_hello, Decoder, HELLO_LEN};
 use crate::hvsock;
+use crate::live_config::AudioControl;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -34,6 +35,8 @@ pub struct Options {
     pub idle_exit: u64,
     /// the output device by the name Windows shows (beringia config's sound.output); None or not found: the default
     pub device: Option<String>,
+    /// optional live audio controller allowing hot-swapping output devices without reconnecting audiod
+    pub control: Option<AudioControl>,
 }
 
 /// The active output devices and their names, as Windows shows them.
@@ -193,6 +196,8 @@ fn play(
     rate: u32,
     channels: u16,
     device: Option<&str>,
+    control: Option<&AudioControl>,
+    dev_gen: u64,
 ) -> windows::core::Result<()> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -238,6 +243,10 @@ fn play(
         let mut report = Instant::now();
         let result = loop {
             if *done.lock().unwrap() {
+                break Ok(());
+            }
+            if control.is_some_and(|c| c.output_generation() != dev_gen) {
+                say("output device changed live; reopening WASAPI endpoint");
                 break Ok(());
             }
             if WaitForSingleObject(event, 200) != WAIT_OBJECT_0 {
@@ -293,6 +302,7 @@ pub fn run(o: Options, quit: Arc<AtomicBool>) {
     let jitter = Arc::new(Mutex::new(None::<Jitter>));
     let done = Arc::new(Mutex::new(false));
     let device = o.device.clone();
+    let control = o.control.clone();
     let net = {
         let (jitter, done, quit) = (jitter.clone(), done.clone(), quit.clone());
         thread::spawn(move || {
@@ -302,7 +312,11 @@ pub fn run(o: Options, quit: Arc<AtomicBool>) {
     };
     // the stream's format is beringia-audiod's (native/include/beringia/abi.h): 48 000 Hz, two channels
     while !*done.lock().unwrap() && !quit.load(Ordering::Relaxed) {
-        if let Err(e) = play(&jitter, &done, 48000, 2, device.as_deref()) {
+        let (cur_dev, cur_gen) = match control.as_ref() {
+            Some(c) => c.output_snapshot(),
+            None => (device.clone(), 0),
+        };
+        if let Err(e) = play(&jitter, &done, 48000, 2, cur_dev.as_deref(), control.as_ref(), cur_gen) {
             say(&format!("the output device: {e}; trying again in 1 s"));
             thread::sleep(Duration::from_secs(1));
         }
@@ -319,6 +333,8 @@ pub struct MicOptions {
     pub idle_exit: u64,
     /// the input device by the name Windows shows (beringia config's sound.input); None or not found: the default
     pub device: Option<String>,
+    /// optional live audio controller allowing hot-swapping input device and mic_on_demand policy
+    pub control: Option<AudioControl>,
 }
 
 fn send_all(s: SOCKET, mut buf: &[u8]) -> bool {
@@ -345,6 +361,8 @@ fn capture_while_active(
     gate: &(Mutex<MicGate>, Condvar),
     quit: &AtomicBool,
     device: Option<&str>,
+    control: Option<&AudioControl>,
+    dev_gen: u64,
 ) -> windows::core::Result<bool> {
     unsafe {
         let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
@@ -394,9 +412,14 @@ fn capture_while_active(
             if quit.load(Ordering::Relaxed) {
                 break;
             }
+            if control.is_some_and(|c| c.input_generation() != dev_gen) {
+                say("mic: input device changed live; reopening WASAPI capture");
+                break;
+            }
             {
                 let g = gate.0.lock().unwrap();
-                if !g.active || g.closed {
+                let on_demand = control.is_none_or(|c| c.mic_on_demand());
+                if g.closed || (on_demand && !g.active) {
                     break;
                 }
             }
@@ -502,19 +525,27 @@ pub fn run_mic(o: MicOptions, quit: Arc<AtomicBool>) {
             if quit.load(Ordering::Relaxed) {
                 break;
             }
-            let active = {
+            let should_capture = {
                 let mut g = gate.0.lock().unwrap();
-                while !g.active && !g.closed && !quit.load(Ordering::Relaxed) {
+                while o.control.as_ref().is_none_or(|c| c.mic_on_demand())
+                    && !g.active
+                    && !g.closed
+                    && !quit.load(Ordering::Relaxed)
+                {
                     let (ng, _) = gate.1.wait_timeout(g, Duration::from_millis(200)).unwrap();
                     g = ng;
                 }
                 if g.closed || quit.load(Ordering::Relaxed) {
                     break;
                 }
-                g.active
+                g.active || !o.control.as_ref().is_none_or(|c| c.mic_on_demand())
             };
-            if active {
-                match capture_while_active(s, &gate, &quit, o.device.as_deref()) {
+            if should_capture {
+                let (cur_dev, cur_gen) = match o.control.as_ref() {
+                    Some(c) => c.input_snapshot(),
+                    None => (o.device.clone(), 0),
+                };
+                match capture_while_active(s, &gate, &quit, cur_dev.as_deref(), o.control.as_ref(), cur_gen) {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(e) => {
