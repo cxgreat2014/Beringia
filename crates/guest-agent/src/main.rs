@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] [--trim] [--tz IANA] | --gui [--no-nosaver] | --ctl | --apply-mode W H)";
+const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] [--trim] [--tz IANA] | --gui [--no-nosaver] | --ctl | --apply-mode W H | --list-apps | --launch APP | --install-app PATH)";
 
 /// Current `beringia-trim` profile version (bumped whenever the trimmed daemon list changes).
 #[cfg(target_os = "macos")]
@@ -52,6 +52,13 @@ enum Mode {
         w: u32,
         h: u32,
     },
+    ListApps,
+    Launch {
+        target: String,
+    },
+    InstallApp {
+        path: String,
+    },
     Help,
 }
 
@@ -79,6 +86,15 @@ fn parse_args<I: Iterator<Item = String>>(mut args: I) -> Result<Mode, String> {
                 .parse()
                 .map_err(|_| "--apply-mode height must be a positive integer")?;
             Ok(Mode::ApplyDisplay { w, h })
+        }
+        "--list-apps" => Ok(Mode::ListApps),
+        "--launch" => {
+            let target = args.next().ok_or("--launch requires an app name or bundle id")?;
+            Ok(Mode::Launch { target })
+        }
+        "--install-app" => {
+            let path = args.next().ok_or("--install-app requires a .dmg, .pkg, or .app path")?;
+            Ok(Mode::InstallApp { path })
         }
         "--gui" => {
             let mut nosaver = true;
@@ -281,6 +297,275 @@ fn run_apply_mode(_w: u32, _h: u32) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Minimal JSON string escaper so `beringia-agent` stays dependency-free on macOS (zero Python!).
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Extract a `<key>NAME</key>\n<string>VALUE</string>` entry from an XML plist string (pure Rust, zero Python).
+fn xml_plist_string(xml: &str, key: &str) -> Option<String> {
+    let needle = format!("<key>{key}</key>");
+    let idx = xml.find(&needle)?;
+    let rest = &xml[idx + needle.len()..];
+    let s_start = rest.find("<string>")?;
+    // Ensure we didn't skip past another <key>
+    if let Some(next_key) = rest.find("<key>") {
+        if next_key < s_start {
+            return None;
+        }
+    }
+    let after = &rest[s_start + "<string>".len()..];
+    let s_end = after.find("</string>")?;
+    Some(
+        after[..s_end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'"),
+    )
+}
+
+/// Scan macOS application directories (`/Applications`, `/System/Applications`, `~/Applications`) and emit JSON
+/// array of `{name, bundle_id, version, path, icon_path}`. Uses `/usr/bin/plutil -convert xml1` only when a plist
+/// is binary — never invokes Python!
+fn run_list_apps() -> ExitCode {
+    let mut roots: Vec<std::path::PathBuf> = vec![
+        std::path::PathBuf::from("/Applications"),
+        std::path::PathBuf::from("/System/Applications"),
+    ];
+    if let Ok(home) = std::env::var("HOME") {
+        let user_apps = std::path::PathBuf::from(home).join("Applications");
+        if user_apps.is_dir() {
+            roots.push(user_apps);
+        }
+    }
+
+    let mut items: Vec<(String, String, String, String, String)> = Vec::new();
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.extension().and_then(|e| e.to_str()) != Some("app") || !p.is_dir() {
+                continue;
+            }
+            let plist_path = p.join("Contents/Info.plist");
+            let xml = read_plist_as_xml(&plist_path).unwrap_or_default();
+            let fallback_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("App").to_string();
+            let name = xml_plist_string(&xml, "CFBundleDisplayName")
+                .or_else(|| xml_plist_string(&xml, "CFBundleName"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_name);
+            let bundle_id = xml_plist_string(&xml, "CFBundleIdentifier").unwrap_or_default();
+            if bundle_id.is_empty() {
+                continue;
+            }
+            let version = xml_plist_string(&xml, "CFBundleShortVersionString").unwrap_or_default();
+            let icon_path =
+                resolve_icns_path(&p, xml_plist_string(&xml, "CFBundleIconFile").as_deref()).unwrap_or_default();
+            if !items.iter().any(|(_, bid, _, _, _)| bid == &bundle_id) {
+                items.push((name, bundle_id, version, p.display().to_string(), icon_path));
+            }
+        }
+    }
+    items.sort_by_key(|a| a.0.to_lowercase());
+    print!("[");
+    for (i, (name, bid, ver, path, icon)) in items.iter().enumerate() {
+        if i > 0 {
+            print!(",");
+        }
+        print!(
+            "{{\"name\":{},\"bundle_id\":{},\"version\":{},\"path\":{},\"icon_path\":{}}}",
+            json_str(name),
+            json_str(bid),
+            json_str(ver),
+            json_str(path),
+            json_str(icon)
+        );
+    }
+    println!("]");
+    ExitCode::SUCCESS
+}
+
+fn read_plist_as_xml(path: &std::path::Path) -> Option<String> {
+    let raw = std::fs::read(path).ok()?;
+    if raw.starts_with(b"<?xml") || raw.starts_with(b"<!DOCTYPE") {
+        return String::from_utf8(raw).ok();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = Command::new("/usr/bin/plutil")
+            .args(["-convert", "xml1", "-o", "-"])
+            .arg(path)
+            .output()
+            .ok()?;
+        if out.status.success() {
+            return String::from_utf8(out.stdout).ok();
+        }
+    }
+    None
+}
+
+fn resolve_icns_path(bundle: &std::path::Path, icon_file: Option<&str>) -> Option<String> {
+    let res = bundle.join("Contents/Resources");
+    if let Some(name) = icon_file.filter(|s| !s.is_empty()) {
+        let cand = if name.ends_with(".icns") {
+            res.join(name)
+        } else {
+            res.join(format!("{name}.icns"))
+        };
+        if cand.is_file() {
+            return Some(cand.display().to_string());
+        }
+    }
+    let rd = std::fs::read_dir(&res).ok()?;
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("icns") && p.is_file() {
+            return Some(p.display().to_string());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn run_launch(target: &str) -> ExitCode {
+    let mut cmd = Command::new("/usr/bin/open");
+    if target.starts_with('/') || target.ends_with(".app") {
+        cmd.arg(target);
+    } else if target.contains('.') && !target.contains(' ') {
+        cmd.args(["-b", target]);
+    } else {
+        cmd.args(["-a", target]);
+    }
+    match cmd.status() {
+        Ok(st) if st.success() => ExitCode::SUCCESS,
+        Ok(st) => ExitCode::from(st.code().unwrap_or(1) as u8),
+        Err(e) => {
+            eprintln!("beringia-agent --launch: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_launch(_target: &str) -> ExitCode {
+    eprintln!("beringia-agent --launch: runs in macOS");
+    ExitCode::from(2)
+}
+
+#[cfg(target_os = "macos")]
+fn run_install_app(path: &str) -> ExitCode {
+    let src = std::path::Path::new(path);
+    if !src.exists() {
+        eprintln!("beringia-agent --install-app: not found: {path}");
+        return ExitCode::from(1);
+    }
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "pkg" => {
+            let st = Command::new("/usr/sbin/installer")
+                .args(["-pkg", path, "-target", "/"])
+                .status();
+            match st {
+                Ok(s) if s.success() => {
+                    println!("installed pkg {path}");
+                    ExitCode::SUCCESS
+                }
+                _ => {
+                    eprintln!("installer failed for {path}");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "app" => {
+            let name = src.file_name().unwrap_or_default().to_string_lossy();
+            let dst = format!("/Applications/{name}");
+            let _ = std::fs::remove_dir_all(&dst);
+            let ok = Command::new("/bin/cp")
+                .args(["-R", path, &dst])
+                .status()
+                .is_ok_and(|s| s.success());
+            if ok {
+                println!("installed {dst}");
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("copy failed for {path}");
+                ExitCode::from(1)
+            }
+        }
+        "dmg" => {
+            let mount_dir = format!("/tmp/beringia-dmg-{}", std::process::id());
+            let _ = std::fs::create_dir_all(&mount_dir);
+            let attach = Command::new("/usr/bin/hdiutil")
+                .args(["attach", "-nobrowse", "-readonly", "-mountpoint", &mount_dir, path])
+                .status();
+            if !attach.is_ok_and(|s| s.success()) {
+                let _ = std::fs::remove_dir_all(&mount_dir);
+                eprintln!("hdiutil attach failed for {path}");
+                return ExitCode::from(1);
+            }
+            let mut installed = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&mount_dir) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("app") && p.is_dir() {
+                        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                        let dst = format!("/Applications/{name}");
+                        let _ = std::fs::remove_dir_all(&dst);
+                        if Command::new("/bin/cp")
+                            .args(["-R", &p.display().to_string(), &dst])
+                            .status()
+                            .is_ok_and(|s| s.success())
+                        {
+                            installed.push(dst);
+                        }
+                    }
+                }
+            }
+            let _ = Command::new("/usr/bin/hdiutil")
+                .args(["detach", "-force", &mount_dir])
+                .status();
+            let _ = std::fs::remove_dir_all(&mount_dir);
+            if installed.is_empty() {
+                eprintln!("no .app bundle found inside {path}");
+                ExitCode::from(1)
+            } else {
+                println!("installed {}", installed.join(", "));
+                ExitCode::SUCCESS
+            }
+        }
+        _ => {
+            eprintln!("unsupported installer format (want .dmg, .pkg, or .app): {path}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_install_app(_path: &str) -> ExitCode {
+    eprintln!("beringia-agent --install-app: runs in macOS");
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     match parse_args(std::env::args().skip(1)) {
         Ok(Mode::Help) => {
@@ -297,6 +582,9 @@ fn main() -> ExitCode {
         Ok(Mode::Gui { nosaver }) => run_gui(nosaver),
         Ok(Mode::Ctl) => run_ctl(),
         Ok(Mode::ApplyDisplay { w, h }) => run_apply_mode(w, h),
+        Ok(Mode::ListApps) => run_list_apps(),
+        Ok(Mode::Launch { target }) => run_launch(&target),
+        Ok(Mode::InstallApp { path }) => run_install_app(&path),
         Err(e) => {
             eprintln!("beringia-agent: {e}");
             ExitCode::from(2)
@@ -350,7 +638,40 @@ mod tests {
             Mode::Gui { nosaver: false }
         );
         assert_eq!(parse_args(s(&["--ctl"])).unwrap(), Mode::Ctl);
+        assert_eq!(parse_args(s(&["--list-apps"])).unwrap(), Mode::ListApps);
+        assert_eq!(
+            parse_args(s(&["--launch", "com.apple.Safari"])).unwrap(),
+            Mode::Launch {
+                target: "com.apple.Safari".into()
+            }
+        );
+        assert_eq!(
+            parse_args(s(&["--install-app", "/Volumes/C/Downloads/App.dmg"])).unwrap(),
+            Mode::InstallApp {
+                path: "/Volumes/C/Downloads/App.dmg".into()
+            }
+        );
         assert!(parse_args(s(&[])).is_err());
         assert!(parse_args(s(&["--unknown"])).is_err());
+    }
+
+    #[test]
+    fn parses_xml_plist_keys_without_python() {
+        let xml = r#"<?xml version="1.0"?>
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Safari &amp; Web</string>
+  <key>CFBundleIdentifier</key><string>com.apple.Safari</string>
+  <key>CFBundleShortVersionString</key><string>18.5</string>
+</dict></plist>"#;
+        assert_eq!(xml_plist_string(xml, "CFBundleName").as_deref(), Some("Safari & Web"));
+        assert_eq!(
+            xml_plist_string(xml, "CFBundleIdentifier").as_deref(),
+            Some("com.apple.Safari")
+        );
+        assert_eq!(
+            xml_plist_string(xml, "CFBundleShortVersionString").as_deref(),
+            Some("18.5")
+        );
+        assert_eq!(xml_plist_string(xml, "Missing"), None);
     }
 }

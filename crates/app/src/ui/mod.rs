@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! The pages of the design canvas.
+pub mod apps;
 pub mod form;
 pub mod icons;
 pub mod install;

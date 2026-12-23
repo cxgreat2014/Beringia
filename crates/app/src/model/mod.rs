@@ -104,6 +104,14 @@ pub enum Action {
     },
     /// export a redacted diagnostic bundle zip (`beringia diagnostics export`, v0.4.0)
     ExportDiagnostics,
+    /// refresh installed macOS apps list (`beringia apps list --json`, v0.5.0)
+    RefreshApps,
+    /// launch a macOS app by bundle ID or name (`beringia launch <target>`, v0.5.0)
+    LaunchGuestApp(String),
+    /// zero-copy install a `.dmg` / `.pkg` / `.app` into macOS (`beringia install-app <path>`, v0.5.0)
+    InstallGuestApp(String),
+    /// synchronize Windows Start Menu shortcuts for installed macOS apps (`Beringia Apps`, v0.5.0)
+    SyncStartMenuApps,
 }
 
 impl Action {
@@ -134,6 +142,10 @@ impl Action {
             Action::Install { .. } => "install",
             Action::Uninstall { .. } => "uninstall",
             Action::ExportDiagnostics => "export_diagnostics",
+            Action::RefreshApps => "refresh_apps",
+            Action::LaunchGuestApp(_) => "launch_guest_app",
+            Action::InstallGuestApp(_) => "install_guest_app",
+            Action::SyncStartMenuApps => "sync_start_menu_apps",
         }
     }
 }
@@ -173,6 +185,10 @@ pub struct Model {
     pub gpus: Vec<crate::backend::GpuOption>,
     /// Status message from the last diagnostic bundle export (v0.4.0)
     pub diagnostics_status: Option<(bool, String)>,
+    /// Installed macOS applications (`beringia apps list --json`, v0.5.0)
+    pub apps: Vec<crate::backend::GuestApp>,
+    /// Status feedback for app launch / install / Start Menu sync (v0.5.0)
+    pub apps_status: Option<(bool, String)>,
     /// the configuration the running macOS started with (the first one seen while it ran)
     pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
@@ -354,6 +370,8 @@ impl Model {
             Event::Doctor { checks } => self.doctor = checks,
             Event::Gpus { list } => self.gpus = list,
             Event::DiagnosticsExport { ok, detail } => self.diagnostics_status = Some((ok, detail)),
+            Event::Apps { list } => self.apps = list,
+            Event::AppsStatus { ok, detail } => self.apps_status = Some((ok, detail)),
             Event::Preview(t) => {
                 self.preview = Some(t);
                 self.preview_gen += 1;
@@ -504,6 +522,17 @@ impl Model {
             Action::ExportDiagnostics => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
+                }
+            }
+            Action::RefreshApps
+            | Action::LaunchGuestApp(_)
+            | Action::InstallGuestApp(_)
+            | Action::SyncStartMenuApps => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Running { .. }) {
+                    return Err(Blocked::NotRunning);
                 }
             }
             Action::InstallMacosUpdate { snapshot } => {

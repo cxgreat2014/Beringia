@@ -67,11 +67,18 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
      (`--trim`), host IANA timezone sync (`--tz`), `network.host_dns` upstream forwarding in `dnsmasq`, `beringia gpus`
      + `display.gpu` adapter selection (`MESA_VK_DEVICE_SELECT`), and `beringia diagnostics export` redacted ZIP
      bundles, all wired into Settings UI + i18n + rebuilt `NotoSansSC` font subsets.
+- **`v0.5.0` App-level subsystem, multi-kernel fallback & full E2E (implemented):**
+  1. **Native macOS `.app` subsystem & Start Menu sync:** pure-Rust Apple `.icns`→`.ico` converter (`crates/icon/src/icns.rs`),
+     zero-Python guest app discovery/launch/install (`beringia-agent --list-apps/--launch/--install-app`), CLI commands
+     (`beringia apps list|icon`, `beringia launch`, `beringia install-app`), Windows Start Menu shortcut syncer
+     (`crates/app/src/apps_sync.rs`), Explorer `.dmg`/`.pkg` context menu registration (`crates/app/src/program.rs`), and
+     the Control Panel `Apps` page (`crates/app/src/ui/apps.rs`).
+  2. **Multi-WSL2-kernel generic fallback:** `native/linux/host/compat.h` KABI compatibility layer covering Linux
+     6.6–6.19+ (`file_bdev` vs `I_BDEV`, `alloc_contig_pages_noprof` vs `alloc_contig_pages`, `timer_delete_sync`), plus
+     `beringia host ensure-modules` vermagic verification and automatic header/module rebuild fallback.
+  3. **Full E2E automated test suite:** end-to-end automated coverage (`crates/app/tests/v050_e2e.rs`) verifying Storage
+     panel disk detection, interop settings, app subsystem & Start Menu sync, and clean uninstall → reinstall journey.
 - **Upcoming release roadmap (towards `v1.0.0` GA):**
-  - **`v0.5.0` (App-level subsystem, multi-kernel fallback & full E2E):** Windows Start Menu `.app` shortcut sync
-    (`.icns`→`.ico`), zero-copy `.dmg`/`.pkg` one-click install & Control Panel Apps view; multi-WSL2-kernel generic
-    fallback (KABI compat + prebuilt matrix + auto-build fallback); full E2E automated test suite + clean uninstall →
-    reinstall new-user journey verification.
   - **`v0.6.0` (Pro developer workstation):** idle power-saving & ~2 s warm suspend/resume (`beringia_host.ko` state
     snapshot) + `beringia run --detach`; iPhone/iPad USB passthrough (`usbipd-win` + VID/PID re-enumeration tracking +
     `BeringiaUSB.kext`); GUI/watchdog multi-instance support.

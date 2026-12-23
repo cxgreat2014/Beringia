@@ -162,6 +162,82 @@ pub fn build_modules(env: &Env, sys: &Sys) -> Result<(), String> {
     Ok(())
 }
 
+/// Extract the `vermagic=` kernel release token from a compiled Linux `.ko` ELF binary's `.modinfo` bytes (v0.5.0).
+pub fn extract_vermagic_release(ko_bytes: &[u8]) -> Option<String> {
+    let needle = b"vermagic=";
+    let pos = ko_bytes.windows(needle.len()).position(|w| w == needle)?;
+    let rest = &ko_bytes[pos + needle.len()..];
+    let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+    let text = std::str::from_utf8(&rest[..end]).ok()?;
+    text.split_whitespace().next().map(str::to_string)
+}
+
+/// Read the kernel release string embedded in a compiled `.ko` file on disk.
+pub fn module_vermagic(ko: &Path) -> Option<String> {
+    std::fs::read(ko).ok().and_then(|b| extract_vermagic_release(&b))
+}
+
+/// Result of verifying or rebuilding host kernel modules against the running WSL2 kernel (v0.5.0).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct ModuleEnsureReport {
+    pub kernel_release: String,
+    pub kdir: String,
+    pub kdir_ready: bool,
+    pub host_vermagic: Option<String>,
+    pub loader_vermagic: Option<String>,
+    pub rebuilt: bool,
+}
+
+/// Ensure `beringia_host.ko` and `beringia_xnu.ko` match the running kernel release (`uname -r`):
+/// when WSL2 updates its kernel (e.g. 6.6.x <-> 6.18.x) and the compiled `.ko` vermagic no longer matches,
+/// automatically rebuild against `LINUX_KDIR` (or trigger `beringia setup --only runtime.link` when `build_headers`
+/// is requested and `Module.symvers` is missing).
+pub fn ensure_modules(env: &Env, sys: &Sys, build_headers: bool) -> Result<ModuleEnsureReport, String> {
+    let kernel_release = sys.text("uname", ["-r"]).unwrap_or_default().trim().to_string();
+    let kdir = var(env, "LINUX_KDIR").to_string();
+    let mut kdir_ready = Path::new(&kdir).join("Module.symvers").is_file();
+
+    if !kdir_ready && build_headers && kernel_release.contains("microsoft-standard-WSL2") {
+        let exe = std::env::current_exe().unwrap_or_else(|_| "beringia".into());
+        let st = std::process::Command::new(exe)
+            .args(["setup", "--only", "runtime.link"])
+            .status()
+            .map_err(|e| format!("beringia setup --only runtime.link: {e}"))?;
+        if !st.success() {
+            return Err(format!(
+                "building WSL2 kernel headers for {kernel_release} failed (run `beringia setup --only runtime.link`)"
+            ));
+        }
+        let work_kdir = Path::new(var(env, "BERINGIA_WORK"))
+            .join("kernel")
+            .join(&kernel_release)
+            .join("build");
+        kdir_ready = work_kdir.join("Module.symvers").is_file() || Path::new(&kdir).join("Module.symvers").is_file();
+    }
+
+    let host_ko = env.root().join("native/linux/host/beringia_host.ko");
+    let loader_ko = env.root().join("native/linux/loader/beringia_xnu.ko");
+    let host_vm = module_vermagic(&host_ko);
+    let loader_vm = module_vermagic(&loader_ko);
+    let needs_rebuild =
+        host_vm.as_deref() != Some(kernel_release.as_str()) || loader_vm.as_deref() != Some(kernel_release.as_str());
+
+    let mut rebuilt = false;
+    if needs_rebuild && kdir_ready {
+        build_modules(env, sys)?;
+        rebuilt = true;
+    }
+
+    Ok(ModuleEnsureReport {
+        kernel_release,
+        kdir,
+        kdir_ready,
+        host_vermagic: module_vermagic(&host_ko),
+        loader_vermagic: module_vermagic(&loader_ko),
+        rebuilt,
+    })
+}
+
 /// Copies a file into place with mode 0644 (install -m 0644).
 pub fn install(src: &Path, dst: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
@@ -198,5 +274,16 @@ mod tests {
         std::fs::create_dir(d.join(".git")).unwrap();
         assert!(!release_tree(&d), "a development tree");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn extracts_vermagic_release_from_modinfo_bytes() {
+        let fake_ko =
+            b"\x7fELF\0\0vermagic=6.6.87.2-microsoft-standard-WSL2 SMP preempt mod_unload \0author=beringia\0";
+        assert_eq!(
+            extract_vermagic_release(fake_ko).as_deref(),
+            Some("6.6.87.2-microsoft-standard-WSL2")
+        );
+        assert_eq!(extract_vermagic_release(b"no modinfo here"), None);
     }
 }

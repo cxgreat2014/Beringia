@@ -5,6 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod icns;
+
 /// The sources: the master (beringia.svg, 1024 units), the small sizes' own drawings and the tray's.
 pub const SVG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/svg");
 /// What `cargo xtask icons` renders from them.

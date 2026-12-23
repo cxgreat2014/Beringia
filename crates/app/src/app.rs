@@ -16,6 +16,7 @@ use crate::ui::kit;
 pub enum Page {
     #[default]
     Overview,
+    Apps,
     Settings,
     Storage,
     Updates,
@@ -422,6 +423,7 @@ impl App {
                             ui.set_width(content.width());
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 14.0);
                             match self.state.page {
+                                Page::Apps => ui::apps::show(ui, self, &p),
                                 Page::Settings | Page::Prefs => ui::settings::show(ui, self, &p),
                                 Page::Storage => ui::storage::show(ui, self, &p),
                                 Page::Updates => ui::updates::show(ui, self, &p),
@@ -486,6 +488,7 @@ impl App {
             + self.model.macos_update().is_some() as u32;
         let pages = [
             (Page::Overview, Icon::Home, s.nav_overview, 0),
+            (Page::Apps, Icon::Apps, s.nav_apps, self.model.apps.len() as u32),
             (Page::Settings, Icon::Gear, s.nav_settings, 0),
             (Page::Storage, Icon::Disk, s.nav_storage, 0),
             (Page::Updates, Icon::Download, s.nav_updates, badge),

@@ -25,6 +25,7 @@ beringia-artifacts = { path = "../artifacts" }
 beringia-checks = { path = "../checks" }
 beringia-core = { path = "../core" }
 beringia-formats = { path = "../formats" }
+beringia-icon = { path = "../icon" }
 beringia-image = { path = "../image" }
 beringia-kc = { path = "../kc" }
 beringia-perf = { path = "../perf" }

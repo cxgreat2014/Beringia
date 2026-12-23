@@ -32,6 +32,7 @@
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
 #include "internal.h"
+#include "compat.h"
 #include "diskio.h"
 #include "arch/x86_64/world.h"
 
@@ -367,7 +368,7 @@ long bh_disk_discard(void *disk, bh_u64 off, bh_u64 len)
 	if (!len)
 		return 0;
 	if (S_ISBLK(inode->i_mode)) {
-		struct block_device *bdev = file_bdev(d->f);
+		struct block_device *bdev = bh_file_bdev(d->f);
 
 		if (!bdev_max_discard_sectors(bdev))
 			return 0;

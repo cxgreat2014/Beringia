@@ -27,6 +27,7 @@
 #include <linux/string.h>
 #include <asm/cpufeature.h>
 #include "internal.h"
+#include "compat.h"
 
 #define BH_MAX_POOL_RANGES 64
 #define BH_MAX_POOL_CHUNKS 256
@@ -57,7 +58,7 @@ static int nbackings;
 static struct bh_pool_chunk pool_chunks[BH_MAX_POOL_CHUNKS];
 static int nchunks;
 
-static typeof(alloc_contig_pages_noprof) *p_alloc_contig;
+static bh_alloc_contig_fn *p_alloc_contig;
 static typeof(cma_alloc) *p_cma_alloc;
 static typeof(cma_release) *p_cma_release;
 #ifdef CONFIG_DMA_CMA
@@ -77,7 +78,9 @@ static int resolve(void)
 		return err;
 	lookup = (void *)kp.addr;
 	unregister_kprobe(&kp);
-	p_alloc_contig = (void *)lookup("alloc_contig_pages_noprof");
+	p_alloc_contig = (void *)lookup(BH_ALLOC_CONTIG_SYM_PRIMARY);
+	if (!p_alloc_contig)
+		p_alloc_contig = (void *)lookup(BH_ALLOC_CONTIG_SYM_FALLBACK);
 	p_cma_alloc = (void *)lookup("cma_alloc");
 	p_cma_release = (void *)lookup("cma_release");
 	p_cma_area = (void *)lookup("dma_contiguous_default_area");

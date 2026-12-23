@@ -411,6 +411,17 @@ pub struct Strings {
     pub diagnostics_export: &'static str,
     pub diagnostics_export_hint: &'static str,
     pub export_btn: &'static str,
+    // v0.5.0 App-level subsystem page
+    pub nav_apps: &'static str,
+    pub apps_sub: &'static str,
+    pub apps_refresh: &'static str,
+    pub apps_install_pkg: &'static str,
+    pub apps_sync_start: &'static str,
+    pub apps_launch: &'static str,
+    pub apps_start_first: &'static str,
+    pub apps_start_first_hint: &'static str,
+    pub apps_empty: &'static str,
+    pub apps_empty_hint: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

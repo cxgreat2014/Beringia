@@ -554,6 +554,11 @@ pub fn parse_gpus(text: &str) -> Vec<super::GpuOption> {
     serde_json::from_str(text.trim()).unwrap_or_default()
 }
 
+/// Parse `beringia apps list --json` into installed macOS app descriptors (v0.5.0).
+pub fn parse_guest_apps(text: &str) -> Vec<super::GuestApp> {
+    serde_json::from_str(text.trim()).unwrap_or_default()
+}
+
 pub struct WslBackend {
     cmd: WslCommand,
     tx: Sender<Event>,
@@ -635,12 +640,18 @@ impl WslBackend {
                         Event::Status { state, run_id } if state == "running" && !run_id.is_empty() => {
                             if following.as_deref() != Some(run_id.as_str()) {
                                 following = Some(run_id.clone());
-                                // macOS's own version, asked once per run
+                                // macOS's own version & installed apps, asked once per run
                                 let (c2, t2) = (c.clone(), t.clone());
                                 std::thread::spawn(move || {
                                     let v = c2.output(&["exec", "-n", "--", "/usr/bin/sw_vers"]);
                                     if let Some(e) = v.as_deref().and_then(parse_sw_vers) {
                                         let _ = t2.send(e);
+                                    }
+                                    if let Some(apps_raw) = c2.output(&["apps", "list", "--json"]) {
+                                        let list = parse_guest_apps(&apps_raw);
+                                        if !list.is_empty() {
+                                            let _ = t2.send(Event::Apps { list });
+                                        }
                                     }
                                 });
                                 let (c2, t2, run) = (c.clone(), t.clone(), run_id.clone());
@@ -1830,6 +1841,105 @@ impl Backend for WslBackend {
                                 detail: "beringia diagnostics export failed".into(),
                             });
                         }
+                    }
+                });
+            }
+            Action::RefreshApps => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["apps", "list", "--json"]) {
+                    Some(raw) => {
+                        let list = parse_guest_apps(&raw);
+                        let n = list.len();
+                        let _ = t.send(Event::Apps { list });
+                        let _ = t.send(Event::AppsStatus {
+                            ok: true,
+                            detail: format!("Found {n} macOS app(s)"),
+                        });
+                    }
+                    None => {
+                        let _ = t.send(Event::AppsStatus {
+                            ok: false,
+                            detail: "beringia apps list failed (is macOS running?)".into(),
+                        });
+                    }
+                });
+            }
+            Action::LaunchGuestApp(target) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["launch", &target]) {
+                    Some(_) => {
+                        let _ = t.send(Event::AppsStatus {
+                            ok: true,
+                            detail: format!("Launched {target}"),
+                        });
+                    }
+                    None => {
+                        let _ = t.send(Event::AppsStatus {
+                            ok: false,
+                            detail: format!("Failed to launch {target}"),
+                        });
+                    }
+                });
+            }
+            Action::InstallGuestApp(path) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let arg = wsl_path(&path).unwrap_or_else(|| path.clone());
+                    match c.output(&["install-app", &arg]) {
+                        Some(msg) => {
+                            let _ = t.send(Event::AppsStatus {
+                                ok: true,
+                                detail: if msg.trim().is_empty() {
+                                    format!("Installed {path}")
+                                } else {
+                                    msg.trim().to_string()
+                                },
+                            });
+                            if let Some(raw) = c.output(&["apps", "list", "--json"]) {
+                                let _ = t.send(Event::Apps {
+                                    list: parse_guest_apps(&raw),
+                                });
+                            }
+                        }
+                        None => {
+                            let _ = t.send(Event::AppsStatus {
+                                ok: false,
+                                detail: format!("Failed to install {path}"),
+                            });
+                        }
+                    }
+                });
+            }
+            Action::SyncStartMenuApps => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let apps = c
+                        .output(&["apps", "list", "--json"])
+                        .map(|o| parse_guest_apps(&o))
+                        .unwrap_or_default();
+                    #[cfg(windows)]
+                    match crate::apps_sync::sync_start_menu(&c, &apps) {
+                        Ok((synced, pruned)) => {
+                            let _ = t.send(Event::AppsStatus {
+                                ok: true,
+                                detail: format!(
+                                    "Synced {synced} Start Menu shortcut(s) to Beringia Apps (removed {pruned} stale)"
+                                ),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = t.send(Event::AppsStatus { ok: false, detail: e });
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let _ = (
+                            apps,
+                            t.send(Event::AppsStatus {
+                                ok: false,
+                                detail: "Start Menu shortcut sync runs on Windows".into(),
+                            }),
+                        );
                     }
                 });
             }

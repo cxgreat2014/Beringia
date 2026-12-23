@@ -47,6 +47,18 @@ pub struct GpuOption {
     pub kind: String,
 }
 
+/// An installed macOS application bundle discovered via `beringia apps list --json` (v0.5.0).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GuestApp {
+    pub name: String,
+    pub bundle_id: String,
+    #[serde(default)]
+    pub version: String,
+    pub path: String,
+    #[serde(default)]
+    pub icon_path: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
@@ -160,6 +172,15 @@ pub enum Event {
     },
     /// result of exporting a redacted diagnostic bundle (`beringia diagnostics export`, v0.4.0)
     DiagnosticsExport {
+        ok: bool,
+        detail: String,
+    },
+    /// discovered macOS applications (`beringia apps list --json`, v0.5.0)
+    Apps {
+        list: Vec<GuestApp>,
+    },
+    /// status message from launching, installing, or syncing macOS apps (v0.5.0)
+    AppsStatus {
         ok: bool,
         detail: String,
     },

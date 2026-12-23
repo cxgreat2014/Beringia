@@ -6,6 +6,8 @@
 //! Started under the name of a Darwin build tool (`target-clang`, `xcrun`, `plutil`, ...: the links of `beringia
 //! toolchain setup`), it is that tool instead (`darwin/mod.rs`), decided before anything else is read.
 #[cfg(unix)]
+mod apps;
+#[cfg(unix)]
 mod chan;
 #[cfg(unix)]
 mod cli;

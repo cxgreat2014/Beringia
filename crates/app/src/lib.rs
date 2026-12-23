@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! beringia-ui.exe's library: everything but the window's creation, so that the screens are tested without a window.
 pub mod app;
+pub mod apps_sync;
 pub mod autostart;
 pub mod backend;
 pub mod chrome;

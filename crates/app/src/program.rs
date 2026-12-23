@@ -121,6 +121,14 @@ pub fn quote_win_arg(s: &str) -> String {
     out
 }
 
+/// Build the Windows Explorer right-click command line for `.dmg` / `.pkg` zero-copy installation into macOS (v0.5.0).
+pub fn explorer_install_command(install_dir: &Path) -> String {
+    let base = install_dir.to_string_lossy().replace('/', "\\");
+    let base = base.trim_end_matches('\\');
+    let cli = format!(r"{base}\beringia.exe");
+    format!("{} install-app \"%1\"", quote_win_arg(&cli))
+}
+
 /// Arguments for the internal `--install-program` elevation/direct helper.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstallProgramArgs {
@@ -460,6 +468,74 @@ mod win {
         )
     }
 
+    /// Register Windows Explorer right-click context menu `"Install to macOS (Beringia)"` for `.dmg` and `.pkg` files.
+    pub fn register_explorer_context_menus(install_dir: &Path, machine: bool) {
+        let root = if machine { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
+        let cmd = explorer_install_command(install_dir);
+        let icon = format!("{},0", install_dir.join("beringia-ui.exe").display());
+        for ext in [".dmg", ".pkg"] {
+            let base = format!(r"Software\Classes\SystemFileAssociations\{ext}\shell\BeringiaInstall");
+            let base_w = wide(&base);
+            let mut hkey = HKEY::default();
+            if unsafe {
+                RegCreateKeyExW(
+                    root,
+                    PCWSTR(base_w.as_ptr()),
+                    Some(0),
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    None,
+                    &mut hkey,
+                    None,
+                )
+            }
+            .is_ok()
+            {
+                let _ = reg_set_sz(hkey, "", "Install to macOS (Beringia)", REG_SZ);
+                let _ = reg_set_sz(hkey, "Icon", &icon, REG_SZ);
+                unsafe {
+                    let _ = RegCloseKey(hkey);
+                }
+            }
+            let cmd_sub = format!(r"{base}\command");
+            let cmd_w = wide(&cmd_sub);
+            let mut chkey = HKEY::default();
+            if unsafe {
+                RegCreateKeyExW(
+                    root,
+                    PCWSTR(cmd_w.as_ptr()),
+                    Some(0),
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_WRITE,
+                    None,
+                    &mut chkey,
+                    None,
+                )
+            }
+            .is_ok()
+            {
+                let _ = reg_set_sz(chkey, "", &cmd, REG_SZ);
+                unsafe {
+                    let _ = RegCloseKey(chkey);
+                }
+            }
+        }
+    }
+
+    pub fn remove_explorer_context_menus(machine: bool) {
+        let root = if machine { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
+        for ext in [".dmg", ".pkg"] {
+            let base = wide(&format!(
+                r"Software\Classes\SystemFileAssociations\{ext}\shell\BeringiaInstall"
+            ));
+            unsafe {
+                let _ = RegDeleteTreeW(root, PCWSTR(base.as_ptr()));
+            }
+        }
+    }
+
     fn create_start_menu_shortcut(install_dir: &Path, machine: bool) {
         let Some(lnk) = shortcut_path(machine) else { return };
         if let Some(parent) = lnk.parent() {
@@ -541,6 +617,7 @@ mod win {
             update_path_registry(&args.program_dir.to_string_lossy(), true, args.machine)?;
         }
         create_start_menu_shortcut(&args.program_dir, args.machine);
+        register_explorer_context_menus(&args.program_dir, args.machine);
         let _ = write_uninstall_entry(&args.program_dir, args.machine);
         Ok(())
     }
@@ -576,6 +653,7 @@ mod win {
             if let Some(lnk) = shortcut_path(m) {
                 let _ = std::fs::remove_file(lnk);
             }
+            remove_explorer_context_menus(m);
             let root = if m { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
             let sub = wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Beringia");
             let _ = unsafe { RegDeleteTreeW(root, PCWSTR(sub.as_ptr())) };
@@ -683,5 +761,13 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(parsed, args);
+    }
+
+    #[test]
+    fn explorer_context_menu_command_quotes_cli_path() {
+        assert_eq!(
+            explorer_install_command(Path::new(r"C:\Program Files\Beringia")),
+            r#""C:\Program Files\Beringia\beringia.exe" install-app "%1""#
+        );
     }
 }

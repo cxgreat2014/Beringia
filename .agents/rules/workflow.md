@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Beringia Agent Workflow Rules
 
 1. **Never wait idly on `gh` uploads or GitHub Actions CI**: Whenever `gh release create/upload`, `git push`, or a CI workflow runs in the background, immediately proceed with coding, building, and locally testing the next milestone in parallel (using a separate git worktree if a tag/push is still in flight on `main`).

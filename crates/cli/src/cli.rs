@@ -152,6 +152,24 @@ enum Command {
         #[command(subcommand)]
         command: DiagnosticsCommand,
     },
+    /// Discover macOS `.app` bundles and convert app icons to Windows `.ico` (`beringia apps ...`, v0.5.0)
+    #[cfg(unix)]
+    Apps {
+        #[command(subcommand)]
+        command: AppsCommand,
+    },
+    /// Launch a macOS application by name, `.app` path, or bundle ID (`beringia launch Safari`, v0.5.0)
+    #[cfg(unix)]
+    Launch {
+        /// App name (e.g. `Safari`), bundle ID (`com.apple.Safari`), or `/Applications/Foo.app`
+        target: String,
+    },
+    /// Zero-copy install a `.dmg`, `.pkg`, or `.app` into macOS via BeringiaFS (`beringia install-app C:\...\App.dmg`, v0.5.0)
+    #[cfg(unix)]
+    InstallApp {
+        /// Windows path (`C:\...`), WSL path (`/mnt/c/...`), or macOS path
+        path: String,
+    },
     /// The instance's state and run
     #[cfg(unix)]
     Status {
@@ -720,6 +738,31 @@ enum HostCommand {
     Load,
     /// Unload `beringia_xnu` and `beringia_host` (refuses while any instance is active)
     Unload,
+    /// Verify or auto-rebuild `beringia_host.ko` / `beringia_xnu.ko` against the running WSL2 kernel (v0.5.0)
+    EnsureModules {
+        /// Build missing WSL2 kernel headers via `beringia setup --only runtime.link` when not pre-bundled
+        #[arg(long)]
+        build_headers: bool,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum AppsCommand {
+    /// List installed macOS applications (`/Applications`, `/System/Applications`, `~/Applications`)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Convert a guest macOS `.icns` icon file directly to a Windows `.ico` file
+    Icon {
+        /// Guest path to the `.icns` file inside macOS
+        guest_icns: String,
+        /// Output `.ico` file path on WSL/Windows
+        out_ico: PathBuf,
+    },
 }
 
 #[cfg(unix)]
@@ -1216,6 +1259,26 @@ pub fn main() -> ExitCode {
                     .map(|()| ExitCode::SUCCESS)
                     .map_err(|e| (1, format!("error: {e}")))
             }
+            HostCommand::EnsureModules { build_headers, json } => with_env(|env, sys| {
+                let rep = run::common::ensure_modules(env, sys, build_headers)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into()));
+                } else {
+                    println!(
+                        "kernel={} kdir_ready={} rebuilt={} host_ko={} loader_ko={}",
+                        rep.kernel_release,
+                        rep.kdir_ready,
+                        rep.rebuilt,
+                        rep.host_vermagic.as_deref().unwrap_or("missing"),
+                        rep.loader_vermagic.as_deref().unwrap_or("missing"),
+                    );
+                }
+                Ok(if rep.kdir_ready {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                })
+            }),
         },
         #[cfg(unix)]
         Command::Net { what } => {
@@ -1335,6 +1398,45 @@ pub fn main() -> ExitCode {
                 Ok(ExitCode::SUCCESS)
             }),
         },
+        #[cfg(unix)]
+        Command::Apps { command } => match command {
+            AppsCommand::List { json } => crate::apps::list_apps(Some(instance(cli.instance)))
+                .map(|apps| {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&apps).unwrap_or_else(|_| "[]".into())
+                        );
+                    } else {
+                        for a in &apps {
+                            println!("{}\t{}\t{}\t{}", a.name, a.bundle_id, a.version, a.path);
+                        }
+                    }
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e)),
+            AppsCommand::Icon { guest_icns, out_ico } => {
+                crate::apps::export_icon(Some(instance(cli.instance)), &guest_icns, &out_ico)
+                    .map(|()| {
+                        println!("{}", out_ico.display());
+                        ExitCode::SUCCESS
+                    })
+                    .map_err(|e| (1, e))
+            }
+        },
+        #[cfg(unix)]
+        Command::Launch { target } => crate::apps::launch_app(Some(instance(cli.instance)), &target)
+            .map(|()| ExitCode::SUCCESS)
+            .map_err(|e| (1, e)),
+        #[cfg(unix)]
+        Command::InstallApp { path } => crate::apps::install_app(Some(instance(cli.instance)), &path)
+            .map(|msg| {
+                if !msg.is_empty() {
+                    println!("{msg}");
+                }
+                ExitCode::SUCCESS
+            })
+            .map_err(|e| (1, e)),
         #[cfg(unix)]
         Command::Doctor { json, config } => Ok(ExitCode::from(
             host_check::doctor::cmd_doctor(config.as_deref(), json) as u8

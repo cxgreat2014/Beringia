@@ -29,6 +29,7 @@ pub enum Icon {
     Key,
     Globe,
     Sun,
+    Apps,
 }
 
 impl Icon {
@@ -98,6 +99,10 @@ impl Icon {
                 r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>"#,
                 false,
             ),
+            Icon::Apps => (
+                r#"<rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/>"#,
+                false,
+            ),
         }
     }
 
@@ -127,6 +132,7 @@ impl Icon {
             Icon::Key => "key",
             Icon::Globe => "globe",
             Icon::Sun => "sun",
+            Icon::Apps => "apps",
         }
     }
 

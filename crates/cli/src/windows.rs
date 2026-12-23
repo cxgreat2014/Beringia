@@ -37,6 +37,11 @@ macOS management (forwarded to WSL):
   logs              Show or follow macOS logs (--last / --follow <RUN_ID>)
   stats             Show live CPU, memory, and GPU figures
   disk              Inspect, grow, compact, or snapshot the macOS disk
+  apps              Discover installed macOS .app bundles and export .ico icons
+  launch <APP>      Launch a macOS application by name, bundle ID, or .app path
+  install-app <P>   Zero-copy install a .dmg, .pkg, or .app into macOS via BeringiaFS
+  gpus              List available host Vulkan GPUs for multi-GPU selection
+  diagnostics       Export a redacted diagnostic bundle (.zip) for issue triage
   doctor            Check WSL2, GPU, kernel, and runtime readiness
   -i <N> <CMD>      Target a specific Beringia instance (0, 1, ...)
 
