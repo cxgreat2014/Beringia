@@ -77,6 +77,20 @@ pub enum Msg {
     /// Release virtual display 2 and restore Dock auto-hide while keeping the `--ctl` link alive (for Window mode
     /// dynamic resolution auto-fit).
     Release,
+    /// Bidirectional UTF-8 clipboard text sync (v0.4.0).
+    ClipText(String),
+    /// Bidirectional PNG clipboard image sync, base64-encoded (v0.4.0).
+    ClipImage(String),
+    /// Bidirectional clipboard file list (guest POSIX paths, e.g. `/Volumes/C/...` for zero-copy BeringiaFS, v0.4.0).
+    ClipFiles(Vec<String>),
+    /// Host -> guest zero-TCC UTF-8 / CJK / Emoji IME text injection (v0.4.0).
+    TextInput(String),
+    /// Host -> guest coordinate drag-and-drop of file paths at macOS global point `(x, y)` (v0.4.0).
+    DropFiles {
+        x: f64,
+        y: f64,
+        paths: Vec<String>,
+    },
     Display {
         w: u32,
         h: u32,
@@ -202,6 +216,27 @@ pub fn format(m: &Msg) -> String {
         Msg::Carry { x, y } => format!("carry {x} {y}\n"),
         Msg::Resize { w, h } => format!("resize {w} {h}\n"),
         Msg::Release => "release\n".into(),
+        Msg::ClipText(text) => format!("cliptext {}\n", escape(text)),
+        Msg::ClipImage(b64) => format!("clipimg {b64}\n"),
+        Msg::ClipFiles(paths) => {
+            let mut s = format!("clipfiles {}", paths.len());
+            for p in paths {
+                s.push(' ');
+                s.push_str(&escape(p));
+            }
+            s.push('\n');
+            s
+        }
+        Msg::TextInput(text) => format!("textinput {}\n", escape(text)),
+        Msg::DropFiles { x, y, paths } => {
+            let mut s = format!("dropfiles {x} {y} {}", paths.len());
+            for p in paths {
+                s.push(' ');
+                s.push_str(&escape(p));
+            }
+            s.push('\n');
+            s
+        }
         Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
         Msg::Clock { hz } => format!("clock {hz}\n"),
         Msg::Tick { time } => format!("tick {time}\n"),
@@ -365,6 +400,44 @@ impl Reader {
             "release" => {
                 fields(line, &f, 1)?;
                 Msg::Release
+            }
+            "cliptext" => {
+                let raw = line.strip_prefix("cliptext ").unwrap_or("");
+                Msg::ClipText(unescape(raw)?)
+            }
+            "clipimg" => {
+                fields(line, &f, 2)?;
+                Msg::ClipImage(f[1].to_string())
+            }
+            "clipfiles" => {
+                if f.len() < 2 {
+                    return Err(ProtoError(format!("clipfiles needs count: {line:?}")));
+                }
+                let n: usize = num(f[1], line)?;
+                fields(line, &f, 2 + n)?;
+                let mut paths = Vec::with_capacity(n);
+                for item in &f[2..] {
+                    paths.push(unescape(item)?);
+                }
+                Msg::ClipFiles(paths)
+            }
+            "textinput" => {
+                let raw = line.strip_prefix("textinput ").unwrap_or("");
+                Msg::TextInput(unescape(raw)?)
+            }
+            "dropfiles" => {
+                if f.len() < 4 {
+                    return Err(ProtoError(format!("dropfiles needs x y count: {line:?}")));
+                }
+                let x: f64 = num(f[1], line)?;
+                let y: f64 = num(f[2], line)?;
+                let n: usize = num(f[3], line)?;
+                fields(line, &f, 4 + n)?;
+                let mut paths = Vec::with_capacity(n);
+                for item in &f[4..] {
+                    paths.push(unescape(item)?);
+                }
+                Msg::DropFiles { x, y, paths }
             }
             "display" => {
                 fields(line, &f, 6)?;
@@ -649,5 +722,27 @@ mod tests {
         for m in [Msg::Clock { hz: 2_904_000_000 }, Msg::Tick { time: 77 }] {
             assert_eq!(Reader::new().push(format(&m).trim_end()).unwrap(), Some(m));
         }
+    }
+
+    #[test]
+    fn v040_interop_messages_round_trip() {
+        let msgs = vec![
+            Msg::ClipText("你好 Beringia 100%\nline2".into()),
+            Msg::ClipImage("iVBORw0KGgo=".into()),
+            Msg::ClipFiles(vec![
+                "/Volumes/C/Users/me/My File.txt".into(),
+                "/Volumes/D/a%20b".into(),
+            ]),
+            Msg::TextInput("中文输入 🎉".into()),
+            Msg::DropFiles {
+                x: 420.5,
+                y: 310.25,
+                paths: vec!["/Volumes/C/Temp/test.png".into()],
+            },
+            Msg::Resize { w: 1440, h: 900 },
+            Msg::Release,
+        ];
+        let wire: String = msgs.iter().map(format).collect();
+        assert_eq!(feed(&wire), msgs);
     }
 }

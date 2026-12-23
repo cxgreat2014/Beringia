@@ -22,13 +22,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
     HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
     SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
+    WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Ev {
     Pointer {
         hwnd: HWND,
@@ -83,6 +83,18 @@ pub enum Ev {
     SetMode(u32),
     /// Live re-dock policy switch sent by the Control Panel (0 = full bounds, 1 = explicit Alt+drop).
     SetRedock(u32),
+    /// Non-ASCII Unicode text committed via Windows IME (CJK / Emoji / symbols, v0.4.0).
+    Char {
+        hwnd: HWND,
+        text: String,
+    },
+    /// Windows files dropped onto a Beringia window via `WM_DROPFILES` (already mapped to `/Volumes/...`, v0.4.0).
+    DropFiles {
+        hwnd: HWND,
+        x: i32,
+        y: i32,
+        paths: Vec<String>,
+    },
 }
 
 /// The message poke posts (RegisterWindowMessage "BeringiaPoke"): wParam the kind, lParam the client point.
@@ -121,6 +133,8 @@ thread_local! {
     static LIGHTS_HOVERED: Cell<bool> = const { Cell::new(false) };
     /// Whether TrackMouseEvent(TME_NONCLIENT | TME_LEAVE) is armed on the desktop window.
     static TRACKING_NC: Cell<bool> = const { Cell::new(false) };
+    /// Pending UTF-16 high surrogate from `WM_CHAR` (for Emoji / astral-plane IME commits).
+    static HIGH_SURROGATE: Cell<u16> = const { Cell::new(0) };
 }
 
 /// The window property that holds the title bar's height in pixels, for examples/poke.rs.
@@ -347,7 +361,40 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
                 repeat,
             });
         }
-        WM_CHAR | WM_SYSCHAR => {} // the keys went as keys; no beep, no menu
+        WM_CHAR => {
+            let unit = (wp.0 & 0xffff) as u16;
+            if (0xD800..=0xDBFF).contains(&unit) {
+                HIGH_SURROGATE.with(|h| h.set(unit));
+            } else if (0xDC00..=0xDFFF).contains(&unit) {
+                let hi = HIGH_SURROGATE.with(|h| h.replace(0));
+                if hi != 0 {
+                    let s = String::from_utf16_lossy(&[hi, unit]);
+                    push(Ev::Char { hwnd, text: s });
+                }
+            } else {
+                HIGH_SURROGATE.with(|h| h.set(0));
+                if unit >= 0x80 {
+                    if let Some(ch) = char::from_u32(unit as u32) {
+                        push(Ev::Char {
+                            hwnd,
+                            text: ch.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+        WM_SYSCHAR => {} // the keys went as keys; no beep, no menu
+        WM_DROPFILES => {
+            let ((dx, dy), paths) = crate::drop::extract(wp.0);
+            if !paths.is_empty() {
+                push(Ev::DropFiles {
+                    hwnd,
+                    x: dx,
+                    y: dy,
+                    paths,
+                });
+            }
+        }
         WM_SETFOCUS | WM_KILLFOCUS => {
             push(Ev::Focus {
                 hwnd,

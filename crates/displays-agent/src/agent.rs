@@ -53,6 +53,22 @@ pub trait Platform {
     fn set_display1_mode(&mut self, _w: u32, _h: u32) -> Result<(u32, u32), String> {
         Err("dynamic display 1 resize unsupported".into())
     }
+    /// Poll macOS pasteboard for external changes (text, PNG image, or file URLs) to forward to Windows (v0.4.0).
+    fn poll_clipboard(&mut self) -> Option<Msg> {
+        None
+    }
+    /// Write clipboard content received from Windows into macOS NSPasteboard without triggering a self-echo (v0.4.0).
+    fn set_clipboard(&mut self, _msg: &Msg) -> Result<(), String> {
+        Ok(())
+    }
+    /// Zero-TCC UTF-8 / CJK / Emoji IME injection: stage in NSPasteboard, post Cmd+V, restore pasteboard (v0.4.0).
+    fn inject_text(&mut self, _text: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// Deliver Windows files dropped at macOS global point `(x, y)` (zero-copy via BeringiaFS `/Volumes/...`, v0.4.0).
+    fn drop_files(&mut self, _x: f64, _y: f64, _paths: &[String]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
@@ -421,6 +437,24 @@ impl<P: Platform> Agent<P> {
             }
             Msg::Release => {
                 self.on_idle();
+                vec![]
+            }
+            Msg::ClipText(_) | Msg::ClipImage(_) | Msg::ClipFiles(_) => {
+                if let Err(e) = self.p.set_clipboard(&m) {
+                    self.errors.push(format!("clipboard: {e}"));
+                }
+                vec![]
+            }
+            Msg::TextInput(text) => {
+                if let Err(e) = self.p.inject_text(&text) {
+                    self.errors.push(format!("text-input: {e}"));
+                }
+                vec![]
+            }
+            Msg::DropFiles { x, y, paths } => {
+                if let Err(e) = self.p.drop_files(x, y, &paths) {
+                    self.errors.push(format!("drop-files: {e}"));
+                }
                 vec![]
             }
             Msg::Display { .. }

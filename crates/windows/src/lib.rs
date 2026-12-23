@@ -5,6 +5,8 @@
 //! mapping ([`input`]), the frame rate's line ([`fps`]), the sound stream ([`sound`]).
 pub mod borderless;
 pub mod chrome;
+pub mod clipboard;
+pub mod drop;
 pub mod fps;
 pub mod input;
 pub mod link;

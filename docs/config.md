@@ -44,12 +44,19 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `display.mode` | string | `desktop`, `borderless`, `windows` | `desktop` | — (`BERINGIA_DISPLAY_MODE` wins, for a test) | `beringia desktop` starts the window in this mode ([usage](usage/display.md#borderless-windows)) |
 | `display.menubar` | string | `shown`, `hidden` | `shown` | — (`BERINGIA_DISPLAY_MENUBAR` wins) | the windows-only mode: whether macOS's menu bar is a window of its own (the menus opened from it are shown either way) |
 | `display.redock` | string | `full`, `explicit` | `full` | — (`BERINGIA_DISPLAY_REDOCK` wins) | Hybrid (`borderless`) mode re-dock policy: `full` requires the detached window's entire bounds inside the macOS desktop window (with drop-zone preview); `explicit` requires holding `Alt` on drop (live hot-switched) |
-| `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default (not yet applied) |
-| `sound.input` | string | device name or `""` | `""` | — | Windows input device for macOS's microphone; `""`: Windows' default (not yet applied) |
+| `display.gpu` | string | `auto`, `software`, or `vendor:device` hex (e.g. `10de:28a0`) | `auto` | — | Selects the host Vulkan GPU adapter for `beringia-gpud` (`beringia gpus`) or forces software rendering |
+| `sound.output` | string | device name or `""` | `""` | — | Windows output device for macOS's sound; `""`: Windows' default |
+| `sound.input` | string | device name or `""` | `""` | — | Windows input device for macOS's microphone; `""`: Windows' default |
 | `sound.mic_on_demand` | bool | `true`, `false` | `true` | — | Open the microphone only while macOS records |
 | `input.win_as_cmd` | bool | `true`, `false` | `true` | — | The Windows keys are Command in the desktop window; `false`: they stay Windows' |
 | `input.natural_scroll` | bool | `true`, `false` | `true` | — | `false` reverses the wheel in the desktop window (macOS keeps natural scrolling on) |
 | `input.scroll_speed` | string | `slow`, `medium`, `fast` | `medium` | — | The wheel in the desktop window: ×0.5, ×1, ×2 (the pointer is absolute: its speed is Windows') |
+| `input.ime_passthrough` | bool | `true`, `false` | `true` | — | Inject composed Windows CJK IME / Unicode text into macOS without switching guest input source |
+| `network.host_dns` | bool | `true`, `false` | `true` | `BERINGIA_HOST_DNS` (`1`/`0`) | Forward Windows/WSL `/etc/resolv.conf` upstream DNS servers into macOS `dnsmasq` |
+| `share.clipboard` | bool | `true`, `false` | `true` | — | Bidirectional text and PNG image clipboard synchronization between Windows and macOS |
+| `share.clipboard_files` | bool | `true`, `false` | `true` | — | Zero-copy clipboard file path sync over `BeringiaFS` (`/Volumes/<Drive>/...`) |
+| `guest.trim` | bool | `true`, `false` | `true` | — | Run versioned idempotent `beringia-trim` in macOS (disables Spotlight on mounted drives and heavy idle daemons) |
+| `guest.sync_timezone` | bool | `true`, `false` | `true` | — | Sync macOS `/etc/localtime` to the host system IANA timezone at boot |
 | `startup.autostart` | bool | `true`, `false` | `false` | — | Start macOS at Windows sign-in (beringia-ui.exe registers it) |
 | `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or sleeps (sleep: not available yet) |
 | `disk.auto_snapshots` | bool | `true`, `false` | `true` | — | beringia-ui.exe takes a snapshot of the system disk at the first start of a day (and before an update) and keeps the newest seven automatic ones (`crates/app/src/snapshots.rs`) |

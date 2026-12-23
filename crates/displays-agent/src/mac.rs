@@ -84,6 +84,8 @@ extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative: u32) -> Ref;
     fn CGRectMakeWithDictionaryRepresentation(d: Ref, r: *mut CGRect) -> bool;
     fn CGEventCreateMouseEvent(source: Ref, t: u32, p: CGPoint, button: u32) -> Ref;
+    fn CGEventCreateKeyboardEvent(source: Ref, virtual_key: u16, key_down: bool) -> Ref;
+    fn CGEventSetFlags(event: Ref, flags: u64);
     fn CGEventPost(tap: u32, e: Ref);
     fn CGEventCreateScrollWheelEvent(source: Ref, units: u32, count: u32, wheel1: i32, ...) -> Ref;
 }
@@ -213,6 +215,8 @@ pub struct Mac {
     max: (u32, u32),
     /// Saved original `com.apple.dock autohide` value when Coherence mode auto-enables Dock auto-hide.
     dock_saved: Option<bool>,
+    /// Last observed `NSPasteboard.generalPasteboard.changeCount` (used to detect external copies without echoing).
+    pb_change_count: isize,
 }
 
 impl Mac {
@@ -685,6 +689,214 @@ impl Platform for Mac {
         }
         Err(last_err)
     }
+
+    fn poll_clipboard(&mut self) -> Option<beringia_displays::proto::Msg> {
+        use beringia_displays::proto::Msg;
+        unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return None;
+            }
+            let count: isize = msg_send![pb, changeCount];
+            if count == self.pb_change_count {
+                return None;
+            }
+            self.pb_change_count = count;
+
+            // 1. File URLs (zero-copy BeringiaFS paths when under /Volumes/<Drive>/...)
+            let file_type = CfStr::new("public.file-url");
+            let items: *mut AnyObject = msg_send![pb, pasteboardItems];
+            if !items.is_null() {
+                let n: usize = msg_send![items, count];
+                let mut paths = Vec::new();
+                for i in 0..n {
+                    let item: *mut AnyObject = msg_send![items, objectAtIndex: i];
+                    let url_str: *mut AnyObject = msg_send![item, stringForType: file_type.0];
+                    if !url_str.is_null() {
+                        let url: *mut AnyObject = msg_send![class!(NSURL), URLWithString: url_str];
+                        if !url.is_null() {
+                            let path_ns: *mut AnyObject = msg_send![url, path];
+                            if !path_ns.is_null() {
+                                let p = string(path_ns.cast());
+                                if !p.is_empty() {
+                                    paths.push(p);
+                                }
+                            }
+                        }
+                    }
+                }
+                if !paths.is_empty() {
+                    return Some(Msg::ClipFiles(paths));
+                }
+            }
+
+            // 2. PNG image (capped at 12 MiB raw to keep line protocol responsive)
+            let png_type = CfStr::new("public.png");
+            let png_data: *mut AnyObject = msg_send![pb, dataForType: png_type.0];
+            if !png_data.is_null() {
+                let len: usize = msg_send![png_data, length];
+                if len > 0 && len <= 12 * 1024 * 1024 {
+                    let b64_ns: *mut AnyObject = msg_send![png_data, base64EncodedStringWithOptions: 0usize];
+                    if !b64_ns.is_null() {
+                        let b64 = string(b64_ns.cast());
+                        if !b64.is_empty() {
+                            return Some(Msg::ClipImage(b64));
+                        }
+                    }
+                }
+            }
+
+            // 3. UTF-8 plain text (capped at 4 MiB)
+            let str_type = CfStr::new("public.utf8-plain-text");
+            let text_ns: *mut AnyObject = msg_send![pb, stringForType: str_type.0];
+            if !text_ns.is_null() {
+                let text = string(text_ns.cast());
+                if !text.is_empty() && text.len() <= 4 * 1024 * 1024 {
+                    return Some(Msg::ClipText(text));
+                }
+            }
+        }
+        None
+    }
+
+    fn set_clipboard(&mut self, msg: &beringia_displays::proto::Msg) -> Result<(), String> {
+        use beringia_displays::proto::Msg;
+        unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return Err("NSPasteboard.generalPasteboard is nil".into());
+            }
+            match msg {
+                Msg::ClipText(text) => {
+                    let _: isize = msg_send![pb, clearContents];
+                    let val = CfStr::new(text);
+                    let kind = CfStr::new("public.utf8-plain-text");
+                    let _: bool = msg_send![pb, setString: val.0, forType: kind.0];
+                }
+                Msg::ClipImage(b64) => {
+                    let b64_cf = CfStr::new(b64);
+                    let data: *mut AnyObject = msg_send![class!(NSData), alloc];
+                    let data: *mut AnyObject = msg_send![data, initWithBase64EncodedString: b64_cf.0, options: 0usize];
+                    if data.is_null() {
+                        return Err("invalid base64 PNG clipboard image".into());
+                    }
+                    let _: isize = msg_send![pb, clearContents];
+                    let kind = CfStr::new("public.png");
+                    let _: bool = msg_send![pb, setData: data, forType: kind.0];
+                    objc2::ffi::objc_release(data.cast());
+                }
+                Msg::ClipFiles(paths) => {
+                    let arr: *mut AnyObject = msg_send![class!(NSMutableArray), arrayWithCapacity: paths.len()];
+                    for p in paths {
+                        let p_cf = CfStr::new(p);
+                        let url: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: p_cf.0];
+                        if !url.is_null() {
+                            let _: () = msg_send![arr, addObject: url];
+                        }
+                    }
+                    let _: isize = msg_send![pb, clearContents];
+                    let _: bool = msg_send![pb, writeObjects: arr];
+                }
+                _ => return Ok(()),
+            }
+            // Record our own write so poll_clipboard does not echo it back to Windows.
+            self.pb_change_count = msg_send![pb, changeCount];
+        }
+        Ok(())
+    }
+
+    fn inject_text(&mut self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        // Zero-TCC CJK/Emoji IME injection: save current pasteboard text, stage UTF-8 text, post Cmd+V, wait for the
+        // focused macOS app to consume NSPasteboard, then restore the previous pasteboard without echoing to Windows.
+        unsafe {
+            let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+            if pb.is_null() {
+                return Err("NSPasteboard unavailable".into());
+            }
+            let kind = CfStr::new("public.utf8-plain-text");
+            let prev_ns: *mut AnyObject = msg_send![pb, stringForType: kind.0];
+            let prev = if prev_ns.is_null() {
+                None
+            } else {
+                Some(string(prev_ns.cast()))
+            };
+            let _: isize = msg_send![pb, clearContents];
+            let val = CfStr::new(text);
+            let _: bool = msg_send![pb, setString: val.0, forType: kind.0];
+            self.pb_change_count = msg_send![pb, changeCount];
+
+            // Virtual key 9 = 'v' on US ANSI layout; kCGEventFlagMaskCommand = 1 << 20
+            const KEY_V: u16 = 9;
+            const CMD_MASK: u64 = 1 << 20;
+            let down = Owned(CGEventCreateKeyboardEvent(std::ptr::null(), KEY_V, true));
+            let up = Owned(CGEventCreateKeyboardEvent(std::ptr::null(), KEY_V, false));
+            if !down.0.is_null() && !up.0.is_null() {
+                CGEventSetFlags(down.0, CMD_MASK);
+                CGEventSetFlags(up.0, CMD_MASK);
+                CGEventPost(HID_TAP, down.0);
+                CGEventPost(HID_TAP, up.0);
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            if let Some(prev_text) = prev {
+                let _: isize = msg_send![pb, clearContents];
+                let prev_cf = CfStr::new(&prev_text);
+                let _: bool = msg_send![pb, setString: prev_cf.0, forType: kind.0];
+                self.pb_change_count = msg_send![pb, changeCount];
+            }
+        }
+        Ok(())
+    }
+
+    fn drop_files(&mut self, x: f64, y: f64, paths: &[String]) -> Result<(), String> {
+        use std::process::Command;
+        if paths.is_empty() {
+            return Ok(());
+        }
+        // Hit-test the frontmost layer-0 window at global point (x, y).
+        let target = self
+            .windows()
+            .into_iter()
+            .find(|w| w.layer == 0 && w.alpha > 0.0 && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h);
+        let owner = target.as_ref().map(|w| w.owner.as_str()).unwrap_or("Finder");
+
+        if owner.eq_ignore_ascii_case("Finder") || target.is_none() {
+            // Query front Finder window's POSIX folder path (falling back to ~/Desktop).
+            let dest = Command::new("/usr/bin/osascript")
+                .args([
+                    "-e",
+                    "tell application \"Finder\" to POSIX path of (target of front window as alias)",
+                ])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir())
+                .unwrap_or_else(|| {
+                    std::env::var("HOME")
+                        .map(|h| format!("{h}/Desktop"))
+                        .unwrap_or_else(|_| "/tmp".into())
+                });
+            for src in paths {
+                let _ = Command::new("/bin/cp").args(["-R", src, &dest]).status();
+            }
+            return Ok(());
+        }
+
+        // Non-Finder app under drop point: open the BeringiaFS paths directly in that app.
+        let mut cmd = Command::new("/usr/bin/open");
+        cmd.args(["-a", owner]);
+        for p in paths {
+            cmd.arg(p);
+        }
+        let st = cmd.status().map_err(|e| format!("open -a {owner}: {e}"))?;
+        if !st.success() {
+            return Err(format!("open -a {owner} exited {st}"));
+        }
+        Ok(())
+    }
 }
 
 fn register_custom_mode_in_kext(w: u32, h: u32) -> Result<(), String> {
@@ -816,12 +1028,21 @@ pub fn run() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    let pb_change_count: isize = unsafe {
+        let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
+        if pb.is_null() {
+            0
+        } else {
+            msg_send![pb, changeCount]
+        }
+    };
     let mut agent = Agent::new(Mac {
         d1,
         d1_size: None,
         vd: std::ptr::null_mut(),
         max: (0, 0),
         dock_saved: None,
+        pb_change_count,
     });
     server::run(&mut srv, &mut agent, &STOP, Duration::from_millis(100), pump, |l| {
         println!("beringia-displays-agent: {l}")

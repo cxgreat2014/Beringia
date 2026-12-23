@@ -70,6 +70,9 @@ struct Options {
     mode: Mode,
     menubar: bool,
     redock: RedockPolicy,
+    clipboard: bool,
+    clipboard_files: bool,
+    ime_passthrough: bool,
     agent_cli: String,
     agent_user: String,
     agent_instance: u32,
@@ -104,6 +107,9 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         mode: Mode::Desktop,
         menubar: true,
         redock: RedockPolicy::FullBounds,
+        clipboard: true,
+        clipboard_files: true,
+        ime_passthrough: true,
         agent_cli: "beringia".into(),
         agent_user: String::new(),
         agent_instance: 0,
@@ -123,6 +129,9 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--seconds" => o.seconds = num(val()?)?,
             "--title" => o.title = Some(val()?),
             "--no-sound" => o.no_sound = true,
+            "--no-clipboard" => o.clipboard = false,
+            "--no-clipboard-files" => o.clipboard_files = false,
+            "--no-ime" => o.ime_passthrough = false,
             "--control-tcp" => o.control_tcp = Some(val()?),
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
@@ -361,6 +370,11 @@ struct Side {
     pair_used: u64,
     /// which list each frame of display 2 is cut with
     pairing: Pairing,
+    /// Bidirectional Windows <-> macOS clipboard bridge (v0.4.0).
+    clipboard: crate::clipboard::Bridge,
+    last_clip_poll: Instant,
+    /// Forward non-ASCII IME `WM_CHAR` commits via zero-TCC text injection (v0.4.0).
+    ime_passthrough: bool,
 }
 
 /// From the first drawing into display 2's canvas (the frame's time) back to the read of the windows that frame shows
@@ -750,8 +764,25 @@ impl Side {
                     println!("beringia-windows: displays agent: gone");
                     self.gone();
                 }
+                Msg::ClipText(_) | Msg::ClipImage(_) | Msg::ClipFiles(_) => {
+                    self.clipboard.apply(&m);
+                }
                 other => eprintln!("beringia-windows: displays agent: unexpected {other:?}"),
             }
+        }
+    }
+
+    /// Poll the Windows clipboard every 250 ms and push external changes to macOS (v0.4.0).
+    fn poll_clipboard(&mut self, view_only: bool) {
+        if view_only || !self.clipboard.enabled || !self.link.as_ref().is_some_and(|l| l.alive()) {
+            return;
+        }
+        if self.last_clip_poll.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        self.last_clip_poll = Instant::now();
+        if let Some(m) = self.clipboard.poll() {
+            self.send(&m);
         }
     }
 
@@ -1093,6 +1124,9 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         pair_logged: 0,
         pair_used: 0,
         pairing: Pairing::new(pair.2, PAIR_WAIT),
+        clipboard: crate::clipboard::Bridge::new(o.clipboard, o.clipboard_files),
+        last_clip_poll: Instant::now(),
+        ime_passthrough: o.ime_passthrough,
     };
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it
@@ -1136,7 +1170,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             }
         }
         for e in events::take() {
-            if let (true, Ev::Poke { hwnd, kind, x, y }) = (side.agent_ready(), e) {
+            if let (true, &Ev::Poke { hwnd, kind, x, y }) = (side.agent_ready(), &e) {
                 // poke's pointer (a test's, taken even with --view-only) goes the mouse's way in these modes
                 let b = match kind {
                     1 => inp.held.button(1, true),
@@ -1172,7 +1206,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             }
             // the focus going from one of our windows to another (the desktop window, display 2's) is not lost: the
             // buttons held stay held
-            if let (true, Ev::Focus { hwnd, on: false }) = (side.on(), e) {
+            if let (true, &Ev::Focus { hwnd, on: false }) = (side.on(), &e) {
                 // SAFETY: the window in the foreground now
                 let next = unsafe { GetForegroundWindow() };
                 let ours = |h: HWND| h == desktop.hwnd || side.ours(h);
@@ -1234,6 +1268,27 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     println!("beringia-windows: live redock policy -> {policy:?}");
                     side.pointer.set_policy(policy);
                     side.dropzone.set(None);
+                }
+                Ev::Char { text, .. } => {
+                    if !inp.off && side.ime_passthrough && side.link.as_ref().is_some_and(|l| l.alive()) {
+                        side.send(&Msg::TextInput(text));
+                    }
+                }
+                Ev::DropFiles { hwnd, x, y, paths } => {
+                    if !inp.off && side.link.as_ref().is_some_and(|l| l.alive()) {
+                        let (mx, my) = if hwnd == desktop.hwnd {
+                            let (cw, ch) = client(desktop.hwnd);
+                            let (gw, gh) = desktop.guest.unwrap_or((1280, 800));
+                            let cy = (y - events::bar_of(desktop.hwnd)).max(0);
+                            crate::drop::desktop_client_to_mac(x, cy, cw, ch, gw, gh)
+                        } else if let Some(g) = side.geom {
+                            let (sx, sy) = screen_point(hwnd, x, y);
+                            beringia_displays::layout::win_to_d2(&g.inputs, &g.arr, sx, sy)
+                        } else {
+                            (100.0, 100.0)
+                        };
+                        side.send(&Msg::DropFiles { x: mx, y: my, paths });
+                    }
                 }
                 _ => {
                     for (s, r) in inp.event(&e, &desktop, &mut surfaces) {
@@ -1324,6 +1379,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         side.take();
         side.layout(&desktop);
         side.flush_resize(&desktop, inp.off);
+        side.poll_clipboard(inp.off);
         side.poll_dock_edge(inp.off);
         side.figures(desktop.meter.frames);
         if let Some(l) = crate::fps::minimized_line(&mut was_minimized, desktop.minimized()) {

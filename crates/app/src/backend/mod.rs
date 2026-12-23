@@ -38,6 +38,15 @@ pub struct Figures {
     pub pressure: Option<String>,
 }
 
+/// A host Vulkan GPU adapter reported by `beringia gpus --json` (v0.4.0).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct GpuOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
@@ -144,6 +153,15 @@ pub enum Event {
     /// `beringia doctor --json`: the checks before a start
     Doctor {
         checks: Vec<wsl::Check>,
+    },
+    /// available host Vulkan GPU adapters (`beringia gpus --json`, v0.4.0)
+    Gpus {
+        list: Vec<GpuOption>,
+    },
+    /// result of exporting a redacted diagnostic bundle (`beringia diagnostics export`, v0.4.0)
+    DiagnosticsExport {
+        ok: bool,
+        detail: String,
     },
     LastRun {
         ran_s: u64,

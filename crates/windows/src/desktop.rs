@@ -94,6 +94,7 @@ impl Desktop {
             )
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
             let _ = SetPropW(h, INSTANCE_PROP, Some(HANDLE((n as usize + 1) as *mut _)));
+            crate::drop::enable(h);
             // the title bar, and the frame worked out again now that the window has it (WM_NCCALCSIZE)
             let bar = CreateWindowExW(
                 WINDOW_EX_STYLE(0),

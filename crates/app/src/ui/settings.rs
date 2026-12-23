@@ -78,6 +78,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let mut copy = before.clone();
     let outputs = app.model.audio_outputs.clone();
     let inputs = app.model.audio_inputs.clone();
+    let gpus = app.model.gpus.clone();
+    let diag_status = app.model.diagnostics_status.clone();
+    let mut want_export_diag = false;
 
     let total_w = ui.available_width();
     let rail_w = 192.0_f32.min(total_w * 0.28);
@@ -176,6 +179,26 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                         r.switch(s.dev_mode, &mut st.dev_mode);
                     });
                 });
+                if let Some(c) = copy.as_mut() {
+                    form::list(ui, p, |l| {
+                        l.row(s.guest_trim, Some(s.guest_trim_hint), |r: &mut Row| {
+                            r.switch(s.guest_trim, &mut c.guest_trim);
+                        });
+                        l.row(s.sync_timezone, Some(s.sync_timezone_hint), |r: &mut Row| {
+                            r.switch(s.sync_timezone, &mut c.sync_timezone);
+                        });
+                        let diag_hint = match &diag_status {
+                            Some((true, path)) => path.as_str(),
+                            Some((false, err)) => err.as_str(),
+                            None => s.diagnostics_export_hint,
+                        };
+                        l.row(s.diagnostics_export, Some(diag_hint), |r: &mut Row| {
+                            if r.plain(s.export_btn, true) {
+                                want_export_diag = true;
+                            }
+                        });
+                    });
+                }
             }
             other => {
                 let Some(c) = copy.as_mut() else {
@@ -184,7 +207,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 };
                 match other {
                     SettingsCat::Hardware => hardware_rows(ui, p, s, c),
-                    SettingsCat::Display => display_rows(ui, p, s, c),
+                    SettingsCat::Display => display_rows(ui, p, s, c, &gpus),
                     SettingsCat::Share => share_rows(ui, p, s, c),
                     SettingsCat::Sound => sound_rows(ui, p, s, c, &outputs, &inputs),
                     SettingsCat::Input => input_rows(ui, p, s, c),
@@ -201,6 +224,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         Sense::hover(),
     );
 
+    if want_export_diag {
+        app.act(Action::ExportDiagnostics);
+    }
     if let (Some(before), Some(mut copy)) = (before, copy) {
         // other than is reserved: the sheet asks, and the slider stays until then
         if copy.carve_gb > 0 && copy.memory_gb != copy.carve_gb && copy.memory_gb != before.memory_gb {
@@ -296,8 +322,28 @@ fn hardware_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
     );
 }
 
-fn display_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+fn display_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config, gpus: &[crate::backend::GpuOption]) {
     form::list(ui, p, |l| {
+        l.row(s.gpu_select, Some(s.gpu_hint), |r: &mut Row| {
+            let mut ids: Vec<String> = vec!["auto".into()];
+            let mut labels: Vec<String> = vec![s.gpu_auto.into()];
+            for g in gpus {
+                if g.id != "auto" && !ids.contains(&g.id) {
+                    ids.push(g.id.clone());
+                    labels.push(format!("{} ({})", g.name, g.id));
+                }
+            }
+            ids.push("software".into());
+            labels.push(s.gpu_software.into());
+            if !ids.contains(&c.gpu) {
+                ids.push(c.gpu.clone());
+                labels.push(c.gpu.clone());
+            }
+            let sel = ids.iter().position(|x| x == &c.gpu).unwrap_or(0);
+            if let Some(i) = r.popup(s.gpu_select, &labels, sel) {
+                c.gpu = ids[i].clone();
+            }
+        });
         l.row(s.resolution, None, |r: &mut Row| {
             let mut res: Vec<(u32, u32)> = RESOLUTIONS.to_vec();
             if !res.contains(&(c.width, c.height)) {
@@ -351,6 +397,15 @@ fn share_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
     form::list(ui, p, |l| {
         l.row(s.share_enable, Some(s.share_hint), |r: &mut Row| {
             r.switch(s.share_enable, &mut c.share_drives);
+        });
+        l.row(s.clipboard_sync, Some(s.clipboard_sync_hint), |r: &mut Row| {
+            r.switch(s.clipboard_sync, &mut c.clipboard);
+        });
+        l.row(s.clipboard_files, Some(s.clipboard_files_hint), |r: &mut Row| {
+            r.switch(s.clipboard_files, &mut c.clipboard_files);
+        });
+        l.row(s.host_dns, Some(s.host_dns_hint), |r: &mut Row| {
+            r.switch(s.host_dns, &mut c.host_dns);
         });
     });
 }
@@ -409,6 +464,9 @@ fn input_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
             if r.slider(s.scroll_speed, &mut v, 3, names[sel]) {
                 c.scroll_speed = keys[(v * 2.0).round() as usize].into();
             }
+        });
+        l.row(s.ime_passthrough, Some(s.ime_passthrough_hint), |r: &mut Row| {
+            r.switch(s.ime_passthrough, &mut c.ime_passthrough);
         });
         l.row(s.autostart, None, |r: &mut Row| {
             r.switch(s.autostart, &mut c.autostart);

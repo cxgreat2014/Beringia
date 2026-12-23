@@ -119,6 +119,9 @@ impl Pieces {
             )
         }
         .map_err(|e| format!("CreateWindowExW: {e}"))?;
+        if self.display == 2 {
+            crate::drop::enable(hwnd);
+        }
         // SAFETY: the window just made
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         Ok(hwnd)

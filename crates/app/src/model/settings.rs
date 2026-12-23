@@ -28,6 +28,9 @@ pub struct Config {
     /// display.redock: "full" (default: whole detached window inside desktop) or "explicit" (Alt + drop)
     #[serde(default = "redock_full")]
     pub redock: String,
+    /// display.gpu: "auto", "software", or "vendor:device" hex pair (v0.4.0)
+    #[serde(default = "gpu_auto")]
+    pub gpu: String,
     #[serde(default)]
     pub audio_out: Option<String>,
     #[serde(default)]
@@ -37,12 +40,30 @@ pub struct Config {
     pub natural_scroll: bool,
     /// the wheel in the desktop window: "slow", "medium" or "fast" (×0.5, ×1, ×2; questions.md Q-G4a)
     pub scroll_speed: String,
+    /// Host Windows CJK IME text injection (`input.ime_passthrough`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub ime_passthrough: bool,
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
     /// Native BeringiaFS all-drives mount (`share.drives`; /Volumes/C, /Volumes/D... per ADR 0010 & 0020)
     #[serde(default = "default_true")]
     pub share_drives: bool,
+    /// Bidirectional Windows and macOS clipboard sync (`share.clipboard`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub clipboard: bool,
+    /// Zero-copy BeringiaFS clipboard file sync (`share.clipboard_files`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub clipboard_files: bool,
+    /// Forward Windows host DNS into macOS (`network.host_dns`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub host_dns: bool,
+    /// Versioned idempotent background service trimming (`guest.trim`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub guest_trim: bool,
+    /// Sync Windows host IANA timezone to macOS (`guest.sync_timezone`, v0.4.0)
+    #[serde(default = "default_true")]
+    pub sync_timezone: bool,
     /// changes that take effect at the next start (a demo script's; the model counts its own, Model::pending_restart)
     #[serde(default)]
     pub pending_restart: u32,
@@ -57,6 +78,10 @@ fn desktop_mode() -> String {
 
 fn redock_full() -> String {
     "full".into()
+}
+
+fn gpu_auto() -> String {
+    "auto".into()
 }
 
 /// The low carve below 4 GiB that memory.low_gib takes first (docs/config.md: 1–3, default 3).
@@ -93,15 +118,22 @@ impl Config {
             refresh_options: vec![60, 120, 144],
             mode: st(&v["display"]["mode"], "desktop"),
             redock: st(&v["display"]["redock"], "full"),
+            gpu: st(&v["display"]["gpu"], "auto"),
             audio_out: opt(&v["sound"]["output"]),
             audio_in: opt(&v["sound"]["input"]),
             mic_on_demand: b(&v["sound"]["mic_on_demand"], true),
             win_as_cmd: b(&v["input"]["win_as_cmd"], true),
             natural_scroll: b(&v["input"]["natural_scroll"], true),
             scroll_speed: st(&v["input"]["scroll_speed"], "medium"),
+            ime_passthrough: b(&v["input"]["ime_passthrough"], true),
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
             share_drives: v["share"]["drives"].as_bool().unwrap_or(true),
+            clipboard: b(&v["share"]["clipboard"], true),
+            clipboard_files: b(&v["share"]["clipboard_files"], true),
+            host_dns: b(&v["network"]["host_dns"], true),
+            guest_trim: b(&v["guest"]["trim"], true),
+            sync_timezone: b(&v["guest"]["sync_timezone"], true),
             pending_restart: 0,
             carve_gb: carve,
         })
@@ -127,6 +159,7 @@ impl Config {
         put(self.refresh != new.refresh, "display.refresh", new.refresh.to_string());
         put(self.mode != new.mode, "display.mode", new.mode.clone());
         put(self.redock != new.redock, "display.redock", new.redock.clone());
+        put(self.gpu != new.gpu, "display.gpu", new.gpu.clone());
         put(
             self.audio_out != new.audio_out,
             "sound.output",
@@ -158,6 +191,11 @@ impl Config {
             new.scroll_speed.clone(),
         );
         put(
+            self.ime_passthrough != new.ime_passthrough,
+            "input.ime_passthrough",
+            new.ime_passthrough.to_string(),
+        );
+        put(
             self.autostart != new.autostart,
             "startup.autostart",
             new.autostart.to_string(),
@@ -172,12 +210,37 @@ impl Config {
             "share.drives",
             new.share_drives.to_string(),
         );
+        put(
+            self.clipboard != new.clipboard,
+            "share.clipboard",
+            new.clipboard.to_string(),
+        );
+        put(
+            self.clipboard_files != new.clipboard_files,
+            "share.clipboard_files",
+            new.clipboard_files.to_string(),
+        );
+        put(
+            self.host_dns != new.host_dns,
+            "network.host_dns",
+            new.host_dns.to_string(),
+        );
+        put(
+            self.guest_trim != new.guest_trim,
+            "guest.trim",
+            new.guest_trim.to_string(),
+        );
+        put(
+            self.sync_timezone != new.sync_timezone,
+            "guest.sync_timezone",
+            new.sync_timezone.to_string(),
+        );
         out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     }
 
     /// The desktop window's flags for these settings (crates/windows/src/app.rs `options`).
     pub fn desktop_args(&self) -> Vec<String> {
-        [
+        let mut out: Vec<String> = [
             "--win-key",
             if self.win_as_cmd { "command" } else { "windows" },
             "--scroll",
@@ -197,7 +260,17 @@ impl Config {
                 .iter()
                 .flat_map(|d| ["--sound-output".to_string(), d.clone()]),
         )
-        .collect()
+        .collect();
+        if !self.clipboard {
+            out.push("--no-clipboard".into());
+        }
+        if !self.clipboard_files {
+            out.push("--no-clipboard-files".into());
+        }
+        if !self.ime_passthrough {
+            out.push("--no-ime".into());
+        }
+        out
     }
 
     /// How many of the settings a running macOS booted with differ from these: they wait for the next start.
@@ -209,7 +282,11 @@ impl Config {
             (self.width, self.height) != (booted.width, booted.height),
             self.scale != booted.scale,
             self.refresh != booted.refresh,
+            self.gpu != booted.gpu,
             self.share_drives != booted.share_drives,
+            self.host_dns != booted.host_dns,
+            self.guest_trim != booted.guest_trim,
+            self.sync_timezone != booted.sync_timezone,
         ]
         .iter()
         .filter(|x| **x)

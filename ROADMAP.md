@@ -52,12 +52,22 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
   4. **Hybrid → Coherence live-switch fix & E2E:** fixed `displays-agent` early-return when switching modes with
      unchanged `Arrangement`, ensuring Display 1 windows migrate immediately onto Display 2 and materialize as
      Windows windows; covered by unit tests and real-Windows integration tests.
+- **`v0.4.0` daily-driver interop & storage fix (implemented):**
+  1. **Storage panel auto-installed disk fix:** `WSL_DISK_PROBE` in `crates/app/src/backend/wsl.rs` probes both
+     `$BERINGIA_WORK` and the runtime user's `beringia-work/system/macos.img` so the Storage panel accurately displays
+     size/usage even when `wsl.exe` runs as `root`.
+  2. **Bidirectional clipboard & zero-copy file sync:** `Msg::ClipText`, `Msg::ClipImage`, and `Msg::ClipFiles`
+     between Windows (`crates/windows/src/clipboard.rs` with `GetClipboardSequenceNumber` loop guard) and macOS
+     (`NSPasteboard` in `crates/displays-agent/src/mac.rs` with `changeCount` guard), translating Windows paths to
+     `/Volumes/<Drive>/...` over `BeringiaFS`.
+  3. **Zero-TCC Windows CJK IME injection & Windows→macOS drag-and-drop:** non-ASCII `WM_CHAR` (including UTF-16
+     surrogates) injected via `NSPasteboard` + `CGEvent` `Cmd+V` with pasteboard restore; `DragAcceptFiles` /
+     `WM_DROPFILES` coordinate-mapped into macOS Finder or target app windows.
+  4. **Guest trim, host DNS, timezone sync, multi-GPU & diagnostics:** versioned idempotent `beringia-trim`
+     (`--trim`), host IANA timezone sync (`--tz`), `network.host_dns` upstream forwarding in `dnsmasq`, `beringia gpus`
+     + `display.gpu` adapter selection (`MESA_VK_DEVICE_SELECT`), and `beringia diagnostics export` redacted ZIP
+     bundles, all wired into Settings UI + i18n + rebuilt `NotoSansSC` font subsets.
 - **Upcoming release roadmap (towards `v1.0.0` GA):**
-  - **`v0.4.0` (Daily-driver interop & storage fix):** fix Storage panel failing to display auto-installed macOS system
-    disk information; bidirectional clipboard (text/image + zero-copy `BeringiaFS` file paste); zero-TCC Windows CJK
-    IME text injection; Windows→macOS coordinate drag-and-drop; versioned `beringia-trim` background service trimming;
-    multi-GPU selection (`beringia gpus`); host DNS proxy / timezone sync & one-click diagnostic bundle export; core
-    unit-test baseline.
   - **`v0.5.0` (App-level subsystem, multi-kernel fallback & full E2E):** Windows Start Menu `.app` shortcut sync
     (`.icns`→`.ico`), zero-copy `.dmg`/`.pkg` one-click install & Control Panel Apps view; multi-WSL2-kernel generic
     fallback (KABI compat + prebuilt matrix + auto-build fallback); full E2E automated test suite + clean uninstall →

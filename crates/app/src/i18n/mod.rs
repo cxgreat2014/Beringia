@@ -391,6 +391,26 @@ pub struct Strings {
     pub install_hero_title: &'static str,
     pub install_hero_sub: &'static str,
     pub install_running_sub: &'static str,
+    // v0.4.0 daily-driver interop & diagnostics settings
+    pub gpu_select: &'static str,
+    pub gpu_auto: &'static str,
+    pub gpu_software: &'static str,
+    pub gpu_hint: &'static str,
+    pub clipboard_sync: &'static str,
+    pub clipboard_sync_hint: &'static str,
+    pub clipboard_files: &'static str,
+    pub clipboard_files_hint: &'static str,
+    pub host_dns: &'static str,
+    pub host_dns_hint: &'static str,
+    pub ime_passthrough: &'static str,
+    pub ime_passthrough_hint: &'static str,
+    pub guest_trim: &'static str,
+    pub guest_trim_hint: &'static str,
+    pub sync_timezone: &'static str,
+    pub sync_timezone_hint: &'static str,
+    pub diagnostics_export: &'static str,
+    pub diagnostics_export_hint: &'static str,
+    pub export_btn: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

@@ -549,6 +549,11 @@ pub fn parse_doctor(text: &str) -> Result<Vec<Check>, String> {
     serde_json::from_str(text.trim()).map_err(|e| e.to_string())
 }
 
+/// Parse `beringia gpus --json` into host GPU adapter options (v0.4.0).
+pub fn parse_gpus(text: &str) -> Vec<super::GpuOption> {
+    serde_json::from_str(text.trim()).unwrap_or_default()
+}
+
 pub struct WslBackend {
     cmd: WslCommand,
     tx: Sender<Event>,
@@ -677,6 +682,9 @@ impl WslBackend {
                     if let Some(checks) = c.output(&["doctor", "--json"]).and_then(|o| parse_doctor(&o).ok()) {
                         let _ = t.send(Event::Doctor { checks });
                     }
+                    if let Some(out) = c.output(&["gpus", "--json"]) {
+                        let _ = t.send(Event::Gpus { list: parse_gpus(&out) });
+                    }
                     // BERINGIA_DEV_QUEUE (beringia-ui.exe's own environment) wins over the config key
                     queue = std::env::var("BERINGIA_DEV_QUEUE")
                         .ok()
@@ -794,6 +802,23 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
     }
 }
 
+/// Probe shell snippet locating the auto-installed macOS system disk inside WSL across both the current user's
+/// `$HOME` and the runtime distro's `/home/beringia` account (fixing Storage panel showing empty when `wsl.exe` runs
+/// as `root`, v0.4.0).
+pub const WSL_DISK_PROBE: &str = r#"for f in "${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img" "$HOME/beringia-work/system/macos.img" /home/beringia/beringia-work/system/macos.img /home/*/beringia-work/system/macos.img; do [ -f "$f" ] && stat -c '%s %b %n' "$f" 2>/dev/null && exit 0; done; exit 1"#;
+
+/// Parse `stat -c '%s %b %n'` output into `(path, logical_size_bytes, physical_used_bytes)`.
+pub fn parse_wsl_disk_stat(out: &str) -> Option<(String, u64, u64)> {
+    let mut parts = out.trim().splitn(3, ' ');
+    let sz = parts.next()?.parse::<u64>().ok()?;
+    let blk = parts.next()?.parse::<u64>().ok()?;
+    let path = parts.next()?.trim();
+    if path.is_empty() {
+        return None;
+    }
+    Some((path.to_string(), sz, blk.saturating_mul(512)))
+}
+
 /// The system disk and its drive, every 10 s: the VHDX named by the config (disk.vhdx, read again each minute), its
 /// kind and sizes, the drive's free space and how much the file grew in the last hour (the low-space warning).
 #[cfg(windows)]
@@ -864,25 +889,34 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
             if t.send(ev).is_err() {
                 return;
             }
-        } else if let Some(out) = output_of(c.program(
-            "sh",
-            &[
-                "-c",
-                "f=\"${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img\"; [ -f \"$f\" ] && stat -c '%s %b %n' \"$f\" 2>/dev/null",
-            ],
-        )) {
-            let mut parts = out.trim().splitn(3, ' ');
-            if let (Some(sz), Some(blk), Some(img_path)) = (
-                parts.next().and_then(|s| s.parse::<u64>().ok()),
-                parts.next().and_then(|s| s.parse::<u64>().ok()),
-                parts.next(),
-            ) {
+        } else if let Some(out) = output_of(c.program("sh", &["-c", WSL_DISK_PROBE])) {
+            if let Some((img_path, sz, used)) = parse_wsl_disk_stat(&out) {
+                let now = Instant::now();
+                grown.push_back((now, used));
+                while grown
+                    .front()
+                    .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(3600))
+                {
+                    grown.pop_front();
+                }
+                if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                    let local_p = std::path::PathBuf::from(&local);
+                    if let Ok(l) = crate::disk::location(&local_p) {
+                        let first = grown.front().map(|g| g.1).unwrap_or(used);
+                        let drive = local_p.to_string_lossy().chars().take(2).collect::<String>();
+                        let _ = t.send(Event::HostDisk {
+                            drive,
+                            free_bytes: l.free,
+                            growth_last_hour: used.saturating_sub(first),
+                        });
+                    }
+                }
                 if t.send(Event::Disk {
                     path: format!("{img_path} (WSL)"),
                     present: true,
                     sparse: true,
                     size_bytes: sz,
-                    used_bytes: blk.saturating_mul(512),
+                    used_bytes: used,
                 })
                 .is_err()
                 {
@@ -1753,6 +1787,49 @@ impl Backend for WslBackend {
                     // what beringia keeps, read back: a refused value shows as it was
                     if let Some(e) = read_config(&c) {
                         let _ = t.send(e);
+                    }
+                });
+            }
+            Action::ExportDiagnostics => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    #[cfg(windows)]
+                    let win_dest: Option<std::path::PathBuf> = std::env::var_os("USERPROFILE").map(|u| {
+                        std::path::PathBuf::from(u)
+                            .join("Desktop")
+                            .join(format!("beringia-diag-{}.zip", local_id()))
+                    });
+                    #[cfg(not(windows))]
+                    let win_dest: Option<std::path::PathBuf> = None;
+
+                    let wsl_out = win_dest.as_ref().and_then(|p| wsl_path(&p.to_string_lossy()));
+                    let out = match wsl_out.as_deref() {
+                        Some(p) => c.output(&["diagnostics", "export", p]),
+                        None => c.output(&["diagnostics", "export"]),
+                    };
+                    match out {
+                        Some(path) => {
+                            let shown = win_dest
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| path.trim().to_string());
+                            #[cfg(windows)]
+                            if let Some(p) = &win_dest {
+                                let _ = Command::new("explorer.exe")
+                                    .arg(format!("/select,{}", p.display()))
+                                    .spawn();
+                            }
+                            let _ = t.send(Event::DiagnosticsExport {
+                                ok: true,
+                                detail: shown,
+                            });
+                        }
+                        None => {
+                            let _ = t.send(Event::DiagnosticsExport {
+                                ok: false,
+                                detail: "beringia diagnostics export failed".into(),
+                            });
+                        }
                     }
                 });
             }

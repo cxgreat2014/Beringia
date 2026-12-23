@@ -612,7 +612,18 @@ impl Side {
                     &log,
                     &format!("beringia-gpud -i {inst} on Linux CPUs {others} (hosted: {hosted})"),
                 );
-                let mut c = who.command(&others, &gpud, &[("XM2V_STATS", "1")]);
+                let gpu_sel =
+                    beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus())
+                        .ok()
+                        .and_then(|c| c.get("display.gpu").ok().map(|v| v.to_string()))
+                        .unwrap_or_default();
+                let mut extra_env: Vec<(&str, &str)> = vec![("XM2V_STATS", "1")];
+                if !gpu_sel.is_empty() && gpu_sel != "auto" && gpu_sel != "software" && gpu_sel.contains(':') {
+                    extra_env.push(("MESA_VK_DEVICE_SELECT", gpu_sel.as_str()));
+                    extra_env.push(("VK_LOADER_DEVICE_SELECT", gpu_sel.as_str()));
+                    note(&log, &format!("beringia-gpud: selecting GPU {gpu_sel}"));
+                }
+                let mut c = who.command(&others, &gpud, &extra_env);
                 c.args(["-i", &inst.to_string(), "/usr/lib/x86_64-linux-gnu/libvulkan.so.1"]);
                 c.arg(dzn.join("dzn_icd.json")).arg(dzn.join("cache/m2v"));
                 if let Ok(ch) = c.stdin(Stdio::null()).stdout(log_to(&log)).stderr(log_to(&log)).spawn() {

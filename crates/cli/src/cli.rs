@@ -140,6 +140,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// List available Vulkan/D3D12 GPUs on the WSL2 host (`beringia gpus [--json]`, v0.4.0)
+    #[cfg(unix)]
+    Gpus {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export a redacted diagnostic bundle (.zip) for issue triage (`beringia diagnostics export [OUT]`, v0.4.0)
+    #[cfg(unix)]
+    Diagnostics {
+        #[command(subcommand)]
+        command: DiagnosticsCommand,
+    },
     /// The instance's state and run
     #[cfg(unix)]
     Status {
@@ -1056,10 +1068,26 @@ enum PatchCommand {
         /// Comma-separated Windows drive names to mount via BeringiaFS (e.g. C,D,E)
         #[arg(long)]
         drives: Option<String>,
+        /// Enable versioned idempotent background daemon trimming (`beringia-trim`, v0.4.0)
+        #[arg(long)]
+        trim: bool,
+        /// Sync macOS timezone to the given IANA timezone name (e.g. Asia/Shanghai, v0.4.0)
+        #[arg(long)]
+        tz: Option<String>,
         /// cargo xtask macos guest-agent's beringia-agent
         program: PathBuf,
         /// The mounted volume
         mount: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+#[cfg(unix)]
+enum DiagnosticsCommand {
+    /// Export redacted config, system/GPU info, and recent logs to a `.zip` file
+    Export {
+        /// Output zip path (default: `$BERINGIA_WORK/beringia-diag-YYYYMMDD-HHMMSS.zip`)
+        out: Option<PathBuf>,
     },
 }
 
@@ -1279,6 +1307,34 @@ pub fn main() -> ExitCode {
                 .map(|c| ExitCode::from(c as u8))
                 .map_err(|e| (1, e))
         }
+        #[cfg(unix)]
+        Command::Gpus { json } => with_env(|env, _| {
+            let dzn_icd = PathBuf::from(env.get("BERINGIA_WORK").unwrap_or("")).join("gpu/dzn/dzn_icd.json");
+            let gpus = crate::diagnostics::list_gpus(dzn_icd.is_file().then_some(dzn_icd.as_path()));
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&gpus).unwrap_or_else(|_| "[]".into())
+                );
+            } else if gpus.is_empty() {
+                println!("no hardware GPUs found (software fallback)");
+            } else {
+                for g in &gpus {
+                    println!("{}  [{}]  {}  ({})", g.id, g.kind, g.name, g.driver);
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }),
+        #[cfg(unix)]
+        Command::Diagnostics { command } => match command {
+            DiagnosticsCommand::Export { out } => with_env(|env, _| {
+                let work = PathBuf::from(env.get("BERINGIA_WORK").unwrap_or("/tmp"));
+                let cfg = beringia_core::env::config_path();
+                let path = crate::diagnostics::export_bundle(&work, &cfg, out.as_deref())?;
+                println!("{}", path.display());
+                Ok(ExitCode::SUCCESS)
+            }),
+        },
         #[cfg(unix)]
         Command::Doctor { json, config } => Ok(ExitCode::from(
             host_check::doctor::cmd_doctor(config.as_deref(), json) as u8
@@ -1846,6 +1902,8 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
         PatchCommand::GuestAgent {
             user,
             drives,
+            trim,
+            tz,
             program,
             mount,
         } => {
@@ -1865,7 +1923,16 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
                 .collect();
-            patch::guest_agent(&program, &mount, &session_user, &drive_list, patch::ROOT, account)?
+            patch::guest_agent(
+                &program,
+                &mount,
+                &session_user,
+                &drive_list,
+                trim,
+                tz.as_deref(),
+                patch::ROOT,
+                account,
+            )?
         }
     };
     println!("{said}");

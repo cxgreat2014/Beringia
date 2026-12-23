@@ -159,6 +159,7 @@ pub fn image_patch_with_fs(
 
 /// Build the image-patch command line using the unified `beringia-agent` (`BeringiaAgent.app`, v0.3.0 / 6.2) when
 /// present, falling back to legacy per-binary patches (`chan-daemon`, `fs-mount`, `displays-agent`) otherwise.
+#[allow(dead_code, clippy::too_many_arguments)]
 pub fn image_patch_unified(
     bundle: &str,
     sound: &str,
@@ -167,6 +168,33 @@ pub fn image_patch_unified(
     agent: &str,
     share_conf: Option<&str>,
     fs_mount: Option<(&str, &[String])>,
+) -> String {
+    image_patch_unified_ext(
+        bundle,
+        sound,
+        unified_agent,
+        chand,
+        agent,
+        share_conf,
+        fs_mount,
+        false,
+        None,
+    )
+}
+
+/// Extended unified image-patch builder supporting `v0.4.0` guest background trim (`--trim`) and host IANA timezone
+/// sync (`--tz <IANA>`).
+#[allow(clippy::too_many_arguments)]
+pub fn image_patch_unified_ext(
+    bundle: &str,
+    sound: &str,
+    unified_agent: Option<&str>,
+    chand: &str,
+    agent: &str,
+    share_conf: Option<&str>,
+    fs_mount: Option<(&str, &[String])>,
+    trim: bool,
+    tz: Option<&str>,
 ) -> String {
     let Some(ua) = unified_agent.filter(|s| !s.is_empty()) else {
         return image_patch_with_fs(bundle, sound, chand, agent, share_conf, fs_mount);
@@ -189,9 +217,14 @@ pub fn image_patch_unified(
         .filter(|(_, d)| !d.is_empty())
         .map(|(_, d)| format!(" --drives {}", d.join(",")))
         .unwrap_or_default();
+    let trim_flag = if trim { " --trim" } else { "" };
+    let tz_flag = tz
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b)))
+        .map(|s| format!(" --tz {s}"))
+        .unwrap_or_default();
     // Note: `beringia experiment --image-patch` appends the mount path to the final command, so omit `"$MNT"` here.
     parts.push(format!(
-        "\"$BERINGIA_CLI\" image patch guest-agent{drives_flag} \"{ua}\""
+        "\"$BERINGIA_CLI\" image patch guest-agent{drives_flag}{trim_flag}{tz_flag} \"{ua}\""
     ));
     parts.join(" && ")
 }
@@ -282,6 +315,51 @@ pub fn redock_window_options(redock: &str) -> Vec<String> {
     vec!["--redock".into(), val.into()]
 }
 
+/// Read `v0.4.0` interop flags (`share.clipboard`, `share.clipboard_files`, `input.ime_passthrough`) from config.
+fn interop_settings() -> (bool, bool, bool) {
+    let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
+    let flag = |key: &str| {
+        c.as_ref()
+            .and_then(|c| c.get(key).ok())
+            .is_none_or(|v| matches!(v, beringia_core::config::Value::Bool(true)))
+    };
+    (
+        flag("share.clipboard"),
+        flag("share.clipboard_files"),
+        flag("input.ime_passthrough"),
+    )
+}
+
+/// Extra window flags for v0.4.0 clipboard and IME interop toggles.
+pub fn interop_window_options(clipboard: bool, clipboard_files: bool, ime: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if !clipboard {
+        out.push("--no-clipboard".into());
+    }
+    if !clipboard_files {
+        out.push("--no-clipboard-files".into());
+    }
+    if !ime {
+        out.push("--no-ime".into());
+    }
+    out
+}
+
+/// Read `guest.trim`, `guest.sync_timezone`, and `display.gpu` from user config.
+fn guest_and_gpu_settings() -> (bool, bool, String) {
+    let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
+    let flag = |key: &str| {
+        c.as_ref()
+            .and_then(|c| c.get(key).ok())
+            .is_none_or(|v| matches!(v, beringia_core::config::Value::Bool(true)))
+    };
+    let gpu = c
+        .as_ref()
+        .and_then(|c| c.get("display.gpu").ok().map(|v| v.to_string()))
+        .unwrap_or_else(|| "auto".into());
+    (flag("guest.trim"), flag("guest.sync_timezone"), gpu)
+}
+
 /// The window's options from the configuration (display.mode, display.menubar): always passes the agent connection
 /// arguments even in `desktop` mode so the user can live-switch to `borderless` or `windows` without rebooting macOS.
 pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli: &str, instance: u32) -> Vec<String> {
@@ -310,12 +388,14 @@ pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli:
 pub fn window_args(env: &Env) -> Result<i32, String> {
     let (mode, menubar, redock) = display_mode();
     let (sound_out, sound_in) = sound_devices();
+    let (clip, clip_files, ime) = interop_settings();
     let (_, _, owner) = owner(env);
     let bi: u32 = num(env, "bi", 0);
     let distro = machine::wsl_distro(&Sys::from_env());
     let mut args = window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi);
     args.extend(redock_window_options(&redock));
     args.extend(sound_window_options(&sound_out, &sound_in));
+    args.extend(interop_window_options(clip, clip_files, ime));
     for a in args {
         println!("{a}");
     }
@@ -507,8 +587,14 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         return Err("a run is going: end it first (beringia desktop --stop, or beringia stop --run)".into());
     }
     let display_paths = display::Paths::of(env);
+    let (_, _, gpu_cfg) = guest_and_gpu_settings();
+    let configured_path = if gpu_cfg.eq_ignore_ascii_case("software") {
+        "software"
+    } else {
+        var(env, "BERINGIA_DISPLAY_PATH")
+    };
     let display_path = resolve_display_path(
-        var(env, "BERINGIA_DISPLAY_PATH"),
+        configured_path,
         Path::new("/dev/dxg").exists(),
         display_paths.dzn.join("dzn_icd.json").exists(),
         display_paths.gpud.is_file(),
@@ -684,9 +770,15 @@ fn go(
     } else if share_drives_enabled() && !fs_drives.is_empty() {
         log(&format!("BeringiaFS skipped (missing {} or {})", fsmount_bin, fsd_bin));
     }
+    let (guest_trim, sync_tz, _) = guest_and_gpu_settings();
+    let host_tz = if sync_tz {
+        crate::diagnostics::detect_host_timezone()
+    } else {
+        None
+    };
     exp.args([
         "--image-patch",
-        &image_patch_unified(
+        &image_patch_unified_ext(
             bundle,
             sound,
             has_unified.then_some(unified_agent.as_str()),
@@ -694,6 +786,8 @@ fn go(
             agent,
             share_conf.as_deref(),
             use_bfs.then_some((fsmount_bin.as_str(), fs_drives.as_slice())),
+            guest_trim,
+            host_tz.as_deref(),
         ),
     ]);
     log(&format!(
@@ -703,6 +797,7 @@ fn go(
     ));
     let (mode, menubar, redock) = display_mode();
     let (sound_out, sound_in) = sound_devices();
+    let (clip, clip_files, ime) = interop_settings();
     let mut options = window_options(
         &mode,
         &menubar,
@@ -713,6 +808,7 @@ fn go(
     );
     options.extend(redock_window_options(&redock));
     options.extend(sound_window_options(&sound_out, &sound_in));
+    options.extend(interop_window_options(clip, clip_files, ime));
     run.side = Some(if software {
         Side::start_software(env, &log_dir, "desktop")?
     } else {
@@ -1379,6 +1475,27 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
         assert!(
             !patch.ends_with(r#""$MNT""#),
             "experiment --image-patch appends the mount path to the final command: {patch}"
+        );
+    }
+
+    #[test]
+    fn unified_image_patch_ext_wires_trim_and_timezone() {
+        let patch = image_patch_unified_ext(
+            "/b/XnuCpuMetal.bundle",
+            "/s/BeringiaAudio.driver",
+            Some("/a/beringia-agent"),
+            "/c/beringia-chand",
+            "/d/beringia-displays-agent",
+            None,
+            None,
+            true,
+            Some("Asia/Shanghai"),
+        );
+        assert!(patch.contains(r#"image patch guest-agent --trim --tz Asia/Shanghai "/a/beringia-agent""#));
+        assert!(interop_window_options(true, true, true).is_empty());
+        assert_eq!(
+            interop_window_options(false, false, false),
+            ["--no-clipboard", "--no-clipboard-files", "--no-ime"]
         );
     }
 }

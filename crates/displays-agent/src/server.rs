@@ -247,6 +247,7 @@ pub fn run<P: Platform>(
     mut log: impl FnMut(&str),
 ) {
     let mut pace = Pace::new(every, Instant::now());
+    let mut last_clip = Instant::now();
     while !stop.load(Ordering::SeqCst) {
         pump(pace.pump(Instant::now()));
         srv.step(agent, &mut log);
@@ -260,6 +261,12 @@ pub fn run<P: Platform>(
                 srv.broadcast(m);
             }
             pace.polled(now, changed);
+        }
+        if !srv.clients.is_empty() && now.duration_since(last_clip) >= Duration::from_millis(250) {
+            last_clip = now;
+            if let Some(cm) = agent.p.poll_clipboard() {
+                srv.broadcast(&cm);
+            }
         }
     }
     srv.broadcast(&Msg::Gone);

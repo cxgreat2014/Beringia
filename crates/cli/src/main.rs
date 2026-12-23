@@ -16,6 +16,8 @@ mod debug;
 #[cfg(unix)]
 mod desktop;
 #[cfg(unix)]
+mod diagnostics;
+#[cfg(unix)]
 mod host_check;
 #[cfg(unix)]
 mod input;

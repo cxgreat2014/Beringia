@@ -102,6 +102,8 @@ pub enum Action {
     Uninstall {
         dir: String,
     },
+    /// export a redacted diagnostic bundle zip (`beringia diagnostics export`, v0.4.0)
+    ExportDiagnostics,
 }
 
 impl Action {
@@ -131,6 +133,7 @@ impl Action {
             Action::InstallMacosUpdate { .. } => "install_macos_update",
             Action::Install { .. } => "install",
             Action::Uninstall { .. } => "uninstall",
+            Action::ExportDiagnostics => "export_diagnostics",
         }
     }
 }
@@ -166,6 +169,10 @@ pub struct Model {
     pub audio_outputs: Vec<String>,
     /// Windows' active capture (microphone) devices
     pub audio_inputs: Vec<String>,
+    /// Available host Vulkan GPU adapters (`beringia gpus --json`, v0.4.0)
+    pub gpus: Vec<crate::backend::GpuOption>,
+    /// Status message from the last diagnostic bundle export (v0.4.0)
+    pub diagnostics_status: Option<(bool, String)>,
     /// the configuration the running macOS started with (the first one seen while it ran)
     pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
@@ -345,6 +352,8 @@ impl Model {
                 free,
             } => self.disk_usage = Some([system, apps, docs, other, free]),
             Event::Doctor { checks } => self.doctor = checks,
+            Event::Gpus { list } => self.gpus = list,
+            Event::DiagnosticsExport { ok, detail } => self.diagnostics_status = Some((ok, detail)),
             Event::Preview(t) => {
                 self.preview = Some(t);
                 self.preview_gen += 1;
@@ -488,6 +497,11 @@ impl Model {
                 }
             }
             Action::Configure(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+            }
+            Action::ExportDiagnostics => {
                 if !self.wsl_up {
                     return Err(Blocked::WslDown);
                 }

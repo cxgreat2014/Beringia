@@ -16,7 +16,24 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] | --gui [--no-nosaver] | --ctl | --apply-mode W H)";
+const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] [--trim] [--tz IANA] | --gui [--no-nosaver] | --ctl | --apply-mode W H)";
+
+/// Current `beringia-trim` profile version (bumped whenever the trimmed daemon list changes).
+#[cfg(target_os = "macos")]
+const TRIM_VERSION: &str = "1";
+
+/// Non-essential background daemons safely disabled in `beringia-trim` mode (apps' dependencies such as
+/// accountsd, cloudd, quicklook, talagent, coreaudiod, and WindowServer are explicitly preserved).
+#[cfg(target_os = "macos")]
+const TRIM_SYSTEM_DAEMONS: &[&str] = &[
+    "com.apple.photoanalysisd",
+    "com.apple.mediaanalysisd",
+    "com.apple.suggestd",
+    "com.apple.parsec-fbf",
+    "com.apple.gamed",
+    "com.apple.diagnosticd",
+    "com.apple.analyticsd",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 enum Mode {
@@ -24,6 +41,8 @@ enum Mode {
         user: String,
         drives: Vec<String>,
         awake: bool,
+        trim: bool,
+        tz: Option<String>,
     },
     Gui {
         nosaver: bool,
@@ -75,6 +94,8 @@ fn parse_args<I: Iterator<Item = String>>(mut args: I) -> Result<Mode, String> {
             let mut user = "root".to_string();
             let mut drives = Vec::new();
             let mut awake = true;
+            let mut trim = false;
+            let mut tz = None;
             while let Some(a) = args.next() {
                 match a.as_str() {
                     "-u" | "--user" => {
@@ -87,10 +108,23 @@ fn parse_args<I: Iterator<Item = String>>(mut args: I) -> Result<Mode, String> {
                         }
                     }
                     "--no-awake" => awake = false,
+                    "--trim" => trim = true,
+                    "--tz" => {
+                        let z = args.next().ok_or("--tz requires an IANA timezone")?;
+                        if !z.is_empty() && !z.contains("..") && !z.starts_with('/') {
+                            tz = Some(z);
+                        }
+                    }
                     other => return Err(format!("unknown --daemon option: {other}")),
                 }
             }
-            Ok(Mode::Daemon { user, drives, awake })
+            Ok(Mode::Daemon {
+                user,
+                drives,
+                awake,
+                trim,
+                tz,
+            })
         }
         other => Err(format!("unknown mode {other:?}\n{USAGE}")),
     }
@@ -119,9 +153,62 @@ fn apply_nosaver_once() {
         .status();
 }
 
-fn run_daemon(user: String, drives: Vec<String>, awake: bool) -> ExitCode {
+fn apply_trim_once(drives: &[String]) {
+    #[cfg(target_os = "macos")]
+    {
+        const STAMP: &str = "/Library/Application Support/Beringia/trim-version";
+        // Exclude mounted Windows BeringiaFS drives from Spotlight indexing.
+        for d in drives {
+            let marker = format!("/Volumes/{d}/.metadata_never_index");
+            if std::path::Path::new(&format!("/Volumes/{d}")).is_dir() && !std::path::Path::new(&marker).exists() {
+                let _ = std::fs::write(&marker, b"");
+            }
+        }
+        if std::fs::read_to_string(STAMP).ok().as_deref().map(str::trim) == Some(TRIM_VERSION) {
+            return;
+        }
+        for label in TRIM_SYSTEM_DAEMONS {
+            let target = format!("system/{label}");
+            let _ = Command::new("/bin/launchctl").args(["disable", &target]).status();
+            let _ = Command::new("/bin/launchctl").args(["bootout", &target]).status();
+        }
+        let _ = std::fs::create_dir_all("/Library/Application Support/Beringia");
+        let _ = std::fs::write(STAMP, format!("{TRIM_VERSION}\n"));
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = drives;
+}
+
+fn apply_timezone_once(tz: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let zone_path = format!("/var/db/timezone/zoneinfo/{tz}");
+        if std::path::Path::new(&zone_path).is_file() {
+            let cur = std::fs::read_link("/etc/localtime").ok();
+            if cur.as_deref() != Some(std::path::Path::new(&zone_path)) {
+                let _ = std::fs::remove_file("/etc/localtime");
+                let _ = std::os::unix::fs::symlink(&zone_path, "/etc/localtime");
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = tz;
+}
+
+fn run_daemon(user: String, drives: Vec<String>, awake: bool, trim: bool, tz: Option<String>) -> ExitCode {
     if awake {
         std::thread::spawn(apply_awake_once);
+    }
+    if let Some(z) = tz {
+        std::thread::spawn(move || apply_timezone_once(&z));
+    }
+    if trim {
+        let d = drives.clone();
+        std::thread::spawn(move || {
+            // Give BeringiaFS mount thread a moment so /Volumes/<Drive> exists before dropping .metadata_never_index.
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            apply_trim_once(&d);
+        });
     }
     let mount_stop = Arc::new(AtomicI32::new(0));
     let mount_thread = if !drives.is_empty() {
@@ -200,7 +287,13 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Ok(Mode::Daemon { user, drives, awake }) => run_daemon(user, drives, awake),
+        Ok(Mode::Daemon {
+            user,
+            drives,
+            awake,
+            trim,
+            tz,
+        }) => run_daemon(user, drives, awake, trim, tz),
         Ok(Mode::Gui { nosaver }) => run_gui(nosaver),
         Ok(Mode::Ctl) => run_ctl(),
         Ok(Mode::ApplyDisplay { w, h }) => run_apply_mode(w, h),
@@ -222,11 +315,23 @@ mod tests {
     #[test]
     fn parses_daemon_gui_and_ctl_modes() {
         assert_eq!(
-            parse_args(s(&["--daemon", "-u", "beringia", "--drives", "C,D,E"])).unwrap(),
+            parse_args(s(&[
+                "--daemon",
+                "-u",
+                "beringia",
+                "--drives",
+                "C,D,E",
+                "--trim",
+                "--tz",
+                "Asia/Shanghai"
+            ]))
+            .unwrap(),
             Mode::Daemon {
                 user: "beringia".into(),
                 drives: vec!["C".into(), "D".into(), "E".into()],
                 awake: true,
+                trim: true,
+                tz: Some("Asia/Shanghai".into()),
             }
         );
         assert_eq!(
@@ -235,6 +340,8 @@ mod tests {
                 user: "root".into(),
                 drives: vec![],
                 awake: false,
+                trim: false,
+                tz: None,
             }
         );
         assert_eq!(parse_args(s(&["--gui"])).unwrap(), Mode::Gui { nosaver: true });

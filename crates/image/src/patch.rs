@@ -623,7 +623,7 @@ fn agent_icns_bytes() -> Vec<u8> {
     out
 }
 
-pub fn agent_daemon_plist(user: &str, drives: &[String]) -> String {
+pub fn agent_daemon_plist(user: &str, drives: &[String], trim: bool, tz: Option<&str>) -> String {
     let log = format!("/var/tmp/{AGENT_DAEMON_LABEL}.log");
     let mut args = format!(
         "\t\t<string>{AGENT_EXEC_PATH}</string>\n\t\t<string>--daemon</string>\n\t\t<string>-u</string>\n\t\t<string>{user}</string>"
@@ -633,6 +633,12 @@ pub fn agent_daemon_plist(user: &str, drives: &[String]) -> String {
             "\n\t\t<string>--drives</string>\n\t\t<string>{}</string>",
             drives.join(",")
         ));
+    }
+    if trim {
+        args.push_str("\n\t\t<string>--trim</string>");
+    }
+    if let Some(z) = tz.filter(|s| !s.is_empty() && !s.contains("..") && !s.starts_with('/')) {
+        args.push_str(&format!("\n\t\t<string>--tz</string>\n\t\t<string>{z}</string>"));
     }
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -710,11 +716,14 @@ pub fn agent_gui_plist() -> String {
 /// `guest-agent`: install the unified `beringia-agent` Mach-O inside `BeringiaAgent.app`, write its two launchd
 /// jobs (`org.beringia.agent` LaunchDaemon + `org.beringia.agent.gui` LaunchAgent), remove the 5 legacy plists,
 /// grant Accessibility in TCC when present, and enable `spans-displays` for `account`.
+#[allow(clippy::too_many_arguments)]
 pub fn guest_agent(
     program: &Path,
     mount: &Path,
     user: &str,
     drives: &[String],
+    trim: bool,
+    tz: Option<&str>,
     owner: Owner,
     account: Option<(String, Owner)>,
 ) -> Result<String, String> {
@@ -776,7 +785,7 @@ pub fn guest_agent(
     launchd_plist(
         mount,
         &format!("Library/LaunchDaemons/{AGENT_DAEMON_LABEL}.plist"),
-        &agent_daemon_plist(user, active_drives),
+        &agent_daemon_plist(user, active_drives, trim, tz),
         owner,
     )?;
     launchd_plist(
@@ -860,6 +869,8 @@ mod guest_agent_tests {
             &mnt,
             "alice",
             &["C".into(), "D".into()],
+            true,
+            Some("Asia/Shanghai"),
             me,
             Some(("alice".into(), me)),
         )
@@ -881,6 +892,8 @@ mod guest_agent_tests {
         assert!(daemon.contains("AssociatedBundleIdentifiers"));
         assert!(daemon.contains("--daemon"));
         assert!(daemon.contains("C,D"));
+        assert!(daemon.contains("--trim"));
+        assert!(daemon.contains("Asia/Shanghai"));
         let gui = fs::read_to_string(mnt.join("Library/LaunchAgents/org.beringia.agent.gui.plist")).unwrap();
         assert!(gui.contains("AssociatedBundleIdentifiers"));
         assert!(gui.contains("--gui"));
