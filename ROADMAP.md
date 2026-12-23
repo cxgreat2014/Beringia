@@ -78,10 +78,17 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
      `beringia host ensure-modules` vermagic verification and automatic header/module rebuild fallback.
   3. **Full E2E automated test suite:** end-to-end automated coverage (`crates/app/tests/v050_e2e.rs`) verifying Storage
      panel disk detection, interop settings, app subsystem & Start Menu sync, and clean uninstall → reinstall journey.
+- **`v0.6.0` Pro developer workstation (implemented):**
+  1. **Warm RAM-resident suspend/resume & detached jobs:** `BERINGIA_CTL_SUSPEND` / `BERINGIA_CTL_RESUME` ioctls and
+     `BERINGIA_STATE_SUSPENDED` in `beringia_host.ko` (`native/linux/host/{ctl,cpu}.c` + `crates/abi`) park hosted
+     CPUs to ~0% host CPU while keeping RAM warm for sub-second / ~2 s resume (`beringia suspend` / `beringia resume`,
+     `startup.idle_suspend_mins`, and live Control Panel Sleep action); plus `beringia run --detach` / `beringia jobs`
+     (`crates/cli/src/jobs.rs`) for terminal-independent background builds.
+  2. **iPhone / iPad USB passthrough:** `usbipd-win` bridge with Apple VID/PID (`05ac:*`) cross-re-enumeration tracker
+     (`crates/winhost/src/usb.rs`, `crates/cli/src/usb.rs`, `beringia usb list|attach|detach`) and Settings → USB UI.
+  3. **Multi-instance GUI & watchdog support:** `beringia-ui.exe --instance <0..63>` with per-instance locks, VAIL2
+     section/window targeting, and multi-instance `beringiad.exe` arm-marker verification across all 64 ADR 0019 slots.
 - **Upcoming release roadmap (towards `v1.0.0` GA):**
-  - **`v0.6.0` (Pro developer workstation):** idle power-saving & ~2 s warm suspend/resume (`beringia_host.ko` state
-    snapshot) + `beringia run --detach`; iPhone/iPad USB passthrough (`usbipd-win` + VID/PID re-enumeration tracking +
-    `BeringiaUSB.kext`); GUI/watchdog multi-instance support.
   - **`v0.7.0` / `v1.0.0` GA (144 fps across all 3 desktop modes & production release):** 1080p@144 fps pipeline
     across Window / Hybrid / Coherence modes; comprehensive workspace unit-test coverage gate; multi-kernel & 30-min
     full end-to-end acceptance sign-off.

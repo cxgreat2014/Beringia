@@ -152,16 +152,23 @@ fn features_not_there_say_so() {
     use beringia_app::model::WindowMode;
     let (mut m, mut b) = (Model::default(), script("start_ok.json"));
     drain(&mut m, &mut b);
+    // warm suspend (Sleep) requires a running macOS (v0.6.0)
+    assert!(matches!(m.act(Action::Sleep, &mut b), Err(Blocked::NotRunning)));
     m.act(Action::Start, &mut b).unwrap();
     drain(&mut m, &mut b);
-    // sleep is not there yet: refused with the reason, never sent
-    assert!(matches!(m.act(Action::Sleep, &mut b), Err(Blocked::NotAvailable(_))));
+    // while running, Sleep warm-suspends and Resume wakes back up
+    assert_eq!(m.act(Action::Sleep, &mut b), Ok(()));
+    assert!(m.suspended);
+    assert_eq!(m.act(Action::Resume, &mut b), Ok(()));
+    assert!(!m.suspended);
     // the window mode is the configuration's display.mode (Q-B3), written while macOS runs, for its next start
     assert_eq!(m.act(Action::SetWindowMode(WindowMode::Borderless), &mut b), Ok(()));
     assert_eq!(
         b.acted,
         vec![
             Action::Start,
+            Action::Sleep,
+            Action::Resume,
             Action::Configure(vec![("display.mode".into(), "borderless".into())])
         ]
     );

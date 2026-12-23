@@ -59,6 +59,17 @@ pub struct GuestApp {
     pub icon_path: String,
 }
 
+/// A connected Windows USB device reported by `beringia usb list --json` (v0.6.0).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct UsbDevice {
+    pub busid: String,
+    pub vid_pid: String,
+    pub description: String,
+    pub state: String,
+    #[serde(default)]
+    pub apple_mobile: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Event {
@@ -181,6 +192,15 @@ pub enum Event {
     },
     /// status message from launching, installing, or syncing macOS apps (v0.5.0)
     AppsStatus {
+        ok: bool,
+        detail: String,
+    },
+    /// connected Windows USB devices (`beringia usb list --json`, v0.6.0)
+    UsbDevices {
+        list: Vec<UsbDevice>,
+    },
+    /// status message from USB attach / detach operations (v0.6.0)
+    UsbStatus {
         ok: bool,
         detail: String,
     },

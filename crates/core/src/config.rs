@@ -176,6 +176,15 @@ const KEYS: &[Key] = &[
         Check::Choice(&["keep", "sleep"]),
         Default::Str("keep"),
     ),
+    key(
+        "startup.idle_suspend_mins",
+        Check::Int {
+            lo: 0,
+            hi: 1440,
+            multiple_of: None,
+        },
+        Default::Int(0),
+    ),
     key("network.enabled", Check::Bool, Default::Bool(true)),
     key("network.host_dns", Check::Bool, Default::Bool(true)),
     key("share.drives", Check::Bool, Default::Bool(true)),

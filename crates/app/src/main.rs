@@ -498,9 +498,20 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     }
-    // one instance: a second launch brings the first to the front and ends (plan, Review Focus 5)
+    // Multi-instance GUI support (v0.6.0): `beringia-ui.exe --instance <0..63>` runs its own control panel
+    // alongside instance 0, with per-instance single-instance mutex (`Beringia` vs `Beringia-iN`).
+    let inst = beringia_app::instance::parse_instance_arg(std::env::args().skip(1));
+    if inst > 0 {
+        std::env::set_var("BERINGIA_INSTANCE", inst.to_string());
+    }
+    let claim_id = beringia_app::instance::claim_name(inst);
+    let title = if inst == 0 {
+        "Beringia".to_string()
+    } else {
+        format!("Beringia #{inst}")
+    };
     let raise = Arc::new(AtomicBool::new(false));
-    match claim("Beringia") {
+    match claim(&claim_id) {
         Ok(Claim::Second) => return Ok(()),
         Ok(Claim::First(waiter)) => {
             let raise = raise.clone();
@@ -519,7 +530,7 @@ fn main() -> eframe::Result {
     let m = theme::metrics();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_title("Beringia")
+            .with_title(&title)
             .with_icon(Arc::new(beringia_app::icon::window()))
             .with_inner_size(m.default_size)
             .with_min_inner_size(m.min_size)
@@ -531,9 +542,10 @@ fn main() -> eframe::Result {
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
+    let title_for_run = title.clone();
     let run = |options: eframe::NativeOptions, raise: Arc<AtomicBool>| {
         eframe::run_native(
-            "Beringia",
+            &title_for_run,
             options,
             Box::new(move |cc| Ok(Box::new(Window::new(cc, raise)))),
         )

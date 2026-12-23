@@ -34,8 +34,27 @@ pub struct WslCommand {
 }
 
 impl WslCommand {
+    /// Active Beringia instance index (`0..63`, from `BERINGIA_INSTANCE` set by `beringia-ui.exe --instance N`, v0.6.0).
+    pub fn instance_id(&self) -> u32 {
+        std::env::var("BERINGIA_INSTANCE")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|&v| v < 64)
+            .unwrap_or(0)
+    }
+
     pub fn command(&self, args: &[&str]) -> Command {
-        self.program(&self.cli, args)
+        let inst = self.instance_id();
+        if inst > 0 {
+            let n = inst.to_string();
+            let mut full = Vec::with_capacity(args.len() + 2);
+            full.push("-i");
+            full.push(&n);
+            full.extend_from_slice(args);
+            self.program(&self.cli, &full)
+        } else {
+            self.program(&self.cli, args)
+        }
     }
 
     /// A program in WSL as root (on Windows `wsl.exe -u root`; elsewhere through sudo).
@@ -559,6 +578,11 @@ pub fn parse_guest_apps(text: &str) -> Vec<super::GuestApp> {
     serde_json::from_str(text.trim()).unwrap_or_default()
 }
 
+/// Parse `beringia usb list --json` into Windows USB device descriptors (v0.6.0).
+pub fn parse_usb_devices(text: &str) -> Vec<super::UsbDevice> {
+    serde_json::from_str(text.trim()).unwrap_or_default()
+}
+
 pub struct WslBackend {
     cmd: WslCommand,
     tx: Sender<Event>,
@@ -791,7 +815,11 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
             std::thread::sleep(Duration::from_secs(5));
             continue;
         };
-        match Section::open(&object_name(id, "beringia-vail2")) {
+        let sec_name = match c.instance_id() {
+            0 => "beringia-vail2".to_string(),
+            n => format!("beringia-vail2-{n}"),
+        };
+        match Section::open(&object_name(id, &sec_name)) {
             Ok(sec) => {
                 let mut last = None;
                 while !sec.view().stopped() {
@@ -1026,7 +1054,8 @@ fn focus_existing_desktop(instance: u32) -> bool {
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
     {
-        if focus_existing_desktop(0) {
+        let inst = c.instance_id();
+        if focus_existing_desktop(inst) {
             return;
         }
         let override_exe = std::env::var_os("BERINGIA_DESKTOP_EXE").map(std::path::PathBuf::from);
@@ -1060,8 +1089,9 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
                 if override_exe.is_none() || !is_legacy_windows_bin {
                     cmd.arg("--window");
                 }
+                let inst_s = inst.to_string();
                 if cmd
-                    .args(["--instance", "0", "--vm", &vm])
+                    .args(["--instance", &inst_s, "--vm", &vm])
                     .args(&prefs)
                     .args(&mode)
                     .spawn()
@@ -1789,10 +1819,10 @@ impl Backend for WslBackend {
                             });
                         } else if k == "display.mode" {
                             #[cfg(windows)]
-                            notify_window_mode(0, v);
+                            notify_window_mode(c.instance_id(), v);
                         } else if k == "display.redock" {
                             #[cfg(windows)]
-                            notify_window_redock(0, v);
+                            notify_window_redock(c.instance_id(), v);
                         }
                     }
                     // what beringia keeps, read back: a refused value shows as it was
@@ -1940,6 +1970,110 @@ impl Backend for WslBackend {
                                 detail: "Start Menu shortcut sync runs on Windows".into(),
                             }),
                         );
+                    }
+                });
+            }
+            Action::Sleep => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["suspend", "--json"]) {
+                    Some(_) => {
+                        let _ = t.send(Event::Status {
+                            state: "suspended".into(),
+                            run_id: String::new(),
+                        });
+                    }
+                    None => {
+                        let _ = t.send(Event::Log {
+                            lines: vec!["beringia: warm suspend failed".into()],
+                        });
+                    }
+                });
+            }
+            Action::Resume => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["resume", "--json"]) {
+                    Some(_) => {
+                        let _ = t.send(Event::Status {
+                            state: "running".into(),
+                            run_id: String::new(),
+                        });
+                    }
+                    None => {
+                        let _ = t.send(Event::Log {
+                            lines: vec!["beringia: warm resume failed".into()],
+                        });
+                    }
+                });
+            }
+            Action::RefreshUsb => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["usb", "list", "--json"]) {
+                    Some(raw) => {
+                        let list = parse_usb_devices(&raw);
+                        let n = list.len();
+                        let _ = t.send(Event::UsbDevices { list });
+                        let _ = t.send(Event::UsbStatus {
+                            ok: true,
+                            detail: format!("Detected {n} USB device(s)"),
+                        });
+                    }
+                    None => {
+                        let _ = t.send(Event::UsbStatus {
+                            ok: false,
+                            detail: "usbipd.exe unavailable (install usbipd-win)".into(),
+                        });
+                    }
+                });
+            }
+            Action::AttachUsb(busid) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || {
+                    let mut args: Vec<&str> = vec!["usb", "attach", &busid, "--auto-attach"];
+                    let distro = c.distro.clone();
+                    if let Some(d) = distro.as_deref() {
+                        args.push("--distro");
+                        args.push(d);
+                    }
+                    match c.output(&args) {
+                        Some(msg) => {
+                            let _ = t.send(Event::UsbStatus {
+                                ok: true,
+                                detail: msg.trim().to_string(),
+                            });
+                            if let Some(raw) = c.output(&["usb", "list", "--json"]) {
+                                let _ = t.send(Event::UsbDevices {
+                                    list: parse_usb_devices(&raw),
+                                });
+                            }
+                        }
+                        None => {
+                            let _ = t.send(Event::UsbStatus {
+                                ok: false,
+                                detail: format!("Failed to attach USB {busid} (check usbipd bind)"),
+                            });
+                        }
+                    }
+                });
+            }
+            Action::DetachUsb(busid) => {
+                let (c, t) = (self.cmd.clone(), self.tx.clone());
+                std::thread::spawn(move || match c.output(&["usb", "detach", &busid]) {
+                    Some(msg) => {
+                        let _ = t.send(Event::UsbStatus {
+                            ok: true,
+                            detail: msg.trim().to_string(),
+                        });
+                        if let Some(raw) = c.output(&["usb", "list", "--json"]) {
+                            let _ = t.send(Event::UsbDevices {
+                                list: parse_usb_devices(&raw),
+                            });
+                        }
+                    }
+                    None => {
+                        let _ = t.send(Event::UsbStatus {
+                            ok: false,
+                            detail: format!("Failed to detach USB {busid}"),
+                        });
                     }
                 });
             }

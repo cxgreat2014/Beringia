@@ -422,6 +422,15 @@ pub struct Strings {
     pub apps_start_first_hint: &'static str,
     pub apps_empty: &'static str,
     pub apps_empty_hint: &'static str,
+    // v0.6.0 Pro developer workstation (idle suspend + USB passthrough)
+    pub idle_suspend: &'static str,
+    pub idle_suspend_hint: &'static str,
+    pub idle_suspend_off: &'static str,
+    pub usb_section: &'static str,
+    pub usb_attach: &'static str,
+    pub usb_detach: &'static str,
+    pub usb_empty: &'static str,
+    pub usb_empty_hint: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

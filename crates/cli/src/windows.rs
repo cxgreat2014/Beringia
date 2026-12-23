@@ -40,6 +40,9 @@ macOS management (forwarded to WSL):
   apps              Discover installed macOS .app bundles and export .ico icons
   launch <APP>      Launch a macOS application by name, bundle ID, or .app path
   install-app <P>   Zero-copy install a .dmg, .pkg, or .app into macOS via BeringiaFS
+  suspend / resume  Warm-suspend macOS to ~0% host CPU and resume in <2 s
+  run --detach --   Run a long-lived macOS command in the background (manage via `jobs`)
+  usb               Pass through Windows USB / iPhone / iPad devices via usbipd-win
   gpus              List available host Vulkan GPUs for multi-GPU selection
   diagnostics       Export a redacted diagnostic bundle (.zip) for issue triage
   doctor            Check WSL2, GPU, kernel, and runtime readiness

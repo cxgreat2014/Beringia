@@ -79,8 +79,11 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let outputs = app.model.audio_outputs.clone();
     let inputs = app.model.audio_inputs.clone();
     let gpus = app.model.gpus.clone();
+    let usb_devices = app.model.usb_devices.clone();
+    let usb_status = app.model.usb_status.clone();
     let diag_status = app.model.diagnostics_status.clone();
     let mut want_export_diag = false;
+    let mut usb_action: Option<Action> = None;
 
     let total_w = ui.available_width();
     let rail_w = 192.0_f32.min(total_w * 0.28);
@@ -208,7 +211,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 match other {
                     SettingsCat::Hardware => hardware_rows(ui, p, s, c),
                     SettingsCat::Display => display_rows(ui, p, s, c, &gpus),
-                    SettingsCat::Share => share_rows(ui, p, s, c),
+                    SettingsCat::Share => share_rows(ui, p, s, c, &usb_devices, usb_status.as_ref(), &mut usb_action),
                     SettingsCat::Sound => sound_rows(ui, p, s, c, &outputs, &inputs),
                     SettingsCat::Input => input_rows(ui, p, s, c),
                     SettingsCat::General => {}
@@ -226,6 +229,9 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
 
     if want_export_diag {
         app.act(Action::ExportDiagnostics);
+    }
+    if let Some(a) = usb_action {
+        app.act(a);
     }
     if let (Some(before), Some(mut copy)) = (before, copy) {
         // other than is reserved: the sheet asks, and the slider stays until then
@@ -393,7 +399,15 @@ fn display_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config, gpus: &[c
     });
 }
 
-fn share_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+fn share_rows(
+    ui: &mut Ui,
+    p: &Palette,
+    s: &Strings,
+    c: &mut Config,
+    usb_devices: &[crate::backend::UsbDevice],
+    usb_status: Option<&(bool, String)>,
+    usb_action: &mut Option<Action>,
+) {
     form::list(ui, p, |l| {
         l.row(s.share_enable, Some(s.share_hint), |r: &mut Row| {
             r.switch(s.share_enable, &mut c.share_drives);
@@ -407,6 +421,37 @@ fn share_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
         l.row(s.host_dns, Some(s.host_dns_hint), |r: &mut Row| {
             r.switch(s.host_dns, &mut c.host_dns);
         });
+    });
+    let usb_foot = usb_status.map(|(_, msg)| msg.as_str());
+    form::section(ui, p, s.usb_section, usb_foot, |l| {
+        if usb_devices.is_empty() {
+            l.row(s.usb_empty, Some(s.usb_empty_hint), |r: &mut Row| {
+                if r.plain(s.apps_refresh, true) {
+                    *usb_action = Some(Action::RefreshUsb);
+                }
+            });
+        } else {
+            for d in usb_devices {
+                let tag = if d.apple_mobile { " · iPhone/iPad" } else { "" };
+                let sub = format!("{} · {} ({}){tag}", d.busid, d.vid_pid, d.state);
+                let attached = d.state.eq_ignore_ascii_case("Attached");
+                let busid = d.busid.clone();
+                l.row(&d.description, Some(&sub), |r: &mut Row| {
+                    if attached {
+                        if r.plain(s.usb_detach, true) {
+                            *usb_action = Some(Action::DetachUsb(busid.clone()));
+                        }
+                    } else if r.tinted(s.usb_attach, true) {
+                        *usb_action = Some(Action::AttachUsb(busid.clone()));
+                    }
+                });
+            }
+            l.row(s.usb_section, None, |r: &mut Row| {
+                if r.plain(s.apps_refresh, true) {
+                    *usb_action = Some(Action::RefreshUsb);
+                }
+            });
+        }
     });
 }
 
@@ -475,6 +520,19 @@ fn input_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
             let opts = vec![s.on_close_sleep.to_string(), s.on_close_keep.to_string()];
             if let Some(i) = r.popup(s.on_close, &opts, if c.on_close_sleep { 0 } else { 1 }) {
                 c.on_close_sleep = i == 0;
+            }
+        });
+        l.row(s.idle_suspend, Some(s.idle_suspend_hint), |r: &mut Row| {
+            let vals = [0u32, 15, 30, 60];
+            let labels = vec![
+                s.idle_suspend_off.to_string(),
+                format!("15 {}", s.minutes),
+                format!("30 {}", s.minutes),
+                format!("60 {}", s.minutes),
+            ];
+            let sel = vals.iter().position(|&v| v == c.idle_suspend_mins).unwrap_or(0);
+            if let Some(i) = r.popup(s.idle_suspend, &labels, sel) {
+                c.idle_suspend_mins = vals[i];
             }
         });
     });

@@ -8,11 +8,12 @@ use std::path::Path;
 
 use beringia_abi::{
     beringia_ctl_create, beringia_ctl_destroy, beringia_ctl_dump, beringia_ctl_event, beringia_ctl_info,
-    beringia_ctl_list, beringia_ctl_selftest, beringia_ctl_shutdown, beringia_ctl_status, BERINGIA_ABI_VERSION,
-    BERINGIA_CPU_AUTO, BERINGIA_CTL_CREATE, BERINGIA_CTL_DESTROY, BERINGIA_CTL_DEVICE, BERINGIA_CTL_DEVICE_EVENT,
-    BERINGIA_CTL_DUMP, BERINGIA_CTL_INFO, BERINGIA_CTL_LIST, BERINGIA_CTL_SELFTEST, BERINGIA_CTL_SHUTDOWN,
-    BERINGIA_CTL_STATUS, BERINGIA_INST_AUTO, BERINGIA_MAX_INSTANCES, BERINGIA_SHUTDOWN_F_ESCALATE,
-    BERINGIA_STATE_HALTED, BERINGIA_STATE_RUNNING, BERINGIA_STATE_STARTING, BERINGIA_STATE_STOPPING,
+    beringia_ctl_list, beringia_ctl_selftest, beringia_ctl_shutdown, beringia_ctl_status, beringia_ctl_suspend,
+    BERINGIA_ABI_VERSION, BERINGIA_CPU_AUTO, BERINGIA_CTL_CREATE, BERINGIA_CTL_DESTROY, BERINGIA_CTL_DEVICE,
+    BERINGIA_CTL_DEVICE_EVENT, BERINGIA_CTL_DUMP, BERINGIA_CTL_INFO, BERINGIA_CTL_LIST, BERINGIA_CTL_RESUME,
+    BERINGIA_CTL_SELFTEST, BERINGIA_CTL_SHUTDOWN, BERINGIA_CTL_STATUS, BERINGIA_CTL_SUSPEND, BERINGIA_INST_AUTO,
+    BERINGIA_MAX_INSTANCES, BERINGIA_SHUTDOWN_F_ESCALATE, BERINGIA_STATE_HALTED, BERINGIA_STATE_RUNNING,
+    BERINGIA_STATE_STARTING, BERINGIA_STATE_STOPPING, BERINGIA_STATE_SUSPENDED,
 };
 use beringia_core::Env;
 use serde_json::json;
@@ -53,6 +54,7 @@ pub fn state_name(state: u32) -> &'static str {
         BERINGIA_STATE_RUNNING => "running",
         BERINGIA_STATE_HALTED => "halted",
         BERINGIA_STATE_STOPPING => "stopping",
+        BERINGIA_STATE_SUSPENDED => "suspended",
         _ => "unknown",
     }
 }
@@ -327,6 +329,32 @@ pub fn selftest(sys: &Sys, instances: u32, ncpus: u32, seconds: u32) -> Result<(
         flags: 0,
     };
     do_ioctl(&f, BERINGIA_CTL_SELFTEST, &mut req, "BERINGIA_CTL_SELFTEST")
+}
+
+/// Warm-suspend hosted macOS instance `id` (parks all hosted CPUs off host CPU spinning while retaining RAM, v0.6.0).
+pub fn suspend(sys: &Sys, id: u32) -> Result<(), String> {
+    if sys.is_test() {
+        fake_log(&format!("ctl suspend id={id}"));
+        let p = sys.path(format!("/sys/class/beringia/inst{id}/state"));
+        let _ = std::fs::write(&p, "suspended halt_reason=0 uptime_ns=1\n");
+        return Ok(());
+    }
+    let f = open(sys, true)?;
+    let mut req = beringia_ctl_suspend { id, flags: 0 };
+    do_ioctl(&f, BERINGIA_CTL_SUSPEND, &mut req, "BERINGIA_CTL_SUSPEND")
+}
+
+/// Instant warm-resume hosted macOS instance `id` from suspended state (v0.6.0).
+pub fn resume(sys: &Sys, id: u32) -> Result<(), String> {
+    if sys.is_test() {
+        fake_log(&format!("ctl resume id={id}"));
+        let p = sys.path(format!("/sys/class/beringia/inst{id}/state"));
+        let _ = std::fs::write(&p, "running halt_reason=0 uptime_ns=2\n");
+        return Ok(());
+    }
+    let f = open(sys, true)?;
+    let mut req = beringia_ctl_suspend { id, flags: 0 };
+    do_ioctl(&f, BERINGIA_CTL_RESUME, &mut req, "BERINGIA_CTL_RESUME")
 }
 
 fn insmod(sys: &Sys, ko: &Path, args: &[String]) -> Result<(), String> {

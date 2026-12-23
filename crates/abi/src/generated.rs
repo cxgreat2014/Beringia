@@ -88,6 +88,7 @@ pub const BERINGIA_STATE_STARTING: u32 = 1;
 pub const BERINGIA_STATE_RUNNING: u32 = 2;
 pub const BERINGIA_STATE_HALTED: u32 = 3;
 pub const BERINGIA_STATE_STOPPING: u32 = 4;
+pub const BERINGIA_STATE_SUSPENDED: u32 = 5;
 pub const BERINGIA_CREATE_F_HAVE_OSK: u32 = 1;
 pub const BERINGIA_SHUTDOWN_F_ESCALATE: u32 = 1;
 pub const beringia_call_BERINGIA_CALL_CONSOLE: beringia_call = 1;
@@ -1827,4 +1828,25 @@ const _: () = {
     [
         "Offset of field: beringia_ctl_selftest::flags",
     ][::core::mem::offset_of!(beringia_ctl_selftest, flags) - 12usize];
+};
+#[repr(C)]
+#[derive(Debug, Default, Copy, Clone)]
+pub struct beringia_ctl_suspend {
+    pub id: bctl_u32,
+    pub flags: bctl_u32,
+}
+#[allow(clippy::unnecessary_operation, clippy::identity_op)]
+const _: () = {
+    [
+        "Size of beringia_ctl_suspend",
+    ][::core::mem::size_of::<beringia_ctl_suspend>() - 8usize];
+    [
+        "Alignment of beringia_ctl_suspend",
+    ][::core::mem::align_of::<beringia_ctl_suspend>() - 4usize];
+    [
+        "Offset of field: beringia_ctl_suspend::id",
+    ][::core::mem::offset_of!(beringia_ctl_suspend, id) - 0usize];
+    [
+        "Offset of field: beringia_ctl_suspend::flags",
+    ][::core::mem::offset_of!(beringia_ctl_suspend, flags) - 4usize];
 };

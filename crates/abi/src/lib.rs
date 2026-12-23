@@ -27,3 +27,5 @@ pub const BERINGIA_CTL_DUMP: u64 = ctl_ioc(1, 0x06, core::mem::size_of::<beringi
 pub const BERINGIA_CTL_DEVICE_EVENT: u64 = ctl_ioc(1, 0x07, core::mem::size_of::<beringia_ctl_event>());
 pub const BERINGIA_CTL_DESTROY: u64 = ctl_ioc(1, 0x08, core::mem::size_of::<beringia_ctl_destroy>());
 pub const BERINGIA_CTL_SELFTEST: u64 = ctl_ioc(1, 0x09, core::mem::size_of::<beringia_ctl_selftest>());
+pub const BERINGIA_CTL_SUSPEND: u64 = ctl_ioc(1, 0x0a, core::mem::size_of::<beringia_ctl_suspend>());
+pub const BERINGIA_CTL_RESUME: u64 = ctl_ioc(1, 0x0b, core::mem::size_of::<beringia_ctl_suspend>());

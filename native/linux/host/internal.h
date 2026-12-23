@@ -8,6 +8,7 @@
 #include <linux/kref.h>
 #include <linux/miscdevice.h>
 #include <linux/types.h>
+#include <linux/wait.h>
 #include <beringia/host.h>
 
 #define BH_NAME         "beringia"
@@ -61,6 +62,8 @@ struct bh_instance {
 	char name[24];
 	struct kref ref;
 	bool live;
+	bool suspended;
+	wait_queue_head_t suspend_wq;
 	bool ephemeral;			/* selftest temporary instance: no /dev or netdev */
 	u64 created_ns;
 	void *priv;
@@ -126,6 +129,8 @@ int bh_cpu_pool_claim(struct bh_instance *inst, unsigned int ncpus, unsigned int
 		      bool prepare_aps);
 void bh_cpu_pool_release(struct bh_instance *inst);
 void bh_cpu_pool_info(unsigned int *online, unsigned int *free_cpus);
+int bh_cpu_suspend(struct bh_instance *inst);
+int bh_cpu_resume(struct bh_instance *inst);
 long bh_cpu_dispatch(int wslot, unsigned long nr, unsigned long a1, unsigned long a2);
 struct bh_instance *bh_cpu_wslot_inst(int wslot);
 int bh_cpu_wslot_guest(int wslot);

@@ -58,7 +58,8 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `guest.trim` | bool | `true`, `false` | `true` | — | Run versioned idempotent `beringia-trim` in macOS (disables Spotlight on mounted drives and heavy idle daemons) |
 | `guest.sync_timezone` | bool | `true`, `false` | `true` | — | Sync macOS `/etc/localtime` to the host system IANA timezone at boot |
 | `startup.autostart` | bool | `true`, `false` | `false` | — | Start macOS at Windows sign-in (beringia-ui.exe registers it) |
-| `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or sleeps (sleep: not available yet) |
+| `startup.on_close` | string | `keep`, `sleep` | `keep` | — | Closing the desktop window: macOS keeps running, or warm-suspends via `BERINGIA_CTL_SUSPEND` |
+| `startup.idle_suspend_mins` | int | `0`–`1440` | `0` | — | Idle auto-suspend timeout in minutes (`0` disables auto-suspend; warm RAM-resident pause with ~2 s resume) |
 | `disk.auto_snapshots` | bool | `true`, `false` | `true` | — | beringia-ui.exe takes a snapshot of the system disk at the first start of a day (and before an update) and keeps the newest seven automatic ones (`crates/app/src/snapshots.rs`) |
 | `disk.grow_pending` | bool | `true`, `false` | `false` | — | Set when beringia-ui.exe grew the disk file; the next run's macOS grows its APFS container (`diskutil apfs resizeContainer`) and beringia-ui.exe clears it |
 | `dev.queue` | string | path or `""` | `""` | — | Developer mode: optional external queue-reader executable whose JSON output `beringia-ui.exe`'s developer queue page renders |

@@ -112,6 +112,14 @@ pub enum Action {
     InstallGuestApp(String),
     /// synchronize Windows Start Menu shortcuts for installed macOS apps (`Beringia Apps`, v0.5.0)
     SyncStartMenuApps,
+    /// warm-resume a suspended macOS instance (`beringia resume --json`, v0.6.0)
+    Resume,
+    /// refresh connected Windows USB devices (`beringia usb list --json`, v0.6.0)
+    RefreshUsb,
+    /// attach a Windows USB / iPhone / iPad device into WSL2/macOS (`beringia usb attach`, v0.6.0)
+    AttachUsb(String),
+    /// detach a USB device (`beringia usb detach`, v0.6.0)
+    DetachUsb(String),
 }
 
 impl Action {
@@ -146,6 +154,10 @@ impl Action {
             Action::LaunchGuestApp(_) => "launch_guest_app",
             Action::InstallGuestApp(_) => "install_guest_app",
             Action::SyncStartMenuApps => "sync_start_menu_apps",
+            Action::Resume => "resume",
+            Action::RefreshUsb => "refresh_usb",
+            Action::AttachUsb(_) => "attach_usb",
+            Action::DetachUsb(_) => "detach_usb",
         }
     }
 }
@@ -189,6 +201,12 @@ pub struct Model {
     pub apps: Vec<crate::backend::GuestApp>,
     /// Status feedback for app launch / install / Start Menu sync (v0.5.0)
     pub apps_status: Option<(bool, String)>,
+    /// Connected Windows USB devices (`beringia usb list --json`, v0.6.0)
+    pub usb_devices: Vec<crate::backend::UsbDevice>,
+    /// Status feedback for USB attach / detach (v0.6.0)
+    pub usb_status: Option<(bool, String)>,
+    /// True when the hosted instance is warm-suspended via `BERINGIA_CTL_SUSPEND` (v0.6.0)
+    pub suspended: bool,
     /// the configuration the running macOS started with (the first one seen while it ran)
     pub booted: Option<settings::Config>,
     pub network: Option<(bool, String)>,
@@ -248,9 +266,17 @@ impl Model {
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
                 (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
                 ("running", _) => {
+                    self.suspended = false;
                     self.machine.power = Power::Running {
                         run_id,
                         responding: true,
+                    }
+                }
+                ("suspended", _) => {
+                    self.suspended = true;
+                    self.machine.power = Power::Running {
+                        run_id,
+                        responding: false,
                     }
                 }
                 ("stopping", _) => self.machine.power = Power::Stopping,
@@ -372,6 +398,8 @@ impl Model {
             Event::DiagnosticsExport { ok, detail } => self.diagnostics_status = Some((ok, detail)),
             Event::Apps { list } => self.apps = list,
             Event::AppsStatus { ok, detail } => self.apps_status = Some((ok, detail)),
+            Event::UsbDevices { list } => self.usb_devices = list,
+            Event::UsbStatus { ok, detail } => self.usb_status = Some((ok, detail)),
             Event::Preview(t) => {
                 self.preview = Some(t);
                 self.preview_gen += 1;
@@ -491,8 +519,30 @@ impl Model {
                     ),
                 };
             }
-            // sleep: a hosted macOS has none yet
-            Action::Sleep => return Err(Blocked::NotAvailable("sleep")),
+            // Warm RAM-resident suspend (`beringia suspend --json`, v0.6.0)
+            Action::Sleep => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Running { .. }) {
+                    return Err(Blocked::NotRunning);
+                }
+                self.suspended = true;
+            }
+            Action::Resume => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+                if !matches!(self.machine.power, Power::Running { .. }) {
+                    return Err(Blocked::NotRunning);
+                }
+                self.suspended = false;
+            }
+            Action::RefreshUsb | Action::AttachUsb(_) | Action::DetachUsb(_) => {
+                if !self.wsl_up {
+                    return Err(Blocked::WslDown);
+                }
+            }
             // Windows' side alone: no WSL, no macOS needed
             Action::StartDownloads | Action::PauseDownloads | Action::CheckUpdates | Action::UpdateBeringia => {}
             Action::SetAutoSnapshots(on) => {

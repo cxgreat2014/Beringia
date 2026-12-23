@@ -38,6 +38,7 @@ typedef uint64_t bctl_u64;
 #define BERINGIA_STATE_RUNNING      2u
 #define BERINGIA_STATE_HALTED       3u
 #define BERINGIA_STATE_STOPPING     4u
+#define BERINGIA_STATE_SUSPENDED    5u
 
 /* Create flags. */
 #define BERINGIA_CREATE_F_HAVE_OSK  (1u << 0)
@@ -133,6 +134,11 @@ struct beringia_ctl_selftest {
 	bctl_u32 flags;             /* reserved / spin test mode */
 };
 
+struct beringia_ctl_suspend {
+	bctl_u32 id;
+	bctl_u32 flags;             /* reserved (0 = warm RAM-resident suspend) */
+};
+
 #define BERINGIA_CTL_INFO           _IOR(BERINGIA_CTL_MAGIC, 0x01, struct beringia_ctl_info)
 #define BERINGIA_CTL_CREATE         _IOWR(BERINGIA_CTL_MAGIC, 0x02, struct beringia_ctl_create)
 #define BERINGIA_CTL_STATUS         _IOWR(BERINGIA_CTL_MAGIC, 0x03, struct beringia_ctl_status)
@@ -142,5 +148,7 @@ struct beringia_ctl_selftest {
 #define BERINGIA_CTL_DEVICE_EVENT   _IOW(BERINGIA_CTL_MAGIC, 0x07, struct beringia_ctl_event)
 #define BERINGIA_CTL_DESTROY        _IOW(BERINGIA_CTL_MAGIC, 0x08, struct beringia_ctl_destroy)
 #define BERINGIA_CTL_SELFTEST       _IOW(BERINGIA_CTL_MAGIC, 0x09, struct beringia_ctl_selftest)
+#define BERINGIA_CTL_SUSPEND        _IOW(BERINGIA_CTL_MAGIC, 0x0a, struct beringia_ctl_suspend)
+#define BERINGIA_CTL_RESUME         _IOW(BERINGIA_CTL_MAGIC, 0x0b, struct beringia_ctl_suspend)
 
 #endif /* BERINGIA_CTL_H */

@@ -6,5 +6,6 @@ pub mod install;
 pub mod restart;
 pub mod sys;
 pub mod time;
+pub mod usb;
 pub mod watchdog;
 pub mod wslconfig;

@@ -240,6 +240,7 @@ struct bh_instance *bh_inst_alloc_ephemeral(unsigned int id, const char *name)
 	if (!inst)
 		return NULL;
 	kref_init(&inst->ref);
+	init_waitqueue_head(&inst->suspend_wq);
 	inst->id = id;
 	inst->ephemeral = true;
 	inst->live = true;
@@ -316,6 +317,8 @@ static void fill_status_locked_op(struct bh_instance *inst, bool destroying, str
 	}
 	if (ops && ops->status && READ_ONCE(inst->live))
 		ops->status(inst, &state, &halt_reason, &fb_w, &fb_h);
+	if (READ_ONCE(inst->suspended) && state == BERINGIA_STATE_RUNNING)
+		state = BERINGIA_STATE_SUSPENDED;
 	st->state = state;
 	st->halt_reason = halt_reason;
 	st->fb_width = fb_w;
@@ -329,9 +332,10 @@ static const char *state_str(unsigned int s)
 	switch (s) {
 	case BERINGIA_STATE_STARTING: return "starting";
 	case BERINGIA_STATE_RUNNING:  return "running";
-	case BERINGIA_STATE_HALTED:   return "halted";
-	case BERINGIA_STATE_STOPPING: return "stopping";
-	default:                      return "unknown";
+	case BERINGIA_STATE_HALTED:    return "halted";
+	case BERINGIA_STATE_STOPPING:  return "stopping";
+	case BERINGIA_STATE_SUSPENDED: return "suspended";
+	default:                       return "unknown";
 	}
 }
 
@@ -564,6 +568,7 @@ static int ctl_create(struct beringia_ctl_create *req)
 		return -ENOMEM;
 	}
 	kref_init(&inst->ref);
+	init_waitqueue_head(&inst->suspend_wq);
 	inst->id = id;
 	inst->created_ns = ktime_get_ns();
 	snprintf(inst->name, sizeof(inst->name), "beringia%u", id);
@@ -902,6 +907,36 @@ static long ctl_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		if (req.instances > 4)
 			return -EINVAL;
 		return bh_selftest_multi(req.instances, req.ncpus, req.seconds, 20000);
+	}
+	case BERINGIA_CTL_SUSPEND:
+	case BERINGIA_CTL_RESUME: {
+		struct beringia_ctl_suspend req;
+		struct bh_instance *inst;
+		int err;
+
+		if (copy_from_user(&req, uarg, sizeof(req)))
+			return -EFAULT;
+		if (req.id >= BERINGIA_MAX_INSTANCES)
+			return -EINVAL;
+		mutex_lock(&ctl_lock);
+		inst = slots[req.id].inst;
+		if (inst && !slots[req.id].destroying)
+			bh_inst_get(inst);
+		else
+			inst = NULL;
+		mutex_unlock(&ctl_lock);
+		if (!inst)
+			return -ENOENT;
+		mutex_lock(&slots[req.id].op_lock);
+		if (!READ_ONCE(inst->live))
+			err = -ENODEV;
+		else if (cmd == BERINGIA_CTL_SUSPEND)
+			err = bh_cpu_suspend(inst);
+		else
+			err = bh_cpu_resume(inst);
+		mutex_unlock(&slots[req.id].op_lock);
+		bh_inst_put(inst);
+		return err;
 	}
 	default:
 		return -ENOTTY;

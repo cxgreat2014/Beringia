@@ -115,7 +115,46 @@ long bh_cpu_dispatch(int wslot, unsigned long nr, unsigned long a1, unsigned lon
 
 	if (nr == BH_HC_NMI)
 		return READ_ONCE(c->stop) ? BH_ABORT_VALUE : 0;
+	if (c->inst && READ_ONCE(c->inst->suspended) && !READ_ONCE(c->stop)) {
+		wait_event_interruptible(c->inst->suspend_wq,
+					 !READ_ONCE(c->inst->suspended) || READ_ONCE(c->stop));
+		if (READ_ONCE(c->stop))
+			return BH_ABORT_VALUE;
+	}
 	return c->fn(c->inst, c->guest_cpu, nr, a1, a2);
+}
+
+int bh_cpu_suspend(struct bh_instance *inst)
+{
+	int i;
+
+	if (!inst)
+		return -EINVAL;
+	if (READ_ONCE(inst->suspended))
+		return 0;
+	WRITE_ONCE(inst->suspended, true);
+	smp_wmb();
+	for (i = 0; i < (int)inst->ncpus; i++) {
+		struct bh_cpu *c = bh_inst_cpu(inst, i);
+
+		if (c && READ_ONCE(c->running))
+			bh_kick(inst, i);
+	}
+	bh_logf(inst, "instance %u suspended (warm RAM-resident pause)", inst->id);
+	return 0;
+}
+
+int bh_cpu_resume(struct bh_instance *inst)
+{
+	if (!inst)
+		return -EINVAL;
+	if (!READ_ONCE(inst->suspended))
+		return 0;
+	WRITE_ONCE(inst->suspended, false);
+	smp_wmb();
+	wake_up_all(&inst->suspend_wq);
+	bh_logf(inst, "instance %u resumed from warm suspend", inst->id);
+	return 0;
 }
 
 static int bh_cpu_thread(void *arg)
@@ -305,7 +344,7 @@ static void bh_watch_tick(struct timer_list *unused)
 
 		s->inst = READ_ONCE(c->inst);
 		s->gcpu = c->guest_cpu;
-		s->on = limit && s->inst && READ_ONCE(c->running) && !READ_ONCE(c->stop);
+		s->on = limit && s->inst && !READ_ONCE(s->inst->suspended) && READ_ONCE(c->running) && !READ_ONCE(c->stop);
 		s->calls = READ_ONCE(bh_worlds[i].calls);
 		s->forwarded = atomic_read(&c->diag_forwarded);
 		s->foreign = READ_ONCE(bh_worlds[i].in_foreign);
@@ -944,6 +983,11 @@ void bh_cpu_stop_all(struct bh_instance *inst)
 
 	if (!inst || !inst->ncpus)
 		return;
+	if (READ_ONCE(inst->suspended)) {
+		WRITE_ONCE(inst->suspended, false);
+		smp_wmb();
+		wake_up_all(&inst->suspend_wq);
+	}
 	ncpus = (int)inst->ncpus;
 	views = kcalloc(ncpus, sizeof(*views), GFP_KERNEL);
 	if (!views) {

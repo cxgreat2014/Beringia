@@ -5,6 +5,40 @@
 use std::io;
 use std::time::Duration;
 
+/// Parse `--instance <N>` or `-i <N>` (0..63) from CLI args, falling back to `BERINGIA_INSTANCE` or 0 (v0.6.0).
+pub fn parse_instance_arg<I: IntoIterator<Item = String>>(args: I) -> u32 {
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        if a == "--instance" || a == "-i" {
+            if let Some(v) = it.next().and_then(|s| s.parse::<u32>().ok()) {
+                if v < 64 {
+                    return v;
+                }
+            }
+        } else if let Some(rest) = a.strip_prefix("--instance=") {
+            if let Ok(v) = rest.parse::<u32>() {
+                if v < 64 {
+                    return v;
+                }
+            }
+        }
+    }
+    std::env::var("BERINGIA_INSTANCE")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&v| v < 64)
+        .unwrap_or(0)
+}
+
+/// Per-instance single-instance mutex/socket name (`Beringia` for instance 0, `Beringia-iN` for N > 0).
+pub fn claim_name(instance: u32) -> String {
+    if instance == 0 {
+        "Beringia".into()
+    } else {
+        format!("Beringia-i{instance}")
+    }
+}
+
 pub enum Claim {
     First(Waiter),
     Second,

@@ -46,6 +46,9 @@ pub struct Config {
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
+    /// idle auto-suspend timeout in minutes (`startup.idle_suspend_mins`, 0 = disabled, v0.6.0)
+    #[serde(default)]
+    pub idle_suspend_mins: u32,
     /// Native BeringiaFS all-drives mount (`share.drives`; /Volumes/C, /Volumes/D... per ADR 0010 & 0020)
     #[serde(default = "default_true")]
     pub share_drives: bool,
@@ -128,6 +131,7 @@ impl Config {
             ime_passthrough: b(&v["input"]["ime_passthrough"], true),
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
+            idle_suspend_mins: n(&v["startup"]["idle_suspend_mins"]).unwrap_or(0),
             share_drives: v["share"]["drives"].as_bool().unwrap_or(true),
             clipboard: b(&v["share"]["clipboard"], true),
             clipboard_files: b(&v["share"]["clipboard_files"], true),
@@ -204,6 +208,11 @@ impl Config {
             self.on_close_sleep != new.on_close_sleep,
             "startup.on_close",
             if new.on_close_sleep { "sleep" } else { "keep" }.into(),
+        );
+        put(
+            self.idle_suspend_mins != new.idle_suspend_mins,
+            "startup.idle_suspend_mins",
+            new.idle_suspend_mins.to_string(),
         );
         put(
             self.share_drives != new.share_drives,

@@ -396,4 +396,12 @@ pub static STRINGS: Strings = Strings {
     apps_start_first_hint: "macOS 启动后将自动发现 /Applications 中的应用，并支持同步开始菜单快捷方式与零拷贝安装",
     apps_empty: "尚未加载应用列表",
     apps_empty_hint: "点击右上角“刷新”以扫描 macOS 中已安装的应用程序",
+    idle_suspend: "空闲自动挂起",
+    idle_suspend_hint: "长时间无交互时将托管 CPU 挂起至接近 0% 占用，唤醒仅需约 2 秒",
+    idle_suspend_off: "关闭",
+    usb_section: "USB 与 iPhone / iPad 直通",
+    usb_attach: "直通",
+    usb_detach: "断开",
+    usb_empty: "未检测到可直通 USB 设备",
+    usb_empty_hint: "安装 usbipd-win 后可在此一键直通 iPhone / iPad 供 Xcode 真机调试",
 };

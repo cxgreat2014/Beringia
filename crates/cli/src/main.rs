@@ -26,11 +26,15 @@ mod input;
 #[cfg(unix)]
 mod install;
 #[cfg(unix)]
+mod jobs;
+#[cfg(unix)]
 mod panel;
 #[cfg(unix)]
 mod run;
 #[cfg(unix)]
 mod settings;
+#[cfg(unix)]
+mod usb;
 #[cfg(windows)]
 mod windows;
 

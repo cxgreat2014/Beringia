@@ -396,4 +396,12 @@ pub static STRINGS: Strings = Strings {
     apps_start_first_hint: "Once macOS is running, installed apps appear here with Start Menu sync and zero-copy installation",
     apps_empty: "App list not loaded yet",
     apps_empty_hint: "Click Refresh to scan macOS /Applications",
+    idle_suspend: "Idle auto-suspend",
+    idle_suspend_hint: "Warm-suspend hosted CPUs to ~0% host CPU when idle (~2 s instant resume)",
+    idle_suspend_off: "Off",
+    usb_section: "USB & iPhone / iPad Passthrough",
+    usb_attach: "Attach",
+    usb_detach: "Detach",
+    usb_empty: "No USB devices detected",
+    usb_empty_hint: "Install usbipd-win to pass through iPhone / iPad devices for Xcode debugging",
 };

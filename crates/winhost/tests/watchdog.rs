@@ -795,3 +795,28 @@ fn on_windows_a_log_another_holds_from_readers_is_unreadable_for_now() {
     assert_eq!(wd.console_length(&mut host), 5000);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Multi-instance watchdog coverage (v0.6.0 / ADR 0019): `arm_files` discovers instances 0..63 dynamically.
+#[test]
+fn watchdog_discovers_all_64_multi_instance_arm_markers() {
+    let dir = std::env::temp_dir().join(format!("beringia-watchdog-multi64-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    for name in ["run", "run1", "run7", "run63"] {
+        let p = dir.join(name);
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("armed"), format!("run_id=test-{name}\ninstance={name}\n")).unwrap();
+    }
+    // Non-numeric directories must be ignored
+    fs::create_dir_all(dir.join("run-extra")).unwrap();
+    fs::write(dir.join("run-extra/armed"), "ignored\n").unwrap();
+
+    let found = beringia_winhost::restart::arm_files(&dir);
+    assert_eq!(found.len(), 4);
+    assert!(found
+        .iter()
+        .any(|p| p.ends_with("run/armed") || p.ends_with(r"run\armed")));
+    assert!(found
+        .iter()
+        .any(|p| p.ends_with("run63/armed") || p.ends_with(r"run63\armed")));
+    let _ = fs::remove_dir_all(&dir);
+}

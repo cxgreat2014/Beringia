@@ -170,6 +170,41 @@ enum Command {
         /// Windows path (`C:\...`), WSL path (`/mnt/c/...`), or macOS path
         path: String,
     },
+    /// Warm-suspend hosted macOS instance N (pauses hosted CPUs to ~0% host CPU while keeping RAM hot for ~2 s resume, v0.6.0)
+    #[cfg(unix)]
+    Suspend {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resume a warm-suspended macOS instance N in <2 s (v0.6.0)
+    #[cfg(unix)]
+    Resume {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a command inside macOS, optionally detached in the background (`beringia run --detach -- <CMD...>`, v0.6.0)
+    #[cfg(unix)]
+    Run {
+        /// Run in the background and return a job ID immediately
+        #[arg(short = 'd', long)]
+        detach: bool,
+        #[arg(long)]
+        json: bool,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
+    },
+    /// Manage detached macOS background jobs (`beringia jobs list|logs|kill`, v0.6.0)
+    #[cfg(unix)]
+    Jobs {
+        #[command(subcommand)]
+        command: JobsCommand,
+    },
+    /// Pass Windows USB devices (including iPhone/iPad for Xcode) into WSL2/macOS via `usbipd-win` (`beringia usb ...`, v0.6.0)
+    #[cfg(unix)]
+    Usb {
+        #[command(subcommand)]
+        command: UsbCommand,
+    },
     /// The instance's state and run
     #[cfg(unix)]
     Status {
@@ -763,6 +798,40 @@ enum AppsCommand {
         /// Output `.ico` file path on WSL/Windows
         out_ico: PathBuf,
     },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum JobsCommand {
+    /// List detached background jobs
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the log output of a detached job
+    Logs { id: String },
+    /// Stop a running detached job
+    Kill { id: String },
+}
+
+#[cfg(unix)]
+#[derive(Subcommand)]
+enum UsbCommand {
+    /// List connected Windows USB devices (highlights iPhone/iPad Apple Mobile devices)
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Attach a Windows USB device by BUSID (e.g. `1-4`), `VID:PID`, or `iphone`
+    Attach {
+        selector: String,
+        #[arg(long)]
+        distro: Option<String>,
+        #[arg(long)]
+        auto_attach: bool,
+    },
+    /// Detach a USB device by BUSID
+    Detach { busid: String },
 }
 
 #[cfg(unix)]
@@ -1437,6 +1506,133 @@ pub fn main() -> ExitCode {
                 ExitCode::SUCCESS
             })
             .map_err(|e| (1, e)),
+        #[cfg(unix)]
+        Command::Suspend { json } => {
+            let sys = run::sys::Sys::from_env();
+            let id = instance(cli.instance);
+            run::ctl::suspend(&sys, id)
+                .map(|()| {
+                    if json {
+                        println!(r#"{{"state":"suspended","instance":{id}}}"#);
+                    } else {
+                        println!("instance {id} suspended");
+                    }
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e))
+        }
+        #[cfg(unix)]
+        Command::Resume { json } => {
+            let sys = run::sys::Sys::from_env();
+            let id = instance(cli.instance);
+            run::ctl::resume(&sys, id)
+                .map(|()| {
+                    if json {
+                        println!(r#"{{"state":"running","instance":{id}}}"#);
+                    } else {
+                        println!("instance {id} resumed");
+                    }
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e))
+        }
+        #[cfg(unix)]
+        Command::Run { detach, json, command } => with_env(|env, _| {
+            let id = instance(cli.instance);
+            if detach {
+                let work = PathBuf::from(env.get("BERINGIA_WORK").unwrap_or("/tmp"));
+                let rec = crate::jobs::spawn_detached(&work, id, &command)?;
+                if json {
+                    println!("{}", serde_json::to_string(&rec).unwrap_or_default());
+                } else {
+                    println!("{} (pid {}, log {})", rec.id, rec.pid, rec.log_path);
+                }
+                Ok(ExitCode::SUCCESS)
+            } else {
+                let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("beringia"));
+                let st = std::process::Command::new(exe)
+                    .args(["-i", &id.to_string(), "exec", "--"])
+                    .args(&command)
+                    .status()
+                    .map_err(|e| format!("beringia exec: {e}"))?;
+                Ok(ExitCode::from(st.code().unwrap_or(1) as u8))
+            }
+        }),
+        #[cfg(unix)]
+        Command::Jobs { command } => with_env(|env, _| {
+            let work = PathBuf::from(env.get("BERINGIA_WORK").unwrap_or("/tmp"));
+            match command {
+                JobsCommand::List { json } => {
+                    let jobs = crate::jobs::list_jobs(&work);
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&jobs).unwrap_or_else(|_| "[]".into())
+                        );
+                    } else if jobs.is_empty() {
+                        println!("no detached jobs");
+                    } else {
+                        for j in &jobs {
+                            println!(
+                                "{}\t{}\tpid={}\tinst={}\t{}",
+                                j.id,
+                                if j.running { "running" } else { "exited" },
+                                j.pid,
+                                j.instance,
+                                j.command.join(" ")
+                            );
+                        }
+                    }
+                    Ok(ExitCode::SUCCESS)
+                }
+                JobsCommand::Logs { id } => {
+                    print!("{}", crate::jobs::read_job_log(&work, &id)?);
+                    Ok(ExitCode::SUCCESS)
+                }
+                JobsCommand::Kill { id } => {
+                    crate::jobs::kill_job(&work, &id)?;
+                    println!("stopped {id}");
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+        }),
+        #[cfg(unix)]
+        Command::Usb { command } => match command {
+            UsbCommand::List { json } => crate::usb::list_devices()
+                .map(|devs| {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&devs).unwrap_or_else(|_| "[]".into())
+                        );
+                    } else if devs.is_empty() {
+                        println!("no USB devices found");
+                    } else {
+                        for d in &devs {
+                            let tag = if d.apple_mobile { " [Apple Mobile]" } else { "" };
+                            println!("{}\t{}\t{}\t{}{tag}", d.busid, d.vid_pid, d.state, d.description);
+                        }
+                    }
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e)),
+            UsbCommand::Attach {
+                selector,
+                distro,
+                auto_attach,
+            } => crate::usb::attach_device(&selector, distro.as_deref(), auto_attach)
+                .map(|d| {
+                    println!("attached {} ({} {})", d.busid, d.vid_pid, d.description);
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e)),
+            UsbCommand::Detach { busid } => crate::usb::detach_device(&busid)
+                .map(|()| {
+                    println!("detached {busid}");
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e)),
+        },
         #[cfg(unix)]
         Command::Doctor { json, config } => Ok(ExitCode::from(
             host_check::doctor::cmd_doctor(config.as_deref(), json) as u8
