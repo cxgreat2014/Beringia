@@ -157,6 +157,45 @@ pub fn image_patch_with_fs(
     parts.join(" && ")
 }
 
+/// Build the image-patch command line using the unified `beringia-agent` (`BeringiaAgent.app`, v0.3.0 / 6.2) when
+/// present, falling back to legacy per-binary patches (`chan-daemon`, `fs-mount`, `displays-agent`) otherwise.
+pub fn image_patch_unified(
+    bundle: &str,
+    sound: &str,
+    unified_agent: Option<&str>,
+    chand: &str,
+    agent: &str,
+    share_conf: Option<&str>,
+    fs_mount: Option<(&str, &[String])>,
+) -> String {
+    let Some(ua) = unified_agent.filter(|s| !s.is_empty()) else {
+        return image_patch_with_fs(bundle, sound, chand, agent, share_conf, fs_mount);
+    };
+    let mut parts = Vec::new();
+    if !bundle.is_empty() {
+        parts.push(format!(
+            "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" \"/Library/Application Support/Beringia/XnuCpuMetal.bundle\" \"$MNT\""
+        ));
+    }
+    parts.push(format!(
+        "\"$BERINGIA_CLI\" image patch copy-into \"{sound}\" \"/Library/Audio/Plug-Ins/HAL/BeringiaAudio.driver\" \"$MNT\""
+    ));
+    if let Some(conf) = share_conf.filter(|c| !c.is_empty()) {
+        parts.push(format!(
+            "\"$BERINGIA_CLI\" image patch windows-share \"{conf}\" \"$MNT\""
+        ));
+    }
+    let drives_flag = fs_mount
+        .filter(|(_, d)| !d.is_empty())
+        .map(|(_, d)| format!(" --drives {}", d.join(",")))
+        .unwrap_or_default();
+    // Note: `beringia experiment --image-patch` appends the mount path to the final command, so omit `"$MNT"` here.
+    parts.push(format!(
+        "\"$BERINGIA_CLI\" image patch guest-agent{drives_flag} \"{ua}\""
+    ));
+    parts.join(" && ")
+}
+
 #[allow(dead_code)]
 pub fn image_patch_with_share(bundle: &str, sound: &str, chand: &str, agent: &str, share_conf: Option<&str>) -> String {
     image_patch_with_fs(bundle, sound, chand, agent, share_conf, None)
@@ -216,9 +255,9 @@ pub fn sound_window_options(output: &str, input: &str) -> Vec<String> {
     out
 }
 
-/// display.mode and display.menubar from the caller's configuration (`beringia config`); BERINGIA_DISPLAY_MODE and
-/// BERINGIA_DISPLAY_MENUBAR in this process's environment win (a test's).
-fn display_mode() -> (String, String) {
+/// display.mode, display.menubar and display.redock from the caller's configuration (`beringia config`);
+/// BERINGIA_DISPLAY_MODE, BERINGIA_DISPLAY_MENUBAR and BERINGIA_DISPLAY_REDOCK in this process's environment win.
+fn display_mode() -> (String, String, String) {
     let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
     let get = |key: &str, var: &str, default: &str| {
         std::env::var(var)
@@ -230,7 +269,17 @@ fn display_mode() -> (String, String) {
     (
         get("display.mode", "BERINGIA_DISPLAY_MODE", "desktop"),
         get("display.menubar", "BERINGIA_DISPLAY_MENUBAR", "shown"),
+        get("display.redock", "BERINGIA_DISPLAY_REDOCK", "full"),
     )
+}
+
+/// Extra window options for the Hybrid mode re-dock policy (`display.redock`: `full` or `explicit`).
+pub fn redock_window_options(redock: &str) -> Vec<String> {
+    let val = match redock {
+        "explicit" => "explicit",
+        _ => "full",
+    };
+    vec!["--redock".into(), val.into()]
 }
 
 /// The window's options from the configuration (display.mode, display.menubar): always passes the agent connection
@@ -259,12 +308,13 @@ pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli:
 /// `beringia desktop --window-args`: the window's mode options for this instance (display.mode, display.menubar), one
 /// a line: what `beringia desktop` gives the window, for the control panel's reopened window. None in the desktop mode.
 pub fn window_args(env: &Env) -> Result<i32, String> {
-    let (mode, menubar) = display_mode();
+    let (mode, menubar, redock) = display_mode();
     let (sound_out, sound_in) = sound_devices();
     let (_, _, owner) = owner(env);
     let bi: u32 = num(env, "bi", 0);
     let distro = machine::wsl_distro(&Sys::from_env());
     let mut args = window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi);
+    args.extend(redock_window_options(&redock));
     args.extend(sound_window_options(&sound_out, &sound_in));
     for a in args {
         println!("{a}");
@@ -619,9 +669,11 @@ fn go(
     } else {
         Vec::new()
     };
+    let unified_agent = format!("{}/agent/beringia-agent", var(env, "BERINGIA_BUILD"));
+    let has_unified = Path::new(&unified_agent).is_file();
     let use_bfs = !fs_drives.is_empty()
         && fs_script.is_file()
-        && Path::new(&fsmount_bin).is_file()
+        && (has_unified || Path::new(&fsmount_bin).is_file())
         && Path::new(fsd_bin).is_file();
     if use_bfs {
         exp.args(["--do", &format!("3:\"{}\" up", fs_script.display())]);
@@ -634,9 +686,10 @@ fn go(
     }
     exp.args([
         "--image-patch",
-        &image_patch_with_fs(
+        &image_patch_unified(
             bundle,
             sound,
+            has_unified.then_some(unified_agent.as_str()),
             chand,
             agent,
             share_conf.as_deref(),
@@ -648,7 +701,7 @@ fn go(
         var(env, "BERINGIA_GOLDEN"),
         log_dir.display()
     ));
-    let (mode, menubar) = display_mode();
+    let (mode, menubar, redock) = display_mode();
     let (sound_out, sound_in) = sound_devices();
     let mut options = window_options(
         &mode,
@@ -658,6 +711,7 @@ fn go(
         &exe().display().to_string(),
         run.bi,
     );
+    options.extend(redock_window_options(&redock));
     options.extend(sound_window_options(&sound_out, &sound_in));
     run.side = Some(if software {
         Side::start_software(env, &log_dir, "desktop")?
@@ -794,11 +848,21 @@ fn go(
                 if var(env, "BERINGIA_ACCOUNT_MODE") == "own" {
                     let script = r#"
 DB="/Library/Application Support/com.apple.TCC/TCC.db"
-CLI="/usr/local/libexec/beringia/beringia-displays-agent"
 if [ -f "$DB" ]; then
-  HAS=$(/usr/bin/sqlite3 "$DB" "SELECT auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client='$CLI' LIMIT 1;" 2>/dev/null || true)
-  if [ "$HAS" != "2" ]; then
-    /usr/bin/sqlite3 "$DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', '$CLI', 1, 2, 4, 1, NULL, 0);" 2>/dev/null || true
+  NEED_KILL=0
+  HAS_BID=$(/usr/bin/sqlite3 "$DB" "SELECT auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client='org.beringia.agent' AND client_type=0 LIMIT 1;" 2>/dev/null || true)
+  if [ "$HAS_BID" != "2" ]; then
+    /usr/bin/sqlite3 "$DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', 'org.beringia.agent', 0, 2, 4, 1, NULL, 0);" 2>/dev/null || true
+    NEED_KILL=1
+  fi
+  for CLI in "/Library/Application Support/Beringia/BeringiaAgent.app/Contents/MacOS/beringia-agent" "/usr/local/libexec/beringia/beringia-displays-agent"; do
+    HAS=$(/usr/bin/sqlite3 "$DB" "SELECT auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client='$CLI' LIMIT 1;" 2>/dev/null || true)
+    if [ "$HAS" != "2" ]; then
+      /usr/bin/sqlite3 "$DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', '$CLI', 1, 2, 4, 1, NULL, 0);" 2>/dev/null || true
+      NEED_KILL=1
+    fi
+  done
+  if [ "$NEED_KILL" = "1" ]; then
     /usr/bin/killall tccd 2>/dev/null || true
   fi
 fi
@@ -807,7 +871,7 @@ if [ -n "$U" ] && [ "$U" != "root" ] && [ "$U" != "loginwindow" ] && [ -d "/User
   UID_U=$(/usr/bin/id -u "$U" 2>/dev/null || true)
   /usr/bin/su - "$U" -c "/usr/bin/defaults write com.apple.spaces spans-displays -bool true" 2>/dev/null || true
   if [ -n "$UID_U" ]; then
-    /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.displays" 2>/dev/null || true
+    /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.agent.gui" 2>/dev/null || /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.displays" 2>/dev/null || true
   fi
 fi
 "#;
@@ -1297,5 +1361,24 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
         assert!(patch.contains("BeringiaAudio.driver"));
         assert!(patch.contains("chan-daemon"));
         assert!(patch.contains("displays-agent"));
+    }
+
+    #[test]
+    fn unified_image_patch_omits_trailing_mnt_for_experiment_append() {
+        let drives = vec!["C".to_string(), "D".to_string()];
+        let patch = image_patch_unified(
+            "/b/XnuCpuMetal.bundle",
+            "/s/BeringiaAudio.driver",
+            Some("/a/beringia-agent"),
+            "/c/beringia-chand",
+            "/d/beringia-displays-agent",
+            None,
+            Some(("/m/beringia-mount", drives.as_slice())),
+        );
+        assert!(patch.contains(r#"image patch guest-agent --drives C,D "/a/beringia-agent""#));
+        assert!(
+            !patch.ends_with(r#""$MNT""#),
+            "experiment --image-patch appends the mount path to the final command: {patch}"
+        );
     }
 }

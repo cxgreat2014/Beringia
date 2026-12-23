@@ -333,6 +333,17 @@ fn display_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
                 c.mode = keys[i].into();
             }
         });
+        let redock_sel = usize::from(c.redock == "explicit");
+        let redock_hint = if redock_sel == 1 {
+            s.redock_explicit_hint
+        } else {
+            s.redock_full_hint
+        };
+        l.row(s.redock_policy, Some(redock_hint), |r: &mut Row| {
+            if let Some(i) = r.segmented(s.redock_policy, &[s.redock_full, s.redock_explicit], redock_sel) {
+                c.redock = if i == 1 { "explicit" } else { "full" }.into();
+            }
+        });
     });
 }
 

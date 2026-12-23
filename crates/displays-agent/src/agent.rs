@@ -48,6 +48,11 @@ pub trait Platform {
     fn dock_bar(&mut self, _d1: (i32, i32, u32, u32)) -> Option<RawWin> {
         None
     }
+    /// Dynamically switch Display 1's resolution via `BeringiaFramebuffer.kext` custom mode slot + CoreGraphics
+    /// display configuration (VMware-style auto-fit, v0.3.0 / 6.1). Returns the applied `(w, h)`.
+    fn set_display1_mode(&mut self, _w: u32, _h: u32) -> Result<(u32, u32), String> {
+        Err("dynamic display 1 resize unsupported".into())
+    }
 }
 
 /// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
@@ -297,7 +302,31 @@ impl<P: Platform> Agent<P> {
                     return vec![];
                 };
                 if self.display.is_some() && self.asked == Some(a) {
-                    return self.greeting();
+                    let prev_mode = self.inputs.map(|i| i.mode);
+                    if self.inputs == Some(inputs) {
+                        return self.greeting();
+                    }
+                    self.inputs = Some(inputs);
+                    let mut v = self.greeting();
+                    if prev_mode != Some(mode) {
+                        self.p.set_dock_autohide(mode == Mode::Windows);
+                        self.carried.clear();
+                        self.drag1 = None;
+                        self.edge = None;
+                        self.last = None;
+                        self.last1 = None;
+                        if mode == Mode::Windows {
+                            v.extend(self.poll_display1());
+                        } else {
+                            self.seq1 += 1;
+                            v.push(Msg::Windows1 {
+                                seq: self.seq1,
+                                list: Vec::new(),
+                            });
+                        }
+                        v.extend(self.poll());
+                    }
+                    return v;
                 }
                 match self.p.arrange(&a) {
                     Ok((id, x, y)) if (x - a.d2_x).abs() > 2 || (y - a.d2_y).abs() > 2 => {
@@ -313,11 +342,14 @@ impl<P: Platform> Agent<P> {
                         self.asked = Some(a);
                         self.display = Some((Arrangement { d2_x: x, d2_y: y, ..a }, id));
                         self.inputs = Some(inputs);
+                        self.carried.clear();
+                        self.drag1 = None;
+                        self.edge = None;
                         self.last = None;
                         self.last1 = None;
                         let mut v = self.greeting();
-                        v.extend(self.poll());
                         v.extend(self.poll_display1());
+                        v.extend(self.poll());
                         v
                     }
                     Err(e) => {
@@ -348,6 +380,47 @@ impl<P: Platform> Agent<P> {
                     self.carry(x, y);
                 }
                 self.drag1 = None;
+                vec![]
+            }
+            Msg::Resize { w, h } => {
+                let tw = w.clamp(640, 3840) & !7;
+                let th = h.clamp(480, 2160) & !1;
+                if self.p.display1() == (tw, th) {
+                    return vec![];
+                }
+                match self.p.set_display1_mode(tw, th) {
+                    Ok((nw, nh)) => {
+                        if let Some(mut inputs) = self.inputs {
+                            inputs.d1_w = nw;
+                            inputs.d1_h = nh;
+                            if let Some(a) = arrange(&inputs) {
+                                if self.asked != Some(a) {
+                                    if let Ok((id, x, y)) = self.p.arrange(&a) {
+                                        self.asked = Some(a);
+                                        self.display = Some((Arrangement { d2_x: x, d2_y: y, ..a }, id));
+                                        self.inputs = Some(inputs);
+                                        self.last = None;
+                                        self.last1 = None;
+                                        let mut v = self.greeting();
+                                        v.extend(self.poll_display1());
+                                        v.extend(self.poll());
+                                        return v;
+                                    }
+                                } else {
+                                    self.inputs = Some(inputs);
+                                }
+                            }
+                        }
+                        vec![]
+                    }
+                    Err(e) => {
+                        self.errors.push(format!("resize {tw}x{th}: {e}"));
+                        vec![]
+                    }
+                }
+            }
+            Msg::Release => {
+                self.on_idle();
                 vec![]
             }
             Msg::Display { .. }
@@ -522,11 +595,26 @@ pub mod tests {
         /// the counter, stepped by 10 at each read; 0 rate: no counter
         pub ticks: u64,
         pub hz: u64,
+        pub dock_autohide: Vec<bool>,
+        pub d1_size: Option<(u32, u32)>,
+        pub resizes: Vec<(u32, u32)>,
+        pub released: u32,
     }
 
     impl Platform for Fake {
+        fn set_dock_autohide(&mut self, enable: bool) {
+            self.dock_autohide.push(enable);
+        }
+        fn release_display(&mut self) {
+            self.released += 1;
+        }
+        fn set_display1_mode(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
+            self.resizes.push((w, h));
+            self.d1_size = Some((w, h));
+            Ok((w, h))
+        }
         fn display1(&mut self) -> (u32, u32) {
-            (1280, 800)
+            self.d1_size.unwrap_or((1280, 800))
         }
         fn arrange(&mut self, a: &Arrangement) -> Result<(u32, i32, i32), String> {
             if self.fail_arrange {
@@ -967,12 +1055,21 @@ pub mod tests {
             wins: vec![on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled")],
             ..Default::default()
         });
-        a.handle(windows_layout());
-        a.poll_display1();
+        let r = a.handle(windows_layout());
         assert_eq!(a.p.acts, vec![(37, Action::Move(1380.0, 100.0))]);
         assert!(
-            matches!(a.poll(), Some(Msg::Windows { list, .. }) if list.len() == 1 && list[0].x == 100),
-            "it is display 2's now"
+            r.iter()
+                .any(|m| matches!(m, Msg::Windows { list, .. } if list.len() == 1 && list[0].x == 100)),
+            "initial window is on display 2 immediately: {r:?}"
+        );
+        // A new window appearing later on display 1 is also moved on poll_display1 and reported by poll.
+        a.p.wins
+            .push(on_d1(38, 0, (200.0, 150.0, 400.0, 300.0), "Finder", "Finder"));
+        a.poll_display1();
+        assert_eq!(a.p.acts.last(), Some(&(38, Action::Move(1480.0, 150.0))));
+        assert!(
+            matches!(a.poll(), Some(Msg::Windows { list, .. }) if list.len() == 2 && list.iter().any(|w| w.wid == 38 && w.x == 200)),
+            "new window is display 2's now"
         );
     }
 
@@ -1127,5 +1224,168 @@ pub mod tests {
             Some(MouseEv::LeftDown),
             "the drag is over: the next press is new"
         );
+    }
+
+    #[test]
+    fn borderless_to_windows_same_arrangement_migrates_display1_windows() {
+        // Regression guard for v0.3.0 / 6.4: hot-switching Hybrid (Borderless) -> Coherence (Windows) keeps the
+        // same Arrangement (same virtual screen and DPI), so handle(Msg::Layout) must NOT early-return before
+        // updating inputs.mode, toggling Dock auto-hide, and moving Display 1 windows onto Display 2.
+        let mut a = Agent::new(Fake {
+            wins: vec![
+                on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled"),
+                on_d1(19, 24, (0.0, 0.0, 1280.0, 24.0), "Window Server", "Menubar"),
+            ],
+            ..Default::default()
+        });
+        let borderless = Msg::Layout {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            desktop: Rect {
+                x: 200,
+                y: 120,
+                w: 1280,
+                h: 800,
+            },
+            dpi: 96,
+            mode: Mode::Borderless,
+        };
+        a.handle(borderless);
+        assert_eq!(a.p.arranged.len(), 1);
+        assert_eq!(a.p.dock_autohide, vec![false]);
+        assert!(a.p.acts.is_empty(), "borderless keeps windows on display 1");
+
+        // Switch to Coherence (Windows) on the same monitor: identical Arrangement, different mode & notional desktop.
+        let replies = a.handle(windows_layout());
+        assert_eq!(a.p.arranged.len(), 1, "display 2 does not need to be re-arranged");
+        assert_eq!(
+            a.p.dock_autohide,
+            vec![false, true],
+            "Dock auto-hide enabled for Coherence"
+        );
+        assert_eq!(
+            a.p.acts,
+            vec![(37, Action::Move(1380.0, 100.0))],
+            "Display 1 app window migrated to Display 2 immediately"
+        );
+        assert!(
+            replies
+                .iter()
+                .any(|m| matches!(m, Msg::Windows { list, .. } if list.iter().any(|w| w.wid == 37))),
+            "migrated window reported in Msg::Windows immediately: {replies:?}"
+        );
+        assert!(
+            replies
+                .iter()
+                .any(|m| matches!(m, Msg::Windows1 { list, .. } if list.iter().any(|w| w.wid == 19))),
+            "Display 1 menubar reported in Msg::Windows1 immediately: {replies:?}"
+        );
+    }
+
+    #[test]
+    fn windows_to_borderless_same_arrangement_restores_dock_and_stops_carrying() {
+        let mut a = Agent::new(Fake {
+            wins: vec![
+                on_d1(37, 0, (100.0, 100.0, 603.0, 505.0), "TextEdit", "Untitled"),
+                on_d1(19, 24, (0.0, 0.0, 1280.0, 24.0), "Window Server", "Menubar"),
+            ],
+            ..Default::default()
+        });
+        a.handle(windows_layout());
+        assert_eq!(a.p.dock_autohide, vec![true]);
+        a.p.acts.clear();
+
+        // Switch back to Hybrid (Borderless) on the same monitor.
+        let replies = a.handle(Msg::Layout {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+            },
+            desktop: Rect {
+                x: 200,
+                y: 120,
+                w: 1280,
+                h: 800,
+            },
+            dpi: 96,
+            mode: Mode::Borderless,
+        });
+        assert_eq!(a.p.dock_autohide, vec![true, false]);
+        assert!(
+            replies
+                .iter()
+                .any(|m| matches!(m, Msg::Windows1 { list, .. } if list.is_empty())),
+            "Display 1 menu overlays cleared on switch back to Borderless: {replies:?}"
+        );
+        // A new window appearing on Display 1 is no longer auto-carried to Display 2.
+        a.p.wins
+            .push(on_d1(55, 0, (120.0, 120.0, 400.0, 300.0), "Finder", "Finder"));
+        assert_eq!(a.poll_display1(), None);
+        assert!(a.p.acts.is_empty());
+    }
+
+    #[test]
+    fn borderless_desktop_move_updates_inputs_without_rearranging() {
+        let mut a = Agent::new(Fake {
+            wins: vec![on_d1(37, 0, (100.0, 100.0, 400.0, 300.0), "TextEdit", "Untitled")],
+            ..Default::default()
+        });
+        a.handle(layout());
+        assert_eq!(a.p.arranged.len(), 1);
+        // Move the Windows desktop window from (100, 100) to (400, 250) on the same virtual screen.
+        a.handle(Msg::Layout {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            },
+            desktop: Rect {
+                x: 400,
+                y: 250,
+                w: 1280,
+                h: 800,
+            },
+            dpi: 96,
+            mode: Mode::Borderless,
+        });
+        assert_eq!(a.p.arranged.len(), 1, "desktop move does not re-arrange display 2");
+        a.handle(Msg::Pointer {
+            x: 150.0,
+            y: 115.0,
+            buttons: 1,
+        });
+        a.handle(Msg::Carry { x: 150.0, y: 115.0 });
+        // Display 1 (100, 100) + desktop origin (400, 250) = Windows (500, 350) -> Display 2 (1280 + 500, 350).
+        assert_eq!(a.p.acts, vec![(37, Action::Move(1780.0, 350.0))]);
+    }
+
+    #[test]
+    fn resize_aligns_width_updates_display1_and_release_clears_display2() {
+        let mut a = Agent::new(Fake::default());
+        a.handle(layout());
+        assert!(a.arranged());
+        // Width 1605 is aligned down to 1600 (multiple of 8); height 950 kept.
+        let r = a.handle(Msg::Resize { w: 1605, h: 950 });
+        assert_eq!(a.p.resizes, vec![(1600, 950)]);
+        assert_eq!(a.p.display1(), (1600, 950));
+        // Since d1_w changed from 1280 -> 1600, display 2 shifted right to x=1600 and greeting was emitted.
+        assert!(
+            r.iter().any(|m| matches!(m, Msg::Display { x: 1600, .. })),
+            "expected updated Display after d1 resize: {r:?}"
+        );
+        // Same size again is a no-op.
+        a.handle(Msg::Resize { w: 1600, h: 950 });
+        assert_eq!(a.p.resizes.len(), 1);
+        // Msg::Release drops virtual display 2 cleanly while keeping the link alive.
+        a.handle(Msg::Release);
+        assert!(!a.arranged());
+        assert_eq!(a.p.released, 1);
     }
 }

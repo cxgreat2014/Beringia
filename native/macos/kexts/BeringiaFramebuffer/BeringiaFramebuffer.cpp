@@ -36,6 +36,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOUserClient.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include "BeringiaPCI.h"
 #include "BeringiaFramebufferFactory.h"
@@ -125,8 +126,13 @@ beringiaFBCaller(char *name, size_t len)
 } while (0)
 
 enum {
-	kMode = 1,                 /* the only display mode */
-	kVBLClients = 4,           /* IOFramebuffer's own handler and the display pipe's, with room to spare */
+	kModeBoot = 1,                  /* boot display mode */
+	kModeCustomA = 2,               /* alternating dynamic custom mode IDs (VMwareGfx pattern) */
+	kModeCustomB = 3,
+	kBeringiaModeClientType = 0x42524E47, /* 'BRNG': custom IOUserClient for dynamic mode changes */
+	kBeringiaModeSetCustom = 0,     /* scalar[0]=width, scalar[1]=height */
+	kBeringiaModeGetInfo = 1,       /* out[0]=width, out[1]=height, out[2]=vramCapacity */
+	kVBLClients = 4,                /* IOFramebuffer's own handler and the display pipe's, with room to spare */
 };
 
 /*
@@ -144,9 +150,18 @@ class BeringiaAppleParavirtFramebuffer : public IOFramebuffer
 
 	friend bool beringia_framebuffer_info(IOService *, BeringiaFramebufferInfo *);
 	friend bool beringia_framebuffer_hold_vbl(IOService *, void *);
+	friend IOService *beringia_framebuffer_create(unsigned long long);
+	friend class BeringiaModeUserClient;
 
 	IODeviceMemory *fVRAM;     /* the provider's range 0: the whole reserved framebuffer region */
+	IOByteCount fVRAMCapacity; /* total reserved bytes available for dynamic modes */
+	UInt32 fBootWidth, fBootHeight, fBootStride;
 	UInt32 fWidth, fHeight, fStride;
+	IODisplayModeID fCurMode;
+	bool fHasCustomMode;
+	IODisplayModeID fCustomModeId;
+	UInt32 fCustomWidth, fCustomHeight;
+	bool fDynamicConnectPending;
 	UInt32 fVBlank;
 	UInt8 fEDID[128];
 	/* the connect-change interrupt IOFramebuffer registers ('dci ') */
@@ -203,17 +218,54 @@ class BeringiaAppleParavirtFramebuffer : public IOFramebuffer
 	bool fVBLArmed;
 	bool fCopyback;            /* beringia_fbcache: tell CoreDisplay the memory may be cached */
 
+	static UInt32 refreshFor(UInt32 w, UInt32 h)
+	{
+		UInt64 total = (UInt64)(w + kHBlank) * (h + kVBlank);
+		if (total * kRefreshHz / 10000ULL <= 0xffffULL) {
+			return kRefreshHz;
+		}
+		if (total * 120ULL / 10000ULL <= 0xffffULL) {
+			return 120;
+		}
+		return 60;
+	}
+	static UInt64 pixelClockFor(UInt32 w, UInt32 h)
+	{
+		return (UInt64)(w + kHBlank) * (h + kVBlank) * refreshFor(w, h);
+	}
 	UInt64 pixelClock(void) const
 	{
-		return (UInt64)(fWidth + kHBlank) * (fHeight + fVBlank) * kRefreshHz;
+		return pixelClockFor(fWidth, fHeight);
 	}
 	/* EDID's detailed timing has 12-bit active fields and a 16-bit 10 kHz pixel clock: a larger mode cannot be
-	 * described (4096 would wrap to 0), so start() refuses it rather than publish a mode that is not the memory. */
+	 * described (4096 would wrap to 0), so start() / setCustomMode() refuses it. */
+	static bool edidFitsFor(UInt32 w, UInt32 h)
+	{
+		return w >= 640 && w <= 4095 && h >= 480 && h <= 4095 && pixelClockFor(w, h) / 10000ULL <= 0xffffULL;
+	}
 	bool edidFits(void) const
 	{
-		return fWidth <= 4095 && fHeight <= 4095 && pixelClock() / 10000 <= 0xffff;
+		return edidFitsFor(fWidth, fHeight);
 	}
-	void buildEDID(void);
+	bool modeGeom(IODisplayModeID mode, UInt32 *w, UInt32 *h, UInt32 *stride) const
+	{
+		if (mode == kModeBoot) {
+			*w = fBootWidth;
+			*h = fBootHeight;
+			*stride = fBootStride;
+			return true;
+		}
+		if (fHasCustomMode && mode == fCustomModeId) {
+			*w = fCustomWidth;
+			*h = fCustomHeight;
+			*stride = fCustomWidth * 4;
+			return true;
+		}
+		return false;
+	}
+	IOReturn setCustomMode(UInt32 w, UInt32 h);
+	void buildEDIDFor(UInt32 w, UInt32 h);
+	void buildEDID(void) { buildEDIDFor(fWidth, fHeight); }
 	static bool displayAppeared(void *target, void *refCon, IOService *display, IONotifier *notifier);
 	static void raiseConnectChange(OSObject *owner, IOTimerEventSource *sender);
 	void sendOnlineNotification(void);
@@ -288,17 +340,17 @@ OSDefineMetaClassAndStructors(BeringiaAppleParavirtFramebuffer, IOFramebuffer);
  * units at bytes 0-1, active/blanking with high nibbles in bytes 4/7, sync offset/pulse in 8/9/10 with high bits
  * in 11, physical size in 12-14, and sync flags in byte 17. */
 void
-BeringiaFramebuffer::buildEDID(void)
+BeringiaFramebuffer::buildEDIDFor(UInt32 w, UInt32 h)
 {
 	UInt8 *e = fEDID, sum = 0;
 	UInt8 *d;
-	UInt64 clk = pixelClock() / 10000;      /* EDID unit: 10 kHz */
-	UInt64 total = (UInt64)(fWidth + kHBlank) * (fHeight + fVBlank);
-	UInt32 hmm = fWidth * 264 / 1000, vmm = fHeight * 264 / 1000;  /* ~96 dpi */
+	UInt64 clk = pixelClockFor(w, h) / 10000;      /* EDID unit: 10 kHz */
+	UInt64 total = (UInt64)(w + kHBlank) * (h + fVBlank);
+	UInt32 hmm = w * 264 / 1000, vmm = h * 264 / 1000;  /* ~96 dpi */
 	UInt32 vmin = (UInt32)(clk * 10000 / total);
 	UInt32 vmax = (UInt32)((clk * 10000 + total - 1) / total);
-	UInt32 hmin = (UInt32)(clk * 10 / (fWidth + kHBlank));
-	UInt32 hmax = (UInt32)((clk * 10 + (fWidth + kHBlank) - 1) / (fWidth + kHBlank));
+	UInt32 hmin = (UInt32)(clk * 10 / (w + kHBlank));
+	UInt32 hmax = (UInt32)((clk * 10 + (w + kHBlank) - 1) / (w + kHBlank));
 	UInt32 i;
 	/* "BRN": letters A..Z as 1..26, 5 bits each, big-endian */
 	UInt16 mfg = (UInt16)((('B' - 64) << 10) | (('R' - 64) << 5) | ('N' - 64));
@@ -329,12 +381,12 @@ BeringiaFramebuffer::buildEDID(void)
 	d = e + 54;                             /* detailed timing descriptor */
 	d[0] = (UInt8)clk;
 	d[1] = (UInt8)(clk >> 8);
-	d[2] = (UInt8)fWidth;
+	d[2] = (UInt8)w;
 	d[3] = (UInt8)kHBlank;
-	d[4] = (UInt8)(((fWidth >> 8) & 0xf) << 4 | ((kHBlank >> 8) & 0xf));
-	d[5] = (UInt8)fHeight;
+	d[4] = (UInt8)(((w >> 8) & 0xf) << 4 | ((kHBlank >> 8) & 0xf));
+	d[5] = (UInt8)h;
 	d[6] = (UInt8)fVBlank;
-	d[7] = (UInt8)(((fHeight >> 8) & 0xf) << 4 | ((fVBlank >> 8) & 0xf));
+	d[7] = (UInt8)(((h >> 8) & 0xf) << 4 | ((fVBlank >> 8) & 0xf));
 	d[8] = kHFront;
 	d[9] = kHSync;
 	d[10] = (UInt8)((kVFront & 0xf) << 4 | (kVSync & 0xf));
@@ -350,10 +402,10 @@ BeringiaFramebuffer::buildEDID(void)
 	}
 	d = e + 90;                             /* range limits bracketing the quantized detailed timing */
 	d[3] = 0xfd;
-	d[5] = (UInt8)vmin;                     /* minimum vertical, Hz */
-	d[6] = (UInt8)vmax;                     /* maximum vertical, Hz */
+	d[5] = (UInt8)(vmin < 60 ? vmin : 60);  /* minimum vertical, Hz */
+	d[6] = (UInt8)(vmax > kRefreshHz ? vmax : kRefreshHz); /* maximum vertical, Hz */
 	d[7] = (UInt8)hmin;                     /* minimum horizontal, kHz */
-	d[8] = (UInt8)hmax;                     /* maximum horizontal, kHz: no 8-bit saturation */
+	d[8] = (UInt8)(hmax < 255 ? hmax : 255);/* maximum horizontal, kHz: no 8-bit saturation */
 	d[9] = (UInt8)((clk + 999) / 1000);     /* max pixel clock, rounded up to 10 MHz units */
 	d[10] = 0x00;
 	d[11] = 0x0a;
@@ -367,6 +419,98 @@ BeringiaFramebuffer::buildEDID(void)
 		sum += e[i];
 	}
 	e[127] = (UInt8)(0x100 - sum);
+}
+
+/* Custom IOUserClient (`type = 'BRNG'`) allowing beringia-agent --gui to register a dynamic custom display mode
+ * (VMwareGfx pattern) without root privileges. */
+class BeringiaModeUserClient : public IOUserClient
+{
+	OSDeclareDefaultStructors(BeringiaModeUserClient);
+
+	BeringiaFramebuffer *fOwner;
+
+public:
+	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE
+	{
+		fOwner = OSDynamicCast(BeringiaFramebuffer, provider);
+		return fOwner != nullptr && IOUserClient::start(provider);
+	}
+
+	virtual IOReturn clientClose(void) APPLE_KEXT_OVERRIDE
+	{
+		fOwner = nullptr;
+		terminate();
+		return kIOReturnSuccess;
+	}
+
+	virtual IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
+	    IOExternalMethodDispatch *dispatch, OSObject *target, void *reference) APPLE_KEXT_OVERRIDE
+	{
+		if (!fOwner || !args) {
+			return kIOReturnNotReady;
+		}
+		if (selector == kBeringiaModeSetCustom) {
+			if (args->scalarInputCount < 2 || !args->scalarInput) {
+				return kIOReturnBadArgument;
+			}
+			return fOwner->setCustomMode((UInt32)args->scalarInput[0], (UInt32)args->scalarInput[1]);
+		}
+		if (selector == kBeringiaModeGetInfo) {
+			if (args->scalarOutputCount < 3 || !args->scalarOutput) {
+				return kIOReturnBadArgument;
+			}
+			args->scalarOutput[0] = fOwner->fWidth;
+			args->scalarOutput[1] = fOwner->fHeight;
+			args->scalarOutput[2] = fOwner->fVRAMCapacity;
+			args->scalarOutputCount = 3;
+			return kIOReturnSuccess;
+		}
+		return kIOReturnUnsupported;
+	}
+};
+
+OSDefineMetaClassAndStructors(BeringiaModeUserClient, IOUserClient);
+
+IOReturn
+BeringiaFramebuffer::setCustomMode(UInt32 w, UInt32 h)
+{
+	w &= ~7U;
+	h &= ~1U;
+	if (w < 640 || w > 3840 || h < 480 || h > 2160) {
+		return kIOReturnBadArgument;
+	}
+	if ((UInt64)w * 4ULL * h > fVRAMCapacity) {
+		IOLog("BeringiaFramebuffer: custom mode %ux%u exceeds VRAM capacity %llu\n",
+		    w, h, (unsigned long long)fVRAMCapacity);
+		return kIOReturnNoMemory;
+	}
+	if (!edidFitsFor(w, h)) {
+		return kIOReturnUnsupportedMode;
+	}
+	if (w == fBootWidth && h == fBootHeight) {
+		if (!fHasCustomMode) {
+			return kIOReturnSuccess;
+		}
+		fHasCustomMode = false;
+		buildEDIDFor(fBootWidth, fBootHeight);
+	} else {
+		if (fHasCustomMode && fCustomWidth == w && fCustomHeight == h) {
+			return kIOReturnSuccess;
+		}
+		fCustomModeId = (fCustomModeId == kModeCustomA) ? kModeCustomB : kModeCustomA;
+		fCustomWidth = w;
+		fCustomHeight = h;
+		fHasCustomMode = true;
+		buildEDIDFor(w, h);
+	}
+	IOLog("BeringiaFramebuffer: registered dynamic mode %ux%u @ %u Hz (id %d, vram %llu KiB)\n",
+	    w, h, (unsigned)refreshFor(w, h), (int)(fHasCustomMode ? fCustomModeId : kModeBoot),
+	    (unsigned long long)(fVRAMCapacity >> 10));
+	if (fConnectTimer && fConnectProc) {
+		fDynamicConnectPending = true;
+		fConnectTimer->setTimeoutMS(20);
+	}
+	return kIOReturnSuccess;
 }
 
 /*
@@ -473,6 +617,12 @@ BeringiaFramebuffer::start(IOService *provider)
 	fNotifyPending = false;
 	fNotifyStage = 0;
 	fReconnectPending = false;
+	fCurMode = kModeBoot;
+	fHasCustomMode = false;
+	fCustomModeId = kModeCustomB;
+	fCustomWidth = 0;
+	fCustomHeight = 0;
+	fDynamicConnectPending = false;
 	bzero(&video, sizeof(video));
 	if (!getPlatform() || getPlatform()->getConsoleInfo(&video) != kIOReturnSuccess || !video.v_baseAddr ||
 	    video.v_depth != 32 || !video.v_width || !video.v_height || video.v_rowBytes < video.v_width * 4) {
@@ -480,26 +630,32 @@ BeringiaFramebuffer::start(IOService *provider)
 		    (unsigned long)video.v_baseAddr, (unsigned long)video.v_depth);
 		return false;
 	}
-	fWidth = (UInt32)video.v_width;
-	fHeight = (UInt32)video.v_height;
-	fStride = (UInt32)video.v_rowBytes;
+	fBootWidth = fWidth = (UInt32)video.v_width;
+	fBootHeight = fHeight = (UInt32)video.v_height;
+	fBootStride = fStride = (UInt32)video.v_rowBytes;
+	IOByteCount bootLen = (IOByteCount)fStride * fHeight;
+	if (fVRAMCapacity < bootLen) {
+		fVRAMCapacity = bootLen;
+	}
 	/* The fixed CVT-RB mode's vertical blanking: 77 lines, at least 460 us at 144 Hz. */
 	fVBlank = kVBlank;
 	fVBLTicks = fVBLLateTicks = fVBLSkipped = 0;
 	/* provider memory: the device-tree node describes the region the loader reserved; a virtual PCI device has no
-	 * bars, and the loader's PE_Video already names the same memory */
+	 * bars, and BeringiaDisplayHost passes the full DT capacity via beringia_framebuffer_create(vramCap) */
 	mem = provider->getDeviceMemoryWithIndex(0);
 	if (mem) {
 		if (video.v_baseAddr < mem->getPhysicalAddress() ||
-		    video.v_baseAddr + (UInt64)video.v_rowBytes * video.v_height >
-		    mem->getPhysicalAddress() + mem->getLength()) {
+		    video.v_baseAddr + bootLen > mem->getPhysicalAddress() + mem->getLength()) {
 			IOLog("BeringiaFramebuffer: the boot framebuffer is not inside the provider's memory\n");
 			return false;
 		}
-		fVRAM = IODeviceMemory::withSubRange(mem, video.v_baseAddr - mem->getPhysicalAddress(),
-		    (IOByteCount)fStride * fHeight);
+		IOByteCount avail = mem->getLength() - (video.v_baseAddr - mem->getPhysicalAddress());
+		if (avail > fVRAMCapacity) {
+			fVRAMCapacity = avail;
+		}
+		fVRAM = IODeviceMemory::withSubRange(mem, video.v_baseAddr - mem->getPhysicalAddress(), fVRAMCapacity);
 	} else if (OSDynamicCast(IOPCIDevice, provider) != NULL) {
-		fVRAM = IODeviceMemory::withRange(video.v_baseAddr, (IOByteCount)fStride * fHeight);
+		fVRAM = IODeviceMemory::withRange(video.v_baseAddr, fVRAMCapacity);
 	} else {
 		IOLog("BeringiaFramebuffer: the provider has no memory for the boot framebuffer\n");
 		return false;
@@ -1110,6 +1266,14 @@ BeringiaFramebuffer::raiseConnectChange(OSObject *owner, IOTimerEventSource *sen
 	UInt16 flags;
 	UInt8 shell;
 
+	if (self->fDynamicConnectPending) {
+		self->fDynamicConnectPending = false;
+		if (self->fConnectProc) {
+			IOLog("BeringiaFramebuffer: raising connect-change for dynamic mode update\n");
+			self->fConnectProc(self->fConnectTarget, self->fConnectRef);
+		}
+		return;
+	}
 	if (self->fNotifyPending) {
 		self->fNotifyPending = false;
 		if (beringiaFBNotify()) {
@@ -1271,14 +1435,20 @@ IOItemCount
 BeringiaFramebuffer::getDisplayModeCount(void)
 {
 	TRACE("getDisplayModeCount");
-	return 1;
+	return fHasCustomMode ? 2 : 1;
 }
 
 IOReturn
 BeringiaFramebuffer::getDisplayModes(IODisplayModeID *allDisplayModes)
 {
 	TRACE("getDisplayModes");
-	allDisplayModes[0] = kMode;
+	if (!allDisplayModes) {
+		return kIOReturnBadArgument;
+	}
+	allDisplayModes[0] = kModeBoot;
+	if (fHasCustomMode) {
+		allDisplayModes[1] = fCustomModeId;
+	}
 	return kIOReturnSuccess;
 }
 
@@ -1287,6 +1457,7 @@ BeringiaFramebuffer::getInformationForDisplayMode(IODisplayModeID mode, IODispla
 {
 	static int probed;
 	char probeName[32];
+	UInt32 w, h, stride;
 
 	TRACE("getInformationForDisplayMode(%d)", (int)mode);
 	if (!probed) {
@@ -1295,21 +1466,16 @@ BeringiaFramebuffer::getInformationForDisplayMode(IODisplayModeID mode, IODispla
 		IOLog("BeringiaFramebuffer: probe getInformationForDisplayMode by %s: IODisplay %s\n",
 		    probeName, beringiaFBDisplayPresent(this) ? "present" : "absent");
 	}
-	if (mode != kMode || !info) {
+	if (!info || !modeGeom(mode, &w, &h, &stride)) {
 		return kIOReturnBadArgument;
 	}
-	/* Fields as AppleParavirtFramebuffer::getInformationForDisplayMode (0x5b1c) fills them: nominal size,
-	 * refreshRate in 16.16, maxDepthIndex, flags (imageWidth/Height stay 0, which the struct allows).  That
-	 * reference sets maxDepthIndex 2 and flags 0x80000000 (kIODetailedTimingValid) because it serves depths 0..2
-	 * from one timing; this driver has one depth, so maxDepthIndex 0 and the documented mode flags.  CoreDisplay's
-	 * mode selection tests kDisplayModeValidFlag (bit 0, inside 0x1200001) in _IOFBCreateSharedCursor
-	 * (0x7ff804fcb9d4), so the Valid bit is what makes it adopt the mode. */
 	bzero(info, sizeof(*info));
-	info->nominalWidth = fWidth;
-	info->nominalHeight = fHeight;
-	info->refreshRate = kRefreshHz << 16;
+	info->nominalWidth = w;
+	info->nominalHeight = h;
+	info->refreshRate = refreshFor(w, h) << 16;
 	info->maxDepthIndex = 0;
-	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kDisplayModeDefaultFlag;
+	bool isDefault = fHasCustomMode ? (mode == fCustomModeId) : (mode == kModeBoot);
+	info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | (isDefault ? kDisplayModeDefaultFlag : 0);
 	return kIOReturnSuccess;
 }
 
@@ -1323,19 +1489,14 @@ IOReturn
 BeringiaFramebuffer::getPixelInformation(IODisplayModeID mode, IOIndex depth, IOPixelAperture aperture,
     IOPixelInformation *pixelInfo)
 {
+	UInt32 w, h, stride;
+
 	TRACE("getPixelInformation(%d, %d, %d)", (int)mode, (int)depth, (int)aperture);
-	if (mode != kMode || depth != 0 || aperture != kIOFBSystemAperture || !pixelInfo) {
+	if (depth != 0 || aperture != kIOFBSystemAperture || !pixelInfo || !modeGeom(mode, &w, &h, &stride)) {
 		return kIOReturnBadArgument;
 	}
-	/* AppleParavirtFramebuffer::getPixelInformation (0x5d58) accepts depth < 3 and aperture 0 from one timing and
-	 * fills bytesPerRow = activeWidth*4, bitsPerPixel 32, pixelType kIORGBDirectPixels (2), componentCount 3,
-	 * bitsPerComponent 8, IO32BitDirectPixels and the active size; it happens to store the masks as B,G,R
-	 * (0xff/0xff00/0xff0000 at componentMasks[0..2]), although IOGraphicsTypes.h documents R,G,B order.  This
-	 * driver uses the documented order, as AppleVirtualGraphics' AppleCirrusGD5446FB::getPixelInformation (0xd56)
-	 * does (0xff0000/0xff00/0xff).  bytesPerRow here is the boot stride, which may be padded; there is one depth,
-	 * so depth 0 is the only accepted one. */
 	bzero(pixelInfo, sizeof(*pixelInfo));
-	pixelInfo->bytesPerRow = fStride;
+	pixelInfo->bytesPerRow = stride;
 	pixelInfo->bytesPerPlane = 0;
 	pixelInfo->bitsPerPixel = 32;
 	pixelInfo->pixelType = kIORGBDirectPixels;
@@ -1345,8 +1506,8 @@ BeringiaFramebuffer::getPixelInformation(IODisplayModeID mode, IOIndex depth, IO
 	pixelInfo->componentMasks[1] = 0x0000ff00;
 	pixelInfo->componentMasks[2] = 0x000000ff;
 	strlcpy(pixelInfo->pixelFormat, IO32BitDirectPixels, sizeof(pixelInfo->pixelFormat));
-	pixelInfo->activeWidth = fWidth;
-	pixelInfo->activeHeight = fHeight;
+	pixelInfo->activeWidth = w;
+	pixelInfo->activeHeight = h;
 	/* CoreDisplay reads these flags when it maps the VRAM.  In CoreDisplay::Framebuffer's constructor
 	 * (0x7ff80509b29a) it tests pixelInfo.flags bits 16/17 at 0x7ff80509bacd / 0x7ff80509badd and calls
 	 * IOConnectMapMemory64(connect, 0x6e, task, &addr, &size, options) at 0x7ff80509bb14 with options
@@ -1375,22 +1536,31 @@ BeringiaFramebuffer::getCurrentDisplayMode(IODisplayModeID *mode, IOIndex *depth
 		    probeName, beringiaFBDisplayPresent(this) ? "present" : "absent");
 	}
 	if (mode) {
-		*mode = kMode;
+		*mode = fCurMode;
 	}
 	if (depth) {
 		*depth = 0;
 	}
-	/* AppleParavirtFramebuffer::getCurrentDisplayMode (0x5aa8) returns its stored mode and depth 2, matching its
-	 * maxDepthIndex 2; here one mode and depth 0, matching getInformationForDisplayMode. */
 	return kIOReturnSuccess;
 }
 
 IOReturn
 BeringiaFramebuffer::setDisplayMode(IODisplayModeID mode, IOIndex depth)
 {
-	IOReturn r = mode == kMode && depth == 0 ? kIOReturnSuccess : kIOReturnBadArgument;
+	UInt32 w, h, stride;
+	IOReturn r = (depth == 0 && modeGeom(mode, &w, &h, &stride)) ? kIOReturnSuccess : kIOReturnBadArgument;
 
 	TRACE("setDisplayMode(%d, %d)", (int)mode, (int)depth);
+	if (r == kIOReturnSuccess) {
+		if (fCurMode != mode || fWidth != w || fHeight != h || fStride != stride) {
+			fCurMode = mode;
+			fWidth = w;
+			fHeight = h;
+			fStride = stride;
+			buildEDIDFor(w, h);
+			IOLog("BeringiaFramebuffer: active mode %d -> %ux%u (stride %u)\n", (int)mode, w, h, stride);
+		}
+	}
 	/* T13: WindowServer's mode set comes ~11 s after the boot open, once its IOFramebufferUserClient is connected.
 	 * Raising the connect-change again here makes IOFramebuffer::processConnectChange (0xaa4c) run updateOnline
 	 * (0x18522) and displaysOnline (0x18274) with the client present; then (beringia_fbnotify) re-deliver the
@@ -1413,31 +1583,29 @@ BeringiaFramebuffer::getStartupDisplayMode(IODisplayModeID *mode, IOIndex *depth
 IOReturn
 BeringiaFramebuffer::setStartupDisplayMode(IODisplayModeID mode, IOIndex depth)
 {
-	return mode == kMode && depth == 0 ? kIOReturnSuccess : kIOReturnBadArgument;
+	UInt32 w, h, stride;
+	return depth == 0 && modeGeom(mode, &w, &h, &stride) ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
 IOReturn
 BeringiaFramebuffer::getTimingInfoForDisplayMode(IODisplayModeID mode, IOTimingInformation *info)
 {
+	UInt32 w, h, stride;
+
 	TRACE("getTimingInfoForDisplayMode(%d)", (int)mode);
-	if (mode != kMode || !info) {
+	if (!info || !modeGeom(mode, &w, &h, &stride)) {
 		return kIOReturnBadArgument;
 	}
-	/* The API is IODetailedTimingInformationV2 (IOGraphicsTypes.h); CoreDisplay's
-	 * IOFBGetDisplayModeTimingInformation (0x7ff804fcbf70) copies 0xa0 bytes of it out of the mode cache, so the
-	 * v2 fields are what it consumes.  AppleParavirtFramebuffer::getTimingInfoForDisplayMode (0x5bfa) instead
-	 * returns appleTimingID 0 with kIODetailedTimingValid cleared (it publishes timing through setDetailedTimings);
-	 * here the detailed timing is the mode's only description, so the Valid flag and v2 fields are filled. */
 	bzero(info, sizeof(*info));
 	info->appleTimingID = kIOTimingIDInvalid;
 	info->flags = kIODetailedTimingValid;
 	IODetailedTimingInformationV2 *t = &info->detailedInfo.v2;
-	t->pixelClock = t->minPixelClock = t->maxPixelClock = pixelClock();
-	t->horizontalActive = fWidth;
+	t->pixelClock = t->minPixelClock = t->maxPixelClock = pixelClockFor(w, h);
+	t->horizontalActive = w;
 	t->horizontalBlanking = kHBlank;
 	t->horizontalSyncOffset = kHFront;
 	t->horizontalSyncPulseWidth = kHSync;
-	t->verticalActive = fHeight;
+	t->verticalActive = h;
 	t->verticalBlanking = fVBlank;
 	t->verticalSyncOffset = kVFront;
 	t->verticalSyncPulseWidth = kVSync;
@@ -1769,6 +1937,20 @@ BeringiaFramebuffer::setAttribute(IOSelect attribute, uintptr_t value)
 IOReturn
 BeringiaFramebuffer::newUserClient(task_t owningTask, void *securityID, UInt32 type, IOUserClient **handler)
 {
+	if (type == kBeringiaModeClientType) {
+		BeringiaModeUserClient *uc = new BeringiaModeUserClient;
+		if (!uc || !uc->initWithTask(owningTask, securityID, type)) {
+			OSSafeReleaseNULL(uc);
+			return kIOReturnNoMemory;
+		}
+		if (!uc->attach(this) || !uc->start(this)) {
+			uc->detach(this);
+			uc->release();
+			return kIOReturnUnsupported;
+		}
+		*handler = uc;
+		return kIOReturnSuccess;
+	}
 	IOReturn r = IOFramebuffer::newUserClient(owningTask, securityID, type, handler);
 
 	beringiaFbProbeOpen(type, r, (r == kIOReturnSuccess) ? *handler : NULL);
@@ -1963,7 +2145,7 @@ beringia_framebuffer_info(IOService *framebuffer, BeringiaFramebufferInfo *info)
 
 /* BeringiaDisplayHost's way in: a new, initialised instance under the virtual PCI device. */
 IOService *
-beringia_framebuffer_create(void)
+beringia_framebuffer_create(unsigned long long vramCapacity)
 {
 	BeringiaFramebuffer *fb = new BeringiaFramebuffer;
 
@@ -1973,6 +2155,7 @@ beringia_framebuffer_create(void)
 		}
 		return NULL;
 	}
+	fb->fVRAMCapacity = (IOByteCount)vramCapacity;
 	return fb;
 }
 

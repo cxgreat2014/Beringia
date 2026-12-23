@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# beringia-agent: unified macOS guest integration binary (v0.3.0 / 6.2, mirroring VMware vmtoolsd).
+# Consolidates the 5 legacy guest launchd items (beringia-chand, beringia-mount, beringia-displays-agent,
+# pmset awake, defaults nosaver) into one binary packaged inside BeringiaAgent.app:
+#   - `--daemon` (LaunchDaemon, root): console channel + BeringiaFS auto-mount + pmset awake
+#   - `--gui`    (LaunchAgent, Aqua):  displays/window integration + screensaver off (+ dynamic resolution)
+#   - `--ctl`    (CLI bridge):         bridges the displays-agent Unix socket to stdin/stdout
+[package]
+name = "beringia-guest-agent"
+version.workspace = true
+edition.workspace = true
+license = "GPL-2.0-only"
+publish = false
+
+[[bin]]
+name = "beringia-agent"
+path = "src/main.rs"
+
+[dependencies]
+beringia-displays-agent = { path = "../displays-agent" }
+beringia-guest-chand = { path = "../guest-chand" }
+beringia-guest-mount = { path = "../guest-mount" }
+libc = "0.2"

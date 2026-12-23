@@ -258,14 +258,20 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 
 static int reserve_fb(struct ldr *l)
 {
-	u64 size, top = l->low.pa + l->low.size, j;
+	u64 size, boot_size, min_dynamic = 34ULL << 20, top = l->low.pa + l->low.size, j;
 	u32 *px;
 	int i;
 
 	if (!l->fb_width)
 		return 0;
 	l->fb_stride = l->fb_width * 4;
-	size = ((u64)l->fb_stride * l->fb_height + (2ULL << 20) - 1) & ~((2ULL << 20) - 1);
+	boot_size = ((u64)l->fb_stride * l->fb_height + (2ULL << 20) - 1) & ~((2ULL << 20) - 1);
+	/* Reserve at least 34 MiB (covers up to 3840x2160x4) when low carve-out has ample room so
+	 * BeringiaFramebuffer.kext can switch display modes dynamically without reallocating VRAM. */
+	size = (boot_size < min_dynamic && min_dynamic <= l->low.size / 4) ? min_dynamic : boot_size;
+	if (size > l->low.size / 4 || top - size < l->physfree) {
+		size = boot_size;
+	}
 	if (size > l->low.size / 4 || top - size < l->physfree) {
 		bh_logf(l->inst, "xnu: no room for a %ux%u framebuffer in the low carve-out", l->fb_width, l->fb_height);
 		return -ENOSPC;

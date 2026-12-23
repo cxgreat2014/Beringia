@@ -135,6 +135,43 @@ pub enum Over {
     Nothing,
 }
 
+/// When a detached macOS window dragged over the macOS desktop window in Hybrid (`Borderless`) mode re-docks back
+/// onto Display 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum RedockPolicy {
+    /// Default: only when the detached window's full bounds lie within the macOS desktop window.
+    #[default]
+    FullBounds,
+    /// Explicit: only when the user holds Alt while dropping inside the macOS desktop window.
+    Explicit,
+}
+
+/// True when the entire detached window `w` (display 2 local points) lies inside the Windows desktop content rect
+/// `g.inputs.desktop`, allowing a 2 px DPI-rounding tolerance.
+fn wholly_inside_desktop(g: &Geometry, w: &Win) -> bool {
+    let desktop = g.inputs.desktop;
+    if desktop.is_empty() {
+        return false;
+    }
+    let tl = d2_to_win(
+        &g.inputs,
+        &g.arr,
+        g.arr.d2_x as f64 + w.x as f64,
+        g.arr.d2_y as f64 + w.y as f64,
+    );
+    let br = d2_to_win(
+        &g.inputs,
+        &g.arr,
+        g.arr.d2_x as f64 + (w.x + w.w as i32) as f64,
+        g.arr.d2_y as f64 + (w.y + w.h as i32) as f64,
+    );
+    const TOL: i32 = 2;
+    tl.0 >= desktop.x - TOL
+        && tl.1 >= desktop.y - TOL
+        && br.0 <= desktop.x + desktop.w as i32 + TOL
+        && br.1 <= desktop.y + desktop.h as i32 + TOL
+}
+
 /// The pointer's state across events: a press decides where its drag goes.
 #[derive(Debug)]
 pub struct Pointer {
@@ -146,6 +183,7 @@ pub struct Pointer {
     /// desktop window only docks it back when the window itself actually moved (not on a click,
     /// in-window text/scrollbar drag, or edge resize).
     press_win: Option<(u32, i32, i32, u32, u32)>,
+    policy: RedockPolicy,
 }
 
 impl Default for Pointer {
@@ -156,20 +194,87 @@ impl Default for Pointer {
             carried: false,
             last_d1: None,
             press_win: None,
+            policy: RedockPolicy::FullBounds,
         }
     }
 }
 
 impl Pointer {
+    pub fn set_policy(&mut self, policy: RedockPolicy) {
+        self.policy = policy;
+    }
+
+    pub fn policy(&self) -> RedockPolicy {
+        self.policy
+    }
+
+    /// Find the display 2 window currently being dragged (and confirm it actually moved, not a click or resize).
+    fn dragged_d2_win<'a>(&self, g: &Geometry, screen: (i32, i32), wins: &'a [Win]) -> Option<&'a Win> {
+        let on_d2 = matches!(self.origin, Over::Piece(_)) || (self.origin == Over::Desktop && self.carried);
+        if !on_d2 || g.inputs.mode != Mode::Borderless {
+            return None;
+        }
+        let p = win_to_d2(&g.inputs, &g.arr, screen.0, screen.1);
+        let (px, py) = (p.0 - g.arr.d2_x as f64, p.1 - g.arr.d2_y as f64);
+        let under = |w: &&Win| {
+            px >= w.x as f64 && px < w.x as f64 + w.w as f64 && py >= w.y as f64 && py < w.y as f64 + w.h as f64
+        };
+        let w = match self.origin {
+            Over::Piece(wid) => wins.iter().find(|w| w.wid == wid),
+            _ => wins.iter().filter(|w| w.layer == 0).find(under),
+        }?;
+        let moved = match self.origin {
+            Over::Desktop if self.carried => true,
+            Over::Piece(_) => self
+                .press_win
+                .is_some_and(|(wid, ox, oy, ow, oh)| wid == w.wid && (w.x, w.y) != (ox, oy) && (w.w, w.h) == (ow, oh)),
+            _ => false,
+        };
+        moved.then_some(w)
+    }
+
+    fn satisfies_redock(&self, g: &Geometry, screen: (i32, i32), w: &Win, alt_held: bool) -> bool {
+        let desktop = g.inputs.desktop;
+        let inside = !desktop.is_empty() && desktop.contains(screen.0, screen.1);
+        match self.policy {
+            RedockPolicy::FullBounds => wholly_inside_desktop(g, w),
+            RedockPolicy::Explicit => alt_held && inside,
+        }
+    }
+
+    /// True while dragging a detached display 2 window in Hybrid mode that would re-dock into the macOS desktop
+    /// window if released right now (drives the translucent drop-zone preview highlight).
+    pub fn redock_preview(&self, g: &Geometry, screen: (i32, i32), wins: &[Win], alt_held: bool) -> bool {
+        if self.held & LEFT == 0 {
+            return false;
+        }
+        let Some(w) = self.dragged_d2_win(g, screen, wins) else {
+            return false;
+        };
+        self.satisfies_redock(g, screen, w, alt_held)
+    }
+
     /// The messages for the agent for the pointer at `screen` (Windows pixels) with `buttons` held, over `over`:
     ///   - a press on a piece raises its window first;
     ///   - display 1's point while the pointer is in the desktop window (or its drag began there), display 2's else;
     ///   - a left drag that began in the desktop window and leaves it is carried: `carry` at the last display 1 point,
     ///     then display 2's points;
-    ///   - a left drag on display 2 released inside the desktop window moves the window under it to display 1 at
-    ///     the same place (borderless mode only: the windows-only mode's desktop is notional);
+    ///   - a left drag on display 2 released while satisfying [`RedockPolicy`] moves the window back to display 1
+    ///     (borderless mode only: the windows-only mode's desktop is notional);
     ///   - display 1's point on one of display 1's menus (windows-only mode), not raised: they are not AX windows.
     pub fn event(&mut self, g: &Geometry, screen: (i32, i32), buttons: u32, over: Over, wins: &[Win]) -> Vec<Msg> {
+        self.event_with_alt(g, screen, buttons, over, wins, false)
+    }
+
+    pub fn event_with_alt(
+        &mut self,
+        g: &Geometry,
+        screen: (i32, i32),
+        buttons: u32,
+        over: Over,
+        wins: &[Win],
+        alt_held: bool,
+    ) -> Vec<Msg> {
         let mut out = Vec::new();
         if self.held == 0 && buttons != 0 {
             self.origin = over;
@@ -218,36 +323,19 @@ impl Pointer {
             });
         }
         let released = self.held & !buttons;
-        let on_d2 = matches!(self.origin, Over::Piece(_)) || (self.origin == Over::Desktop && self.carried);
-        if released & LEFT != 0 && inside && on_d2 && g.inputs.mode == Mode::Borderless {
-            let p = d2(screen);
-            let (px, py) = (p.0 - g.arr.d2_x as f64, p.1 - g.arr.d2_y as f64);
-            let under = |w: &&Win| {
-                px >= w.x as f64 && px < w.x as f64 + w.w as f64 && py >= w.y as f64 && py < w.y as f64 + w.h as f64
-            };
-            let w = match self.origin {
-                Over::Piece(wid) => wins.iter().find(|w| w.wid == wid),
-                _ => wins.iter().filter(|w| w.layer == 0).find(under),
-            };
-            if let Some(w) = w {
-                let moved = match self.origin {
-                    Over::Desktop if self.carried => true,
-                    Over::Piece(_) => self.press_win.is_some_and(|(wid, ox, oy, ow, oh)| {
-                        wid == w.wid && (w.x, w.y) != (ox, oy) && (w.w, w.h) == (ow, oh)
-                    }),
-                    _ => false,
-                };
-                if moved {
+        if released & LEFT != 0 {
+            if let Some(w) = self.dragged_d2_win(g, screen, wins) {
+                if self.satisfies_redock(g, screen, w, alt_held) {
                     let to = d2_to_d1(
                         &g.inputs,
                         &g.arr,
                         g.arr.d2_x as f64 + w.x as f64,
                         g.arr.d2_y as f64 + w.y as f64,
                     );
-                    // dropped into the desktop window: wholly on display 1, else a part would stay a window of its own
+                    // Clamp to display 1 so the re-docked window sits cleanly inside display 1.
                     let (left, top) = (g.arr.d1_x as f64, g.arr.d1_y as f64);
-                    let right = left + g.inputs.d1_w as f64 - w.w as f64;
-                    let bottom = top + g.inputs.d1_h as f64 - w.h as f64;
+                    let right = (left + g.inputs.d1_w as f64 - w.w as f64).max(left);
+                    let bottom = (top + g.inputs.d1_h as f64 - w.h as f64).max(top);
                     out.push(Msg::Move {
                         wid: w.wid,
                         x: to.0.min(right).max(left),
@@ -451,28 +539,34 @@ mod tests {
     #[test]
     fn a_display_2_window_dropped_into_the_desktop_window_goes_back_to_display_1() {
         let g = geometry(desktop());
+        // Desktop rect is (100..1380, 100..900).
+        // 1. Partially overlapping right edge (1150..1753 > 1380): default FullBounds MUST NOT accidentally re-dock.
         let start = vec![win(37, 0, 1450, 200, 603, 505, 0)];
-        let moved = vec![win(37, 0, 1150, 200, 603, 505, 0)];
+        let partial = vec![win(37, 0, 1150, 200, 603, 505, 0)];
         let mut p = Pointer::default();
         p.event(&g, (1500, 210), LEFT, Over::Piece(37), &start);
-        p.event(&g, (1200, 210), LEFT, Over::Piece(37), &moved);
-        let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &moved);
-        // Windows (1150, 200) is display 1 (1050, 100): the desktop window's client area starts at (100, 100); 603
-        // wide it would end past display 1's 1280, so it lands at 1280 - 603: wholly in the desktop window it was
-        // dropped into (run 20261215-010802: dropped across the edge, it stayed half a window of its own)
-        assert_eq!(
-            m.last(),
-            Some(&Msg::Move {
-                wid: 37,
-                x: 677.0,
-                y: 100.0
-            })
+        p.event(&g, (1200, 210), LEFT, Over::Piece(37), &partial);
+        assert!(
+            !p.redock_preview(&g, (1200, 210), &partial, false),
+            "partial overhang must not trigger drop-zone preview"
         );
+        let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &partial);
+        assert!(
+            !m.iter().any(|x| matches!(x, Msg::Move { .. })),
+            "partial overhang must NOT re-dock back into macOS desktop: {m:?}"
+        );
+
+        // 2. Wholly inside the desktop window (300..500 inside 100..1380, 200..300 inside 100..900): shows preview
+        //    during drag and re-docks on release at the exact same screen place.
         let small_start = vec![win(38, 0, 500, 200, 200, 100, 0)];
         let small_moved = vec![win(38, 0, 300, 200, 200, 100, 0)];
         let mut p = Pointer::default();
         p.event(&g, (550, 210), LEFT, Over::Piece(38), &small_start);
         p.event(&g, (350, 210), LEFT, Over::Piece(38), &small_moved);
+        assert!(
+            p.redock_preview(&g, (350, 210), &small_moved, false),
+            "wholly inside desktop window activates drop-zone preview"
+        );
         let m = p.event(&g, (350, 210), 0, Over::Piece(38), &small_moved);
         assert_eq!(
             m.last(),
@@ -481,7 +575,39 @@ mod tests {
                 x: 200.0,
                 y: 100.0
             }),
-            "moved inside the desktop window: lands at the same screen place"
+            "moved wholly inside the desktop window: lands at the same screen place"
+        );
+    }
+
+    #[test]
+    fn explicit_redock_policy_requires_alt_key() {
+        let g = geometry(desktop());
+        let start = vec![win(38, 0, 500, 200, 200, 100, 0)];
+        let moved = vec![win(38, 0, 300, 200, 200, 100, 0)];
+        let mut p = Pointer::default();
+        p.set_policy(RedockPolicy::Explicit);
+
+        // Without Alt: even wholly inside desktop window does NOT preview or re-dock.
+        p.event_with_alt(&g, (550, 210), LEFT, Over::Piece(38), &start, false);
+        p.event_with_alt(&g, (350, 210), LEFT, Over::Piece(38), &moved, false);
+        assert!(!p.redock_preview(&g, (350, 210), &moved, false));
+        let m = p.event_with_alt(&g, (350, 210), 0, Over::Piece(38), &moved, false);
+        assert!(!m.iter().any(|x| matches!(x, Msg::Move { .. })));
+
+        // With Alt held while dropping inside desktop window: previews AND re-docks (even if partially overhanging).
+        let big_start = vec![win(37, 0, 1450, 200, 603, 505, 0)];
+        let big_moved = vec![win(37, 0, 1150, 200, 603, 505, 0)];
+        p.event_with_alt(&g, (1500, 210), LEFT, Over::Piece(37), &big_start, false);
+        p.event_with_alt(&g, (1200, 210), LEFT, Over::Piece(37), &big_moved, true);
+        assert!(p.redock_preview(&g, (1200, 210), &big_moved, true));
+        let m = p.event_with_alt(&g, (1200, 210), 0, Over::Piece(37), &big_moved, true);
+        assert_eq!(
+            m.last(),
+            Some(&Msg::Move {
+                wid: 37,
+                x: 677.0,
+                y: 100.0
+            })
         );
     }
 

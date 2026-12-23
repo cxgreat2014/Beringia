@@ -3,9 +3,10 @@
 //! and again after the relay restarts; each round, every live surface's newest frame shown (surface 0 in the desktop
 //! window, the others in their own windows) and ACKed once shown; the windows' input sent up the control connection;
 //! the sound on threads of its own. Closing the desktop window ends it (0).
-use crate::borderless::{pieces, pieces1, Geometry, Over, Pointer};
+use crate::borderless::{pieces, pieces1, Geometry, Over, Pointer, RedockPolicy};
 use crate::control::{Control, Target as ControlTarget};
 use crate::desktop::Desktop;
+use crate::dropzone::DropZone;
 use crate::dump::Dump;
 use crate::events::{self, Ev, DESKTOP_CLASS, SURFACE_CLASS};
 use crate::fps::end_line;
@@ -35,18 +36,20 @@ use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F11};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_NOREPEAT, VK_F11, VK_MENU,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassW,
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOW,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, IsIconic, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
-[--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] \
+[--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] [--redock full|explicit] \
 [--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
@@ -66,6 +69,7 @@ struct Options {
     sound_input: Option<String>,
     mode: Mode,
     menubar: bool,
+    redock: RedockPolicy,
     agent_cli: String,
     agent_user: String,
     agent_instance: u32,
@@ -99,6 +103,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         sound_input: None,
         mode: Mode::Desktop,
         menubar: true,
+        redock: RedockPolicy::FullBounds,
         agent_cli: "beringia".into(),
         agent_user: String::new(),
         agent_instance: 0,
@@ -136,6 +141,13 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
                     "shown" => true,
                     "hidden" => false,
                     v => return Err(format!("--menubar {v}: shown or hidden")),
+                }
+            }
+            "--redock" => {
+                o.redock = match val()?.as_str() {
+                    "full" => RedockPolicy::FullBounds,
+                    "explicit" => RedockPolicy::Explicit,
+                    v => return Err(format!("--redock {v}: full or explicit")),
                 }
             }
             "--agent-cli" => o.agent_cli = val()?,
@@ -309,16 +321,24 @@ struct Side {
     menubar: bool,
     agent: Vec<String>,
     agent_tcp: Option<String>,
+    /// True when a real agent endpoint was configured (`--distro` or `--agent-tcp`), allowing Window mode to also
+    /// stay connected for VMware-style dynamic Display 1 resolution auto-fit (v0.3.0 / 6.1).
+    has_agent_target: bool,
     link: Option<Link>,
     /// true only after the live displays agent has answered on `link`; until then (e.g. macOS Login Screen or Setup
     /// Assistant) desktop pointer events fall through to the kernel HID mouse instead of being dropped.
     agent_ready: bool,
     next_link: Instant,
+    /// Dynamic guest resolution auto-fit state (250 ms debounce after interactive resize / maximize).
+    resize_in_progress: bool,
+    pending_resize: Option<(u32, u32, Instant)>,
+    last_sent_resize: Option<(u32, u32)>,
     geom: Option<Geometry>,
     /// the layout last sent (geom is it with display 2 where macOS placed it)
     asked: Option<Geometry>,
     wins: Vec<Win>,
     pointer: Pointer,
+    dropzone: DropZone,
     pieces: Pieces,
     /// windows-only: display 1's menus (the agent's windows1) and their Windows windows
     wins1: Vec<Win>,
@@ -442,6 +462,10 @@ impl Side {
         self.mode != Mode::Desktop
     }
 
+    fn wants_link(&self) -> bool {
+        self.on() || self.has_agent_target
+    }
+
     /// True only when Borderless/Windows mode is active AND the guest displays agent is actually alive and answering.
     fn agent_ready(&self) -> bool {
         self.on() && self.agent_ready && self.geom.is_some() && self.link.as_ref().is_some_and(|l| l.alive())
@@ -457,14 +481,28 @@ impl Side {
         self.agent_ready = false;
         self.asked = None;
         self.geom = None;
+        self.dropzone.set(None);
         match mode {
             Mode::Desktop => {
-                // Dropping the link ends beringia-displays-agent; macOS destroys virtual display 2 and returns
-                // every window back onto display 1 automatically.
-                self.link = None;
+                // Ask the agent to release virtual display 2 and restore Dock auto-hide while keeping the link alive
+                // for dynamic Display 1 resolution auto-fit (if an agent target is configured).
+                if self.has_agent_target && self.link.as_ref().is_some_and(|l| l.alive()) {
+                    self.send(&Msg::Release);
+                } else {
+                    self.link = None;
+                }
                 self.gone();
-                // SAFETY: show the desktop window if hidden (coming from Windows mode)
-                let _ = unsafe { ShowWindow(desktop.hwnd, SW_SHOW) };
+                // SAFETY: show (and restore if minimized) the desktop window when returning from Windows mode
+                let _ = unsafe {
+                    ShowWindow(
+                        desktop.hwnd,
+                        if IsIconic(desktop.hwnd).as_bool() {
+                            SW_RESTORE
+                        } else {
+                            SW_SHOW
+                        },
+                    )
+                };
                 desktop.invalidate();
             }
             Mode::Borderless => {
@@ -472,12 +510,27 @@ impl Side {
                 self.pieces1.clear();
                 self.dock_piece = None;
                 self.dock_edge = false;
-                // SAFETY: ensure the desktop window is visible
-                let _ = unsafe { ShowWindow(desktop.hwnd, SW_SHOW) };
+                self.pairing.gone();
+                // SAFETY: ensure the desktop window is visible (and restored if minimized)
+                let _ = unsafe {
+                    ShowWindow(
+                        desktop.hwnd,
+                        if IsIconic(desktop.hwnd).as_bool() {
+                            SW_RESTORE
+                        } else {
+                            SW_SHOW
+                        },
+                    )
+                };
                 desktop.invalidate();
                 self.next_link = Instant::now();
             }
             Mode::Windows => {
+                self.wins1.clear();
+                self.pieces1.clear();
+                self.dock_piece = None;
+                self.dock_edge = false;
+                self.pairing.gone();
                 // SAFETY: hide the desktop window; display 1 menus stay via pieces1
                 let _ = unsafe { ShowWindow(desktop.hwnd, SW_HIDE) };
                 self.next_link = Instant::now();
@@ -487,7 +540,7 @@ impl Side {
 
     /// The agent's link, started again two seconds after it ended.
     fn connect(&mut self) {
-        if !self.on() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
+        if !self.wants_link() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
             return;
         }
         if let Some(mut l) = self.link.take() {
@@ -521,7 +574,10 @@ impl Side {
         self.dock_edge = false;
         // or the next frame of display 2 brings the windows back from a list of before
         self.pairing.gone();
+        let policy = self.pointer.policy();
         self.pointer = Pointer::default();
+        self.pointer.set_policy(policy);
+        self.dropzone.set(None);
     }
 
     fn send(&mut self, m: &Msg) {
@@ -554,11 +610,8 @@ impl Side {
             )
         };
         let d = if borderless {
-            let scale = dpi.max(96) as f64 / 96.0;
-            desktop.fit(
-                (d1_w as f64 * scale).round() as u32,
-                (d1_h as f64 * scale).round() as u32,
-            );
+            // Hybrid mode (v0.3.0 / 6.1): allow manual resize & maximize instead of locking window size with
+            // desktop.fit(); flush_resize() requests a matching dynamic Display 1 mode after 250 ms debounce.
             let (lx, ly, lw, lh) = input::letterbox(client(desktop.hwnd), (d1_w, d1_h));
             let (x, y) = screen_point(desktop.hwnd, lx, ly);
             Rect { x, y, w: lw, h: lh }
@@ -587,6 +640,46 @@ impl Side {
             self.send(&Msg::Menubar(self.menubar));
             self.asked = Some(g);
             self.geom = Some(g);
+        }
+    }
+
+    /// Record the desktop window's target logical guest resolution after a WM_SIZE / WM_EXITSIZEMOVE so
+    /// [`Self::flush_resize`] can ask `beringia-agent --gui` to dynamically switch Display 1's mode once the drag
+    /// settles for 250 ms (VMware-style auto-fit, v0.3.0 / 6.1).
+    fn queue_resize(&mut self, desktop: &Desktop) {
+        if self.mode == Mode::Windows || desktop.minimized() || !self.wants_link() {
+            return;
+        }
+        let (cw, ch) = client(desktop.hwnd);
+        // SAFETY: query window monitor DPI
+        let dpi = unsafe { GetDpiForWindow(desktop.hwnd) }.max(96) as f64;
+        let scale = (dpi / 96.0).max(1.0);
+        let gw = ((cw as f64 / scale).round() as u32).clamp(640, 3840) & !7;
+        let gh = ((ch as f64 / scale).round() as u32).clamp(480, 2160) & !1;
+        self.pending_resize = Some((gw, gh, Instant::now()));
+    }
+
+    fn flush_resize(&mut self, desktop: &Desktop, view_only: bool) {
+        if desktop.guest.is_some() && desktop.guest == self.last_sent_resize {
+            self.last_sent_resize = None;
+        }
+        if view_only || self.resize_in_progress || self.mode == Mode::Windows {
+            return;
+        }
+        let Some((gw, gh, when)) = self.pending_resize else {
+            return;
+        };
+        if when.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        if !self.link.as_ref().is_some_and(|l| l.alive()) {
+            return;
+        }
+        self.pending_resize = None;
+        if desktop.guest != Some((gw, gh)) && self.last_sent_resize != Some((gw, gh)) {
+            println!("beringia-windows: requesting dynamic guest resize -> {gw}x{gh}");
+            self.send(&Msg::Resize { w: gw, h: gh });
+            self.last_sent_resize = Some((gw, gh));
         }
     }
 
@@ -686,9 +779,16 @@ impl Side {
             Over::Nothing
         };
         let screen = screen_point(hwnd, x, y);
-        for m in self.pointer.event(&g, screen, buttons, over, &self.wins) {
+        // SAFETY: query Alt key state for explicit re-dock policy
+        let alt_held = unsafe { (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+        for m in self
+            .pointer
+            .event_with_alt(&g, screen, buttons, over, &self.wins, alt_held)
+        {
             self.send(&m);
         }
+        let preview = self.pointer.redock_preview(&g, screen, &self.wins, alt_held);
+        self.dropzone.set(preview.then_some(g.inputs.desktop));
     }
 
     /// Every 5 seconds while a mode is on: display 2's windows and the rate of its frames shown in them; display 1's
@@ -961,13 +1061,22 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         menubar: o.menubar,
         agent: wsl_command(&o.distro, &o.agent_user, &o.agent_cli, o.agent_instance),
         agent_tcp: o.agent_tcp.clone(),
+        has_agent_target: !o.distro.is_empty() || o.agent_tcp.is_some(),
         link: None,
         agent_ready: false,
         next_link: Instant::now(),
+        resize_in_progress: false,
+        pending_resize: None,
+        last_sent_resize: None,
         geom: None,
         asked: None,
         wins: Vec::new(),
-        pointer: Pointer::default(),
+        pointer: {
+            let mut p = Pointer::default();
+            p.set_policy(o.redock);
+            p
+        },
+        dropzone: DropZone::new(instance),
         pieces: Pieces::new(instance, 2),
         wins1: Vec::new(),
         pieces1: Pieces::new(instance, 1),
@@ -1098,7 +1207,16 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     }
                 }
                 Ev::Close { hwnd } => surfaces.close(hwnd),
-                Ev::Size { hwnd } if hwnd == desktop.hwnd => desktop.resized(&gpu),
+                Ev::Size { hwnd } if hwnd == desktop.hwnd => {
+                    desktop.resized(&gpu);
+                    side.queue_resize(&desktop);
+                }
+                Ev::SizeMove { hwnd, active } if hwnd == desktop.hwnd => {
+                    side.resize_in_progress = active;
+                    if !active {
+                        side.queue_resize(&desktop);
+                    }
+                }
                 Ev::SetMode(code) => {
                     let next = match code {
                         1 => Mode::Borderless,
@@ -1106,6 +1224,16 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                         _ => Mode::Desktop,
                     };
                     side.set_mode(next, &mut desktop);
+                }
+                Ev::SetRedock(code) => {
+                    let policy = if code == 1 {
+                        RedockPolicy::Explicit
+                    } else {
+                        RedockPolicy::FullBounds
+                    };
+                    println!("beringia-windows: live redock policy -> {policy:?}");
+                    side.pointer.set_policy(policy);
+                    side.dropzone.set(None);
                 }
                 _ => {
                     for (s, r) in inp.event(&e, &desktop, &mut surfaces) {
@@ -1195,6 +1323,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         side.connect();
         side.take();
         side.layout(&desktop);
+        side.flush_resize(&desktop, inp.off);
         side.poll_dock_edge(inp.off);
         side.figures(desktop.meter.frames);
         if let Some(l) = crate::fps::minimized_line(&mut was_minimized, desktop.minimized()) {

@@ -1048,6 +1048,19 @@ enum PatchCommand {
         /// The mounted volume
         mount: PathBuf,
     },
+    /// Unified beringia-agent inside BeringiaAgent.app (replaces chand, fs-mount, displays-agent, awake, nosaver)
+    GuestAgent {
+        /// Account for console sessions, BeringiaFS mounts, and Spaces (default: image's account, else root)
+        #[arg(long)]
+        user: Option<String>,
+        /// Comma-separated Windows drive names to mount via BeringiaFS (e.g. C,D,E)
+        #[arg(long)]
+        drives: Option<String>,
+        /// cargo xtask macos guest-agent's beringia-agent
+        program: PathBuf,
+        /// The mounted volume
+        mount: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1830,6 +1843,30 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
             user,
             mount,
         } => image_settings::remote_login(&mount, key.as_deref(), allow_passwords, &user, patch::ROOT, None)?,
+        PatchCommand::GuestAgent {
+            user,
+            drives,
+            program,
+            mount,
+        } => {
+            let found = account::find(&mount)?;
+            let account = match &user {
+                Some(u) => Some((u.clone(), patch::ACCOUNT)),
+                None => found.clone(),
+            };
+            let session_user = match user {
+                Some(u) => u,
+                None => patch::session_user(found),
+            };
+            let drive_list: Vec<String> = drives
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            patch::guest_agent(&program, &mount, &session_user, &drive_list, patch::ROOT, account)?
+        }
     };
     println!("{said}");
     Ok(ExitCode::SUCCESS)

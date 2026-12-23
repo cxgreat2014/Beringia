@@ -7,8 +7,9 @@
 class IOService;
 class IODeviceMemory;
 
-/* a new, initialised BeringiaFramebuffer (not yet attached or started); NULL on allocation failure */
-IOService *beringia_framebuffer_create(void);
+/* a new, initialised BeringiaFramebuffer (not yet attached or started); NULL on allocation failure.
+ * `vramCapacity` is the full reserved aperture length from the /display device-tree node (0 = boot size only). */
+IOService *beringia_framebuffer_create(unsigned long long vramCapacity = 0);
 
 /* what the accelerator needs: the aperture it scans out into and the geometry */
 struct BeringiaFramebufferInfo {

@@ -19,6 +19,8 @@ pub mod control;
 #[cfg(windows)]
 pub mod desktop;
 #[cfg(windows)]
+pub mod dropzone;
+#[cfg(windows)]
 pub mod dump;
 #[cfg(windows)]
 pub mod events;

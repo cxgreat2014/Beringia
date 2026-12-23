@@ -18,13 +18,15 @@ bool
 BeringiaDisplayHost::start(IOService *provider)
 {
 	IOService *fb;
+	IODeviceMemory *dtMem = provider ? provider->getDeviceMemoryWithIndex(0) : nullptr;
+	unsigned long long vramCap = dtMem ? (unsigned long long)dtMem->getLength() : 0;
 
 	/* without beringia_pci this host is the plain node framebuffer the old personality published: IONDRVFramebuffer
 	 * must not take the node instead (same IOMatchCategory), and without a PCI parent the display stays offline in
 	 * CoreDisplay, which is what the default boot has always shown */
 	uint32_t pci = 0;
 	if (!PE_parse_boot_argn("beringia_pci", &pci, sizeof(pci)) || !pci) {
-		fb = beringia_framebuffer_create();
+		fb = beringia_framebuffer_create(vramCap);
 		if (!fb) {
 			return false;
 		}
@@ -73,7 +75,7 @@ BeringiaDisplayHost::start(IOService *provider)
 	}
 	/* start() does not need the framebuffer; registration is delayed until the AGDC can answer 0x980. */
 
-	fb = beringia_framebuffer_create();
+	fb = beringia_framebuffer_create(vramCap);
 	if (!fb) {
 		return false;
 	}

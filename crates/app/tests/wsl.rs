@@ -292,13 +292,16 @@ fn the_configuration_from_the_cli() {
             "--scroll",
             "natural",
             "--scroll-speed",
-            "medium"
+            "medium",
+            "--redock",
+            "full"
         ]
     );
     let mut d = c.clone();
     d.win_as_cmd = false;
     d.natural_scroll = false;
     d.scroll_speed = "fast".into();
+    d.redock = "explicit".into();
     d.audio_out = Some("扬声器 (Realtek Audio)".into());
     assert_eq!(
         d.desktop_args(),
@@ -309,6 +312,8 @@ fn the_configuration_from_the_cli() {
             "reverse",
             "--scroll-speed",
             "fast",
+            "--redock",
+            "explicit",
             "--sound-output",
             "扬声器 (Realtek Audio)"
         ]

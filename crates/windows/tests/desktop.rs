@@ -184,3 +184,246 @@ fn close_window_flag_closes_target_instance() {
     let status = app.child.wait().unwrap();
     assert_eq!(status.code(), Some(0));
 }
+
+#[test]
+fn live_switch_borderless_to_coherence_shows_windows() {
+    // Regression E2E for v0.3.0 / 6.4: live-switching Hybrid (borderless) -> Coherence (windows) via the
+    // Control Panel's BeringiaMode message must send a new Layout(Windows) to the displays agent, hide the
+    // macOS desktop window, and materialize the migrated macOS windows as visible Windows HWNDs; switching
+    // back to Hybrid must restore the desktop window.
+    use beringia_displays::layout::{arrange, Inputs, Mode};
+    use beringia_displays::proto::{format as fmt_msg, Msg, Reader, Win};
+    use beringia_wire::VAIL2_DISPLAY2;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, RegisterWindowMessageW};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent_port = listener.local_addr().unwrap().port();
+    let modes: Arc<Mutex<Vec<Mode>>> = Arc::new(Mutex::new(Vec::new()));
+    let d2_size: Arc<Mutex<Option<(u32, u32)>>> = Arc::new(Mutex::new(None));
+    let modes_t = modes.clone();
+    let d2_t = d2_size.clone();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_nodelay(true);
+        let reader_stream = stream.try_clone().unwrap();
+        let mut r = Reader::new();
+        let mut seq = 0u64;
+        for line in BufReader::new(reader_stream).lines().map_while(Result::ok) {
+            if let Ok(Some(Msg::Layout {
+                win_virtual,
+                desktop,
+                dpi,
+                mode,
+            })) = r.push(&line)
+            {
+                modes_t.lock().unwrap().push(mode);
+                let inputs = Inputs {
+                    win_virtual,
+                    desktop,
+                    dpi,
+                    d1_w: 640,
+                    d1_h: 360,
+                    mode,
+                };
+                if let Some(a) = arrange(&inputs) {
+                    *d2_t.lock().unwrap() = Some((a.d2_w, a.d2_h));
+                    let _ = stream.write_all(
+                        fmt_msg(&Msg::Display {
+                            w: a.d2_w,
+                            h: a.d2_h,
+                            x: a.d2_x,
+                            y: a.d2_y,
+                            id: 0x3f0041,
+                        })
+                        .as_bytes(),
+                    );
+                    seq += 1;
+                    let list = if mode == Mode::Windows {
+                        vec![Win {
+                            wid: 37,
+                            pid: 100,
+                            layer: 0,
+                            x: 100,
+                            y: 100,
+                            w: 400,
+                            h: 300,
+                            order: 0,
+                            title: "Finder".into(),
+                        }]
+                    } else {
+                        vec![]
+                    };
+                    let _ = stream.write_all(fmt_msg(&Msg::Windows { seq, time: 0, list }).as_bytes());
+                    if mode == Mode::Windows {
+                        let _ = stream.write_all(fmt_msg(&Msg::Windows1 { seq, list: Vec::new() }).as_bytes());
+                    }
+                    let _ = stream.flush();
+                }
+            }
+        }
+    });
+
+    let p = Producer::new("live_switch", 128 << 20);
+    let e = Endpoint::new();
+    let app = App::start(
+        &p,
+        e.port,
+        &[
+            "--mode",
+            "borderless",
+            "--agent-tcp",
+            &format!("127.0.0.1:{agent_port}"),
+        ],
+    );
+    p.publish(0, 0x1000, &surface(0, 1, 640, 360, (0, 0)), 1);
+    wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
+    wait("initial Borderless layout sent to displays agent", 10, || {
+        modes.lock().unwrap().contains(&Mode::Borderless)
+    });
+    let (d2_w, d2_h) = d2_size.lock().unwrap().unwrap();
+    let d2_off = 0x1000 + 2 * (640 * 360 * 4) + 0x10000;
+    let d2_surf = surface(VAIL2_DISPLAY2, 1, d2_w, d2_h, (0, 0));
+    p.publish(1, d2_off, &d2_surf, 1);
+
+    let desktop_hwnd = desktop_window(app.pid()).unwrap().hwnd;
+    assert!(desktop_window(app.pid()).unwrap().visible);
+    assert!(
+        common::surface_windows(app.pid()).is_empty(),
+        "no detached windows in initial borderless state"
+    );
+
+    // Hot-switch Hybrid (Borderless) -> Coherence (Windows)
+    let mode_msg = unsafe { RegisterWindowMessageW(w!("BeringiaMode")) };
+    unsafe {
+        PostMessageW(Some(desktop_hwnd), mode_msg, WPARAM(2), LPARAM(0)).unwrap();
+    }
+    wait("Windows layout sent after live switch", 10, || {
+        modes.lock().unwrap().contains(&Mode::Windows)
+    });
+    p.publish(1, d2_off, &d2_surf, 2);
+    wait("desktop window hidden in Coherence mode", 5, || {
+        desktop_window(app.pid()).is_some_and(|w| !w.visible)
+    });
+    wait("migrated Finder window visible in Coherence mode", 10, || {
+        common::surface_windows(app.pid())
+            .iter()
+            .any(|w| w.title == "Finder" && w.visible)
+    });
+
+    // Hot-switch back Coherence (Windows) -> Hybrid (Borderless)
+    unsafe {
+        PostMessageW(Some(desktop_hwnd), mode_msg, WPARAM(1), LPARAM(0)).unwrap();
+    }
+    wait("desktop window visible again in Hybrid mode", 5, || {
+        desktop_window(app.pid()).is_some_and(|w| w.visible)
+    });
+    p.publish(1, d2_off, &d2_surf, 3);
+    wait("Coherence piece closed after switch back to Borderless", 5, || {
+        common::surface_windows(app.pid()).is_empty()
+    });
+    drop(app);
+}
+
+#[test]
+fn hybrid_manual_resize_sends_dynamic_resize_without_snapping_back() {
+    // Regression E2E for v0.3.0 / 6.1: manually resizing the macOS desktop window in Hybrid (`borderless`) mode
+    // must NOT snap back to the boot guest size, and must send Msg::Resize { w, h } (8-px aligned) to the guest
+    // displays agent after the 250 ms debounce.
+    use beringia_displays::layout::{arrange, Inputs};
+    use beringia_displays::proto::{format as fmt_msg, Msg, Reader};
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent_port = listener.local_addr().unwrap().port();
+    let resizes: Arc<Mutex<Vec<(u32, u32)>>> = Arc::new(Mutex::new(Vec::new()));
+    let resizes_t = resizes.clone();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let _ = stream.set_nodelay(true);
+        let reader_stream = stream.try_clone().unwrap();
+        let mut r = Reader::new();
+        for line in BufReader::new(reader_stream).lines().map_while(Result::ok) {
+            match r.push(&line) {
+                Ok(Some(Msg::Layout {
+                    win_virtual,
+                    desktop,
+                    dpi,
+                    mode,
+                })) => {
+                    let inputs = Inputs {
+                        win_virtual,
+                        desktop,
+                        dpi,
+                        d1_w: 640,
+                        d1_h: 360,
+                        mode,
+                    };
+                    if let Some(a) = arrange(&inputs) {
+                        let _ = stream.write_all(
+                            fmt_msg(&Msg::Display {
+                                w: a.d2_w,
+                                h: a.d2_h,
+                                x: a.d2_x,
+                                y: a.d2_y,
+                                id: 0x3f0041,
+                            })
+                            .as_bytes(),
+                        );
+                        let _ = stream.flush();
+                    }
+                }
+                Ok(Some(Msg::Resize { w, h })) => {
+                    resizes_t.lock().unwrap().push((w, h));
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let p = Producer::new("dyn_resize", 16 << 20);
+    let e = Endpoint::new();
+    let app = App::start(
+        &p,
+        e.port,
+        &[
+            "--mode",
+            "borderless",
+            "--agent-tcp",
+            &format!("127.0.0.1:{agent_port}"),
+        ],
+    );
+    p.publish(0, 0x1000, &surface(0, 1, 640, 360, (0, 0)), 1);
+    wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
+
+    let h = desktop_window(app.pid()).unwrap().hwnd;
+    // Resize the window significantly wider & taller than 640x360.
+    unsafe {
+        SetWindowPos(h, None, 0, 0, 1120, 740, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap();
+    }
+    wait("dynamic Msg::Resize sent after debounce", 5, || {
+        !resizes.lock().unwrap().is_empty()
+    });
+    let (rw, rh) = *resizes.lock().unwrap().last().unwrap();
+    assert_eq!(rw % 8, 0, "dynamic width must be 8-px aligned: {rw}");
+    assert!(rw >= 640 && rh >= 480, "expected valid dynamic size, got {rw}x{rh}");
+    // Confirm the desktop window stayed at the user's resized dimensions (no snap-back).
+    let w = desktop_window(app.pid()).unwrap();
+    assert!(
+        w.client.0 >= 1000 && w.client.1 >= 650,
+        "window snapped back: {:?}",
+        w.client
+    );
+    drop(app);
+}

@@ -36,19 +36,40 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
   display acceptance 35.8/35.6 fps, metaltest CPU + remote dzn, 30 min stress), and step 9 (`crates/{runs,perf,artifacts,
   checks,shots,input,viewer}`, 29 Python tests ported to Rust, `cargo xtask route-c-e2e` and `cargo xtask ioaf2-aux`;
   zero Python files remain in the repository).
-- **Planned for `v0.3.0` (locked UX & architecture upgrades):**
-  1. **Dynamic macOS window resolution auto-fit (VMware-style):** add an `IOUserClient` custom-mode slot +
-     `raiseConnectChange()` flow in `BeringiaFramebuffer.kext` paired with `CGSConfigureDisplayMode` and VAIL2 dynamic
-     epoch rebuilds so resizing or maximizing the Windows desktop window dynamically updates macOS resolution (with
-     HiDPI support and zero black bars), replacing the fixed `desktop.fit` lock in Hybrid mode.
-  2. **Unified single-binary macOS guest agent (`beringia-agent`):** consolidate the five current `launchd` background
-     items (`beringia-chand`, `beringia-mount`, `beringia-displays-agent`, `pmset`, `defaults`) into one plugin-based
-     `beringia-agent` binary wrapped in `BeringiaAgent.app` (`--daemon` LaunchDaemon for root channel/BeringiaFS/awake
-     + `--gui` LaunchAgent for Aqua displays/resolution/nosaver, matching VMware `vmtoolsd` `vmsvc`/`vmusr`, with
-     `AssociatedBundleIdentifiers`).
-  3. **Hybrid mode detached-window re-dock ergonomics:** require the detached window's **full bounds** inside the
-     macOS desktop window (with a translucent drop-zone preview) before re-docking by default, plus a Settings option
-     for **explicit-only re-dock** (modifier key or menu action, like VMware Unity / Parallels Coherence).
+- **`v0.3.0` UX & architecture upgrades (implemented):**
+  1. **Dynamic macOS window resolution auto-fit (VMware-style):** `BeringiaFramebuffer.kext` `'BRNG'` `IOUserClient`
+     alternating custom-mode slots (`kModeCustomA`/`kModeCustomB`) + 34 MiB loader VRAM aperture +
+     `raiseConnectChange()` + `CGConfigureDisplayWithDisplayMode` + VAIL2 dynamic epoch rebuilds; unlocked manual
+     resize & maximize in both Window and Hybrid modes with 250 ms debounce and zero black bars.
+  2. **Unified single-binary macOS guest agent (`beringia-agent`):** consolidated the five legacy `launchd` background
+     items (`beringia-chand`, `beringia-mount`, `beringia-displays-agent`, `pmset`, `defaults`) into one
+     `beringia-agent` binary wrapped in `BeringiaAgent.app` (with `BeringiaAgent.icns` and
+     `AssociatedBundleIdentifiers`) + 2 plists (`org.beringia.agent` LaunchDaemon + `org.beringia.agent.gui`
+     LaunchAgent), automatically cleaning up legacy plists on image patch.
+  3. **Hybrid mode detached-window re-dock ergonomics:** default **full-bounds** re-dock with click-through translucent
+     blue drop-zone highlight (`dropzone.rs`), plus `display.redock = explicit` (hold `Alt` to re-dock) with live
+     hot-switch in Settings → Display.
+  4. **Hybrid → Coherence live-switch fix & E2E:** fixed `displays-agent` early-return when switching modes with
+     unchanged `Arrangement`, ensuring Display 1 windows migrate immediately onto Display 2 and materialize as
+     Windows windows; covered by unit tests and real-Windows integration tests.
+- **Upcoming release roadmap (towards `v1.0.0` GA):**
+  - **`v0.4.0` (Daily-driver interop & storage fix):** fix Storage panel failing to display auto-installed macOS system
+    disk information; bidirectional clipboard (text/image + zero-copy `BeringiaFS` file paste); zero-TCC Windows CJK
+    IME text injection; Windows→macOS coordinate drag-and-drop; versioned `beringia-trim` background service trimming;
+    multi-GPU selection (`beringia gpus`); host DNS proxy / timezone sync & one-click diagnostic bundle export; core
+    unit-test baseline.
+  - **`v0.5.0` (App-level subsystem, multi-kernel fallback & full E2E):** Windows Start Menu `.app` shortcut sync
+    (`.icns`→`.ico`), zero-copy `.dmg`/`.pkg` one-click install & Control Panel Apps view; multi-WSL2-kernel generic
+    fallback (KABI compat + prebuilt matrix + auto-build fallback); full E2E automated test suite + clean uninstall →
+    reinstall new-user journey verification.
+  - **`v0.6.0` (Pro developer workstation):** idle power-saving & ~2 s warm suspend/resume (`beringia_host.ko` state
+    snapshot) + `beringia run --detach`; iPhone/iPad USB passthrough (`usbipd-win` + VID/PID re-enumeration tracking +
+    `BeringiaUSB.kext`); GUI/watchdog multi-instance support.
+  - **`v0.7.0` / `v1.0.0` GA (144 fps across all 3 desktop modes & production release):** 1080p@144 fps pipeline
+    across Window / Hybrid / Coherence modes; comprehensive workspace unit-test coverage gate; multi-kernel & 30-min
+    full end-to-end acceptance sign-off.
+  - **`v2.0.0` (Next-gen platform epoch):** ARM64 world-switch (`fki_arm64` / `kclink`) + Windows on ARM64 + macOS 27
+    (Golden Gate) on a dedicated next-gen track without blocking `v1.0.0`.
 - **Open, on the user's path:** reaching 144 Hz at 1080p (display acceptance now passes Route C's >= 55 fps gate at
   61–71 fps, `7dbde5ae`; host zero-copy remains unavailable on current WSLg); integrated D3D12 GPU testing (no-dGPU
   systems now auto-fallback to software rendering in `beringia desktop`, `78887382`); and multi-instance UI/watchdog

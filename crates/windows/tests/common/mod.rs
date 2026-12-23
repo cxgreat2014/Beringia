@@ -105,7 +105,7 @@ impl Drop for Producer {
 pub fn surface(id: u32, epoch: u64, w: u32, h: u32, origin: (i32, i32)) -> Surface {
     Surface {
         id,
-        window_id: 7000 + id,
+        window_id: 7000u32.wrapping_add(id),
         window_x: origin.0,
         window_y: origin.1,
         epoch,

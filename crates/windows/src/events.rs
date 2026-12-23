@@ -22,10 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
     HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
     SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT,
-    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +62,11 @@ pub enum Ev {
     Size {
         hwnd: HWND,
     },
+    /// User started (`active = true`) or finished (`active = false`) an interactive move/resize drag.
+    SizeMove {
+        hwnd: HWND,
+        active: bool,
+    },
     Focus {
         hwnd: HWND,
         on: bool,
@@ -76,6 +81,8 @@ pub enum Ev {
     },
     /// Live display-mode switch sent by the Control Panel (0 = desktop, 1 = borderless, 2 = windows).
     SetMode(u32),
+    /// Live re-dock policy switch sent by the Control Panel (0 = full bounds, 1 = explicit Alt+drop).
+    SetRedock(u32),
 }
 
 /// The message poke posts (RegisterWindowMessage "BeringiaPoke"): wParam the kind, lParam the client point.
@@ -90,6 +97,13 @@ pub fn mode_message() -> u32 {
     static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     // SAFETY: a registered message's number
     *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("BeringiaMode")) })
+}
+
+/// The message the Control Panel posts (RegisterWindowMessage "BeringiaRedock"): wParam 0=full, 1=explicit.
+pub fn redock_message() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: a registered message's number
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("BeringiaRedock")) })
 }
 
 thread_local! {
@@ -380,6 +394,10 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         push(Ev::SetMode(wp.0 as u32));
         return LRESULT(0);
     }
+    if msg == redock_message() {
+        push(Ev::SetRedock(wp.0 as u32));
+        return LRESULT(0);
+    }
     match msg {
         // no caption of Windows': the client area goes up to the window's top edge, and the bar is drawn there. The
         // left, right and bottom frames stay Windows' (a maximized window keeps its top frame off the screen too).
@@ -518,6 +536,16 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             // SAFETY: this window
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
+        }
+        WM_ENTERSIZEMOVE => {
+            push(Ev::SizeMove { hwnd, active: true });
+            // SAFETY: default modal size/move handling
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_EXITSIZEMOVE => {
+            push(Ev::SizeMove { hwnd, active: false });
+            // SAFETY: default modal size/move handling
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         WM_DESTROY => {
             // SAFETY: the loop's end

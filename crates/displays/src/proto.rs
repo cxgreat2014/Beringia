@@ -69,6 +69,14 @@ pub enum Msg {
         x: f64,
         y: f64,
     },
+    /// Request macOS Display 1 dynamic resolution change (VMware-style auto-fit, v0.3.0 / 6.1).
+    Resize {
+        w: u32,
+        h: u32,
+    },
+    /// Release virtual display 2 and restore Dock auto-hide while keeping the `--ctl` link alive (for Window mode
+    /// dynamic resolution auto-fit).
+    Release,
     Display {
         w: u32,
         h: u32,
@@ -192,6 +200,8 @@ pub fn format(m: &Msg) -> String {
         Msg::Menubar(shown) => format!("menubar {}\n", if *shown { "shown" } else { "hidden" }),
         Msg::Scroll { dx, dy } => format!("scroll {dx} {dy}\n"),
         Msg::Carry { x, y } => format!("carry {x} {y}\n"),
+        Msg::Resize { w, h } => format!("resize {w} {h}\n"),
+        Msg::Release => "release\n".into(),
         Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
         Msg::Clock { hz } => format!("clock {hz}\n"),
         Msg::Tick { time } => format!("tick {time}\n"),
@@ -344,6 +354,17 @@ impl Reader {
                     x: num(f[1], line)?,
                     y: num(f[2], line)?,
                 }
+            }
+            "resize" => {
+                fields(line, &f, 3)?;
+                Msg::Resize {
+                    w: num(f[1], line)?,
+                    h: num(f[2], line)?,
+                }
+            }
+            "release" => {
+                fields(line, &f, 1)?;
+                Msg::Release
             }
             "display" => {
                 fields(line, &f, 6)?;

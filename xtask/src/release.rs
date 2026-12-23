@@ -301,6 +301,7 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             build.join("macos/beringia-displays-agent"),
             "build/macos/beringia-displays-agent".into(),
         ),
+        (build.join("agent/beringia-agent"), "build/agent/beringia-agent".into()),
         // the daemons a run starts on Linux (crates/audiod, crates/fsd; cargo xtask build --release), where
         // scripts/lib/env.sh's BERINGIA_AUDIOD and BERINGIA_FSD look for them
         (

@@ -152,6 +152,11 @@ const KEYS: &[Key] = &[
         Check::Choice(&["shown", "hidden"]),
         Default::Str("shown"),
     ),
+    key(
+        "display.redock",
+        Check::Choice(&["full", "explicit"]),
+        Default::Str("full"),
+    ),
     key("sound.output", Check::Str, Default::Str("")),
     key("sound.input", Check::Str, Default::Str("")),
     key("sound.mic_on_demand", Check::Bool, Default::Bool(true)),

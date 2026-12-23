@@ -922,10 +922,68 @@ fn notify_window_mode(instance: u32, mode: &str) {
     }
 }
 
+/// Notify a running `beringia-ui.exe --window` desktop window to switch Hybrid re-dock policy live.
+#[cfg(windows)]
+fn notify_window_redock(instance: u32, redock: &str) {
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetPropW, PostMessageW, RegisterWindowMessageW};
+    let code: usize = usize::from(redock == "explicit");
+    // SAFETY: enumerate top-level BeringiaDesktop windows and post registered message
+    unsafe {
+        let msg = RegisterWindowMessageW(w!("BeringiaRedock"));
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("BeringiaDesktop"), None) {
+            if h.0.is_null() {
+                break;
+            }
+            let prop = GetPropW(h, w!("BeringiaInstance")).0 as usize;
+            if prop == instance as usize + 1 {
+                let _ = PostMessageW(Some(h), msg, WPARAM(code), LPARAM(0));
+            }
+            prev = Some(h);
+        }
+    }
+}
+
+/// Focus an already-running `BeringiaDesktop` window for `instance` (preventing duplicate `--window` processes
+/// fighting over the single VAIL2 control connection and displays-agent link). Returns `true` if one already exists.
+#[cfg(windows)]
+fn focus_existing_desktop(instance: u32) -> bool {
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetPropW, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+    // SAFETY: enumerate top-level BeringiaDesktop windows (including hidden ones in Coherence mode)
+    unsafe {
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("BeringiaDesktop"), None) {
+            if h.0.is_null() {
+                break;
+            }
+            let prop = GetPropW(h, w!("BeringiaInstance")).0 as usize;
+            if prop == instance as usize + 1 {
+                if IsWindowVisible(h).as_bool() {
+                    if IsIconic(h).as_bool() {
+                        let _ = ShowWindow(h, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(h);
+                }
+                return true;
+            }
+            prev = Some(h);
+        }
+    }
+    false
+}
+
 /// The desktop's window: `beringia-ui.exe --window` (self, or `BERINGIA_DESKTOP_EXE`) for WSL's VM (ADR 0020).
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
     {
+        if focus_existing_desktop(0) {
+            return;
+        }
         let override_exe = std::env::var_os("BERINGIA_DESKTOP_EXE").map(std::path::PathBuf::from);
         let exe = override_exe.clone().or_else(|| std::env::current_exe().ok());
         let vm = vm_id(c);
@@ -1687,6 +1745,9 @@ impl Backend for WslBackend {
                         } else if k == "display.mode" {
                             #[cfg(windows)]
                             notify_window_mode(0, v);
+                        } else if k == "display.redock" {
+                            #[cfg(windows)]
+                            notify_window_redock(0, v);
                         }
                     }
                     // what beringia keeps, read back: a refused value shows as it was

@@ -248,6 +248,28 @@ pub fn builtin() -> Registry {
             "{build}/macos",
             &[],
         ),
+        // unified macOS guest agent packaged in BeringiaAgent.app (v0.3.0 / 6.2: replaces chand, fs-mount,
+        // displays-agent, awake, nosaver with one binary + 2 launchd plists)
+        artifact(
+            "guest-agent",
+            &["cargo", "xtask", "macos", "guest-agent"],
+            &["beringia-agent"],
+            &[
+                "crates/guest-agent",
+                "crates/guest-chand",
+                "crates/guest-mount",
+                "crates/displays-agent",
+                "crates/displays",
+                "crates/abi",
+                "xtask/src/macos.rs",
+                "gpu/cpu-metal/scripts/darwin-cc",
+                "Cargo.toml",
+                "Cargo.lock",
+                "native/include",
+            ],
+            "{build}/agent",
+            &[],
+        ),
         // the desktop's window and the window surfaces (crates/windows), the relay (crates/relay), the formats they
         // read (crates/wire, crates/abi from native/include), the frame dump's format (crates/shots)
         artifact(
@@ -295,6 +317,7 @@ pub const GATES: [(&str, &[&str]); 6] = [
             "audio-hal",
             "chand",
             "displays-agent",
+            "guest-agent",
         ],
     ),
     // tests/e2e/chrome-desktop.sh and tests/stress/desktop-30min.sh (beringia demo chrome)
@@ -483,7 +506,8 @@ mod tests {
                 "windows",
                 "audio-hal",
                 "chand",
-                "displays-agent"
+                "displays-agent",
+                "guest-agent"
             ]
         );
         assert_eq!(order(&s(&["nope"]), &r).unwrap_err(), "unknown artifact: nope");

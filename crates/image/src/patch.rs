@@ -458,8 +458,23 @@ pub fn tcc_grant_user(
     grant(&path, service, client, "user")
 }
 
+pub fn tcc_grant_bundle(mount: &Path, service: &str, bundle_id: &str) -> Result<String, String> {
+    let path = mount.join(TCC_DB);
+    if !path.is_file() {
+        return Err(format!("no TCC database at {} in the image", path.display()));
+    }
+    grant_with_type(&path, service, bundle_id, 0, "system")
+}
+
 fn grant(path: &Path, service: &str, client: &str, which: &str) -> Result<String, String> {
-    if !service.starts_with("kTCCService") || !client.starts_with('/') {
+    if !client.starts_with('/') {
+        return Err(format!("bad service {service:?} or client {client:?}"));
+    }
+    grant_with_type(path, service, client, 1, which)
+}
+
+fn grant_with_type(path: &Path, service: &str, client: &str, client_type: u32, which: &str) -> Result<String, String> {
+    if !service.starts_with("kTCCService") || client.is_empty() {
         return Err(format!("bad service {service:?} or client {client:?}"));
     }
     let db = crate::sqlite::Db::open(path, false)?;
@@ -482,14 +497,15 @@ fn grant(path: &Path, service: &str, client: &str, which: &str) -> Result<String
             return Err(format!("unexpected access table: {cols:?}"));
         }
     }
+    let ct = client_type.to_string();
     db.query(
         "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, \
-         flags) VALUES (?1, ?2, 1, 2, 4, 1, NULL, 0)",
-        &[service, client],
+         flags) VALUES (?1, ?2, CAST(?3 AS INTEGER), 2, 4, 1, NULL, 0)",
+        &[service, client, &ct],
     )?;
     let n = db.query(
-        "SELECT count(*) FROM access WHERE service = ?1 AND client = ?2",
-        &[service, client],
+        "SELECT count(*) FROM access WHERE service = ?1 AND client = ?2 AND client_type = CAST(?3 AS INTEGER)",
+        &[service, client, &ct],
     )?;
     Ok(format!(
         "tcc: {service} allowed for {client} ({} row, {which} database)",
@@ -533,4 +549,368 @@ pub fn spans_displays(mount: &Path, account: &str, owner: Owner) -> Result<Strin
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(err)?;
     fs::rename(&tmp, &path).map_err(err)?;
     Ok(format!("spans-displays: on for {account} ({keys} keys)"))
+}
+
+/// Unified macOS guest agent bundle (`BeringiaAgent.app`, v0.3.0 / 6.2) consolidating the 5 legacy launchd jobs
+/// (`beringia-chand`, `beringia-mount`, `beringia-displays-agent`, `pmset awake`, `defaults nosaver`) into one binary
+/// and 2 plists (`org.beringia.agent` LaunchDaemon + `org.beringia.agent.gui` LaunchAgent).
+pub const AGENT_BUNDLE_ID: &str = "org.beringia.agent";
+pub const AGENT_DAEMON_LABEL: &str = "org.beringia.agent";
+pub const AGENT_GUI_LABEL: &str = "org.beringia.agent.gui";
+pub const AGENT_BUNDLE_REL: &str = "Library/Application Support/Beringia/BeringiaAgent.app";
+pub const AGENT_EXEC_PATH: &str =
+    "/Library/Application Support/Beringia/BeringiaAgent.app/Contents/MacOS/beringia-agent";
+
+/// Legacy plists superseded by `org.beringia.agent` + `org.beringia.agent.gui`.
+const LEGACY_PLISTS: [&str; 5] = [
+    "Library/LaunchDaemons/org.beringia.chand.plist",
+    "Library/LaunchDaemons/org.beringia.fs.plist",
+    "Library/LaunchDaemons/org.beringia.awake.plist",
+    "Library/LaunchAgents/org.beringia.displays.plist",
+    "Library/LaunchAgents/org.beringia.nosaver.plist",
+];
+
+fn agent_info_plist() -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Beringia Agent</string>
+	<key>CFBundleExecutable</key>
+	<string>beringia-agent</string>
+	<key>CFBundleIconFile</key>
+	<string>BeringiaAgent</string>
+	<key>CFBundleIdentifier</key>
+	<string>{AGENT_BUNDLE_ID}</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Beringia Agent</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{}</string>
+	<key>CFBundleVersion</key>
+	<string>{}</string>
+	<key>LSBackgroundOnly</key>
+	<true/>
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>
+"#,
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION"),
+    )
+}
+
+/// Wrap the 256×256 Beringia PNG inside a valid Apple ICNS container (`icns` + `ic08` chunk) so macOS System Settings
+/// displays the real Beringia icon instead of the default black `exec` box.
+fn agent_icns_bytes() -> Vec<u8> {
+    let png = beringia_icon::WINDOW_PNG;
+    let chunk_len = (8 + png.len()) as u32;
+    let total_len = 8 + chunk_len;
+    let mut out = Vec::with_capacity(total_len as usize);
+    out.extend_from_slice(b"icns");
+    out.extend_from_slice(&total_len.to_be_bytes());
+    out.extend_from_slice(b"ic08");
+    out.extend_from_slice(&chunk_len.to_be_bytes());
+    out.extend_from_slice(png);
+    out
+}
+
+pub fn agent_daemon_plist(user: &str, drives: &[String]) -> String {
+    let log = format!("/var/tmp/{AGENT_DAEMON_LABEL}.log");
+    let mut args = format!(
+        "\t\t<string>{AGENT_EXEC_PATH}</string>\n\t\t<string>--daemon</string>\n\t\t<string>-u</string>\n\t\t<string>{user}</string>"
+    );
+    if !drives.is_empty() {
+        args.push_str(&format!(
+            "\n\t\t<string>--drives</string>\n\t\t<string>{}</string>",
+            drives.join(",")
+        ));
+    }
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>{AGENT_BUNDLE_ID}</string>
+	</array>
+	<key>ExitTimeOut</key>
+	<integer>30</integer>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>{AGENT_DAEMON_LABEL}</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+{args}
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>{log}</string>
+	<key>StandardOutPath</key>
+	<string>{log}</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+</dict>
+</plist>
+"#
+    )
+}
+
+pub fn agent_gui_plist() -> String {
+    let log = format!("/var/tmp/{AGENT_GUI_LABEL}.log");
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>{AGENT_BUNDLE_ID}</string>
+	</array>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>{AGENT_GUI_LABEL}</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Interactive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{AGENT_EXEC_PATH}</string>
+		<string>--gui</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>{log}</string>
+	<key>StandardOutPath</key>
+	<string>{log}</string>
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// `guest-agent`: install the unified `beringia-agent` Mach-O inside `BeringiaAgent.app`, write its two launchd
+/// jobs (`org.beringia.agent` LaunchDaemon + `org.beringia.agent.gui` LaunchAgent), remove the 5 legacy plists,
+/// grant Accessibility in TCC when present, and enable `spans-displays` for `account`.
+pub fn guest_agent(
+    program: &Path,
+    mount: &Path,
+    user: &str,
+    drives: &[String],
+    owner: Owner,
+    account: Option<(String, Owner)>,
+) -> Result<String, String> {
+    if !valid_user(user) {
+        return Err(format!("bad user name {user:?}"));
+    }
+    for d in drives {
+        let mut c = d.chars();
+        let ok = matches!(c.next(), Some(f) if f.is_ascii_alphanumeric())
+            && d.len() <= 31
+            && c.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ' ' | '_' | '.' | '-'));
+        if !ok {
+            return Err(format!("guest-agent: bad drive name {d:?}"));
+        }
+    }
+    macho(program, "cargo xtask macos guest-agent")?;
+    system_volume(mount)?;
+
+    let err = |e: io::Error| e.to_string();
+    let app_dir = mount.join(AGENT_BUNDLE_REL);
+    let contents = app_dir.join("Contents");
+    let macos_dir = contents.join("MacOS");
+    let res_dir = contents.join("Resources");
+    fs::create_dir_all(&macos_dir).map_err(err)?;
+    fs::create_dir_all(&res_dir).map_err(err)?;
+
+    let exec_target = macos_dir.join("beringia-agent");
+    fs::copy(program, &exec_target).map_err(err)?;
+    fs::set_permissions(&exec_target, fs::Permissions::from_mode(0o755)).map_err(err)?;
+
+    let info_path = contents.join("Info.plist");
+    fs::write(&info_path, agent_info_plist()).map_err(err)?;
+    fs::set_permissions(&info_path, fs::Permissions::from_mode(0o644)).map_err(err)?;
+
+    let icns_path = res_dir.join("BeringiaAgent.icns");
+    fs::write(&icns_path, agent_icns_bytes()).map_err(err)?;
+    fs::set_permissions(&icns_path, fs::Permissions::from_mode(0o644)).map_err(err)?;
+
+    own_tree(&app_dir, owner).map_err(err)?;
+
+    // Backward-compatible symlink so any host script invoking `/usr/local/libexec/beringia/beringia-displays-agent --ctl`
+    // seamlessly reaches `beringia-agent --ctl`.
+    let libexec = mount.join(CHAND_LIBEXEC);
+    fs::create_dir_all(&libexec).map_err(err)?;
+    let compat = libexec.join("beringia-displays-agent");
+    let _ = fs::remove_file(&compat);
+    let _ = symlink(AGENT_EXEC_PATH, &compat);
+
+    // Remove the 5 legacy plists so macOS Login Items & Background Activity shows only Beringia Agent.
+    for rel in LEGACY_PLISTS {
+        let p = mount.join(rel);
+        if p.exists() || fs::symlink_metadata(&p).is_ok() {
+            let _ = fs::remove_file(&p);
+        }
+    }
+
+    // Only pass --drives when an account already exists (mirrors `fs-mount --if-account`).
+    let active_drives: &[String] = if account.is_some() { drives } else { &[] };
+    launchd_plist(
+        mount,
+        &format!("Library/LaunchDaemons/{AGENT_DAEMON_LABEL}.plist"),
+        &agent_daemon_plist(user, active_drives),
+        owner,
+    )?;
+    launchd_plist(
+        mount,
+        &format!("Library/LaunchAgents/{AGENT_GUI_LABEL}.plist"),
+        &agent_gui_plist(),
+        owner,
+    )?;
+
+    let grant = if mount.join(TCC_DB).is_file() {
+        // Because beringia-agent lives inside BeringiaAgent.app (CFBundleIdentifier = org.beringia.agent),
+        // macOS tccd evaluates Accessibility against the bundle ID (client_type = 0) rather than the Mach-O path.
+        // Grant both bundle ID (client_type = 0) and executable path (client_type = 1) so AXIsProcessTrusted()
+        // succeeds immediately without a TCC prompt.
+        let g_bundle = tcc_grant_bundle(mount, "kTCCServiceAccessibility", AGENT_BUNDLE_ID)?;
+        let g_path = tcc_grant(mount, "kTCCServiceAccessibility", AGENT_EXEC_PATH)?;
+        format!("{g_bundle}\n{g_path}")
+    } else {
+        "grant pending: no TCC database yet (granted on the next start)".to_string()
+    };
+    let spans = match account {
+        None => "spans-displays pending: no account yet (set on the next start)".to_string(),
+        Some((name, _)) if !valid_user(&name) => {
+            format!("spans-displays skipped: the account's name {name:?} is not one a path can be made of")
+        }
+        Some((name, _)) if !mount.join("Users").join(&name).is_dir() => {
+            format!("spans-displays pending: no home of {name} yet (set on the next start)")
+        }
+        Some((name, u)) => spans_displays(mount, &name, u).unwrap_or_else(|e| format!("spans-displays skipped: {e}")),
+    };
+    let drives_note = if active_drives.is_empty() {
+        "no drives".to_string()
+    } else {
+        format!("drives {}", active_drives.join(","))
+    };
+    Ok(format!(
+        "guest-agent: {AGENT_DAEMON_LABEL} + {AGENT_GUI_LABEL} -> {AGENT_EXEC_PATH}, user {user}, {drives_note}\n{grant}\n{spans}"
+    ))
+}
+
+#[cfg(test)]
+mod guest_agent_tests {
+    use super::*;
+
+    #[test]
+    fn guest_agent_installs_bundle_two_plists_and_cleans_legacy_five() {
+        let dir = std::env::temp_dir().join(format!("beringia-ga-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mnt = dir.join("mnt");
+        fs::create_dir_all(mnt.join("System/Library")).unwrap();
+        fs::create_dir_all(mnt.join("Users/alice")).unwrap();
+        // Seed all 5 legacy plists to verify automatic cleanup.
+        for rel in LEGACY_PLISTS {
+            let p = mnt.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "<plist/>").unwrap();
+        }
+        // Seed a minimal macOS TCC.db so we verify both bundle ID (client_type=0) and path (client_type=1) grants.
+        let tcc_path = mnt.join(TCC_DB);
+        fs::create_dir_all(tcc_path.parent().unwrap()).unwrap();
+        {
+            let db = crate::sqlite::Db::open(&tcc_path, true).unwrap();
+            db.query(
+                "CREATE TABLE access (service TEXT NOT NULL, client TEXT NOT NULL, client_type INTEGER NOT NULL, \
+                 auth_value INTEGER NOT NULL, auth_reason INTEGER NOT NULL, auth_version INTEGER NOT NULL, \
+                 csreq BLOB, flags INTEGER, PRIMARY KEY (service, client, client_type))",
+                &[],
+            )
+            .unwrap();
+        }
+        // Create a dummy Mach-O binary.
+        let prog = dir.join("beringia-agent");
+        fs::write(&prog, [0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]).unwrap();
+
+        let me = Owner {
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let out = guest_agent(
+            &prog,
+            &mnt,
+            "alice",
+            &["C".into(), "D".into()],
+            me,
+            Some(("alice".into(), me)),
+        )
+        .unwrap();
+        assert!(out.contains("org.beringia.agent + org.beringia.agent.gui"), "{out}");
+        assert!(out.contains("drives C,D"), "{out}");
+
+        // Bundle structure + valid ICNS + Info.plist
+        let app = mnt.join(AGENT_BUNDLE_REL);
+        assert!(app.join("Contents/MacOS/beringia-agent").is_file());
+        let info = fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        assert!(info.contains("<string>org.beringia.agent</string>"));
+        let icns = fs::read(app.join("Contents/Resources/BeringiaAgent.icns")).unwrap();
+        assert_eq!(&icns[0..4], b"icns");
+        assert_eq!(&icns[8..12], b"ic08");
+
+        // Only 2 launchd plists remain, both carrying AssociatedBundleIdentifiers
+        let daemon = fs::read_to_string(mnt.join("Library/LaunchDaemons/org.beringia.agent.plist")).unwrap();
+        assert!(daemon.contains("AssociatedBundleIdentifiers"));
+        assert!(daemon.contains("--daemon"));
+        assert!(daemon.contains("C,D"));
+        let gui = fs::read_to_string(mnt.join("Library/LaunchAgents/org.beringia.agent.gui.plist")).unwrap();
+        assert!(gui.contains("AssociatedBundleIdentifiers"));
+        assert!(gui.contains("--gui"));
+
+        // All 5 legacy plists removed
+        for rel in LEGACY_PLISTS {
+            assert!(!mnt.join(rel).exists(), "legacy plist still exists: {rel}");
+        }
+        // Compat symlink exists
+        assert!(mnt
+            .join("usr/local/libexec/beringia/beringia-displays-agent")
+            .symlink_metadata()
+            .is_ok());
+
+        // TCC database contains BOTH bundle ID (client_type=0) and executable path (client_type=1) grants
+        let db = crate::sqlite::Db::open(&tcc_path, false).unwrap();
+        let rows = db
+            .query(
+                "SELECT client, client_type, auth_value FROM access WHERE service = 'kTCCServiceAccessibility' ORDER BY client_type",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                vec![AGENT_BUNDLE_ID.to_string(), "0".to_string(), "2".to_string()],
+                vec![AGENT_EXEC_PATH.to_string(), "1".to_string(), "2".to_string()],
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

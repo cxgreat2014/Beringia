@@ -819,6 +819,14 @@ BeringiaDisplayPipe::displayModeDidChange(void)
 			*vblRef = NULL;
 		}
 	}
+	if (fFramebuffer) {
+		BeringiaFramebufferInfo fbInfo;
+		if (beringia_framebuffer_info(fFramebuffer, &fbInfo) && fbInfo.width && fbInfo.height && fbInfo.stride) {
+			fWidth = fbInfo.width;
+			fHeight = fbInfo.height;
+			fStride = fbInfo.stride;
+		}
+	}
 	fbResource = *(UInt8 * volatile *)((UInt8 *)this + 0xe0);
 	if (fbResource) {
 		prepareCount = *(volatile SInt32 *)(fbResource + 0x28);
@@ -989,16 +997,22 @@ setCapabilityNumber(OSDictionary *dict, const char *key, UInt64 value, UInt32 bi
 }
 
 static OSDictionary *
-beringiaPresentmentCapabilities(void)
+beringiaPresentmentCapabilities(UInt32 epW = kDisplayWidth, UInt32 epH = kDisplayHeight)
 {
 	OSDictionary *caps = OSDictionary::withCapacity(4);
 	OSDictionary *endpoint = nullptr, *inlineBuffer = nullptr;
 	OSDictionary *device = nullptr, *queue = nullptr, *plane = nullptr;
 	OSArray *devices = nullptr, *planes = nullptr;
+	UInt64 epClock;
 
 	if (!caps) {
 		return nullptr;
 	}
+	if (!epW || !epH) {
+		epW = kDisplayWidth;
+		epH = kDisplayHeight;
+	}
+	epClock = (UInt64)(epW + kHBlank) * (epH + kVBlank) * kRefreshHz;
 	/* IOPresentment's own producer writes 0x71 as a SInt64
 	 * (IOPresentmentCapabilities::IOPresentmentCreatePipelineDictionary 0x7ff8150c7874); the parser only
 	 * copies it.  A version of 1 was a guess. */
@@ -1016,21 +1030,21 @@ beringiaPresentmentCapabilities(void)
 	 * (IOPPixelFormatMaskForIOSurfacePixelFormat, CoreDisplay 0x7ff804fbfc0a); SupportsPixelFormat
 	 * (0x7ff804fc034c) ANDs this field with that mask.  1ULL << 48 was incomplete. */
 	setCapabilityNumber(endpoint, "PixelFormats", 0x1000100000000ULL, 64);
-	setCapabilityNumber(endpoint, "LooksLikeWidth", kDisplayWidth, 32);
-	setCapabilityNumber(endpoint, "LooksLikeHeight", kDisplayHeight, 32);
+	setCapabilityNumber(endpoint, "LooksLikeWidth", epW, 32);
+	setCapabilityNumber(endpoint, "LooksLikeHeight", epH, 32);
 	setCapabilityNumber(endpoint, "RefreshTime", kRefreshHz, 32);
-	setCapabilityNumber(endpoint, "MinRefreshTime", kRefreshHz, 32);
+	setCapabilityNumber(endpoint, "MinRefreshTime", 60, 32);
 	setCapabilityNumber(endpoint, "MaxRefreshTime", kRefreshHz, 32);
-	setCapabilityNumber(endpoint, "PixelClock", kPixelClockHz, 64);
+	setCapabilityNumber(endpoint, "PixelClock", epClock, 64);
 	/* Not reversed: the parser requires these keys (0x7ff8150c0214), so the values are assumed bounds. */
 	setCapabilityNumber(endpoint, "MinPixelClock", 25175000, 64);
-	setCapabilityNumber(endpoint, "MaxPixelClock", 600000000, 64);
-	setCapabilityNumber(endpoint, "HorizontalActive", kDisplayWidth, 32);
+	setCapabilityNumber(endpoint, "MaxPixelClock", 1300000000ULL, 64);
+	setCapabilityNumber(endpoint, "HorizontalActive", epW, 32);
 	setCapabilityNumber(endpoint, "HorizontalBlanking", kHBlank, 32);
 	setCapabilityNumber(endpoint, "HorizontalSyncOffset", kHFront, 32);
 	setCapabilityNumber(endpoint, "HorizontalSyncPulseWidth", kHSync, 32);
 	setCapabilityNumber(endpoint, "HorizontalSyncConfig", 0, 32);
-	setCapabilityNumber(endpoint, "VerticalActive", kDisplayHeight, 32);
+	setCapabilityNumber(endpoint, "VerticalActive", epH, 32);
 	setCapabilityNumber(endpoint, "VerticalBlanking", kVBlank, 32);
 	setCapabilityNumber(endpoint, "VerticalSyncOffset", kVFront, 32);
 	setCapabilityNumber(endpoint, "VerticalSyncPulseWidth", kVSync, 32);
@@ -1046,8 +1060,8 @@ beringiaPresentmentCapabilities(void)
 	setCapabilityNumber(inlineBuffer, "Flags", 0, 64);
 	setCapabilityNumber(inlineBuffer, "ActivationLatency", 0, 32);
 	setCapabilityNumber(inlineBuffer, "DeactivationLatency", 0, 32);
-	setCapabilityNumber(inlineBuffer, "MaxWidth", kDisplayWidth, 32);
-	setCapabilityNumber(inlineBuffer, "MaxHeight", kDisplayHeight, 32);
+	setCapabilityNumber(inlineBuffer, "MaxWidth", 3840, 32);
+	setCapabilityNumber(inlineBuffer, "MaxHeight", 2160, 32);
 	setCapabilityNumber(inlineBuffer, "PixelFormats", 0x1000100000000ULL, 64); /* 'ARGB', bits 48|32; see endpoint */
 	caps->setObject("InlineBufferDictionary", inlineBuffer);
 
@@ -1066,8 +1080,8 @@ beringiaPresentmentCapabilities(void)
 	setCapabilityNumber(plane, "Flags", 0, 64);         /* not reversed; 0 = no AGDC plane flags */
 	setCapabilityNumber(plane, "BlendType", 0, 64);     /* not reversed; 0 = no blending */
 	setCapabilityNumber(plane, "PixelFormats", 0x1000100000000ULL, 64); /* 'ARGB', bits 48|32; see endpoint */
-	setCapabilityNumber(plane, "Width", kDisplayWidth, 32);
-	setCapabilityNumber(plane, "Height", kDisplayHeight, 32);
+	setCapabilityNumber(plane, "Width", 3840, 32);
+	setCapabilityNumber(plane, "Height", 2160, 32);
 	planes->setObject(plane);
 	device = OSDictionary::withCapacity(2);
 	if (!device) {
@@ -1120,7 +1134,7 @@ BeringiaAccelerator::publishCapabilities(void)
 	caps->setObject(kDisplayPipeSupportedKey, kOSBooleanTrue);
 	caps->setObject(kTransactionsSupportedKey, kOSBooleanTrue);
 	{
-		OSDictionary *presentment = beringiaPresentmentCapabilities();
+		OSDictionary *presentment = beringiaPresentmentCapabilities(fWidth, fHeight);
 
 		if (presentment) {
 			static const char *keys[] = {
@@ -1547,6 +1561,9 @@ BeringiaAccelerator::getWorkLoop(void) const
 unsigned long long
 BeringiaAccelerator::tmpTotalVRAM(void)
 {
+	if (fScanoutMemory) {
+		return (unsigned long long)fScanoutMemory->getLength();
+	}
 	return (unsigned long long)fStride * fHeight;
 }
 

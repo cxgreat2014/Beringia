@@ -143,6 +143,7 @@ fn registry_and_order() {
             "displays-agent",
             "fs-mount",
             "gpud",
+            "guest-agent",
             "m2v-bridge",
             "macos",
             "remote-client",
@@ -618,6 +619,7 @@ fn a_dry_run_prints_the_gate_order_and_touches_nothing() {
             "audio-hal",
             "chand",
             "displays-agent",
+            "guest-agent",
         ]
     );
     assert!(out.contains("\n    cargo xtask gpud\n"), "{out}");
@@ -642,7 +644,7 @@ fn the_listing() {
     );
     assert_eq!(
         t.cli(&root, &[]).1,
-        "cpu-bundle\nremote-client\nm2v-bridge\ngpud\nmacos\naudio-hal\nchand\nfs-mount\ndisplays-agent\nwindows\n"
+        "cpu-bundle\nremote-client\nm2v-bridge\ngpud\nmacos\naudio-hal\nchand\nfs-mount\ndisplays-agent\nguest-agent\nwindows\n"
     );
     assert_eq!(
         t.cli(&root, &["--order", "nope"]),

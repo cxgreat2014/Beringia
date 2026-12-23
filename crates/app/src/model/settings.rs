@@ -25,6 +25,9 @@ pub struct Config {
     /// windows of their own) or "windows" (no desktop window: every macOS window a Windows window)
     #[serde(default = "desktop_mode")]
     pub mode: String,
+    /// display.redock: "full" (default: whole detached window inside desktop) or "explicit" (Alt + drop)
+    #[serde(default = "redock_full")]
+    pub redock: String,
     #[serde(default)]
     pub audio_out: Option<String>,
     #[serde(default)]
@@ -50,6 +53,10 @@ pub struct Config {
 
 fn desktop_mode() -> String {
     "desktop".into()
+}
+
+fn redock_full() -> String {
+    "full".into()
 }
 
 /// The low carve below 4 GiB that memory.low_gib takes first (docs/config.md: 1–3, default 3).
@@ -85,6 +92,7 @@ impl Config {
             refresh: n(&v["display"]["refresh"]).unwrap_or(60),
             refresh_options: vec![60, 120, 144],
             mode: st(&v["display"]["mode"], "desktop"),
+            redock: st(&v["display"]["redock"], "full"),
             audio_out: opt(&v["sound"]["output"]),
             audio_in: opt(&v["sound"]["input"]),
             mic_on_demand: b(&v["sound"]["mic_on_demand"], true),
@@ -118,6 +126,7 @@ impl Config {
         put(self.scale != new.scale, "display.scale", new.scale.clone());
         put(self.refresh != new.refresh, "display.refresh", new.refresh.to_string());
         put(self.mode != new.mode, "display.mode", new.mode.clone());
+        put(self.redock != new.redock, "display.redock", new.redock.clone());
         put(
             self.audio_out != new.audio_out,
             "sound.output",
@@ -178,6 +187,8 @@ impl Config {
                 "slow" | "fast" => self.scroll_speed.as_str(),
                 _ => "medium",
             },
+            "--redock",
+            if self.redock == "explicit" { "explicit" } else { "full" },
         ]
         .iter()
         .map(|s| s.to_string())

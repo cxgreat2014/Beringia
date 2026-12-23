@@ -35,6 +35,7 @@ const PROBE_BINS: &[&str] = &[
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Item {
     DisplaysAgent,
+    GuestAgent,
     Chand,
     FsMount,
     AudioHal,
@@ -44,6 +45,7 @@ enum Item {
 
 fn select_all(set: &mut BTreeSet<Item>) {
     set.insert(Item::DisplaysAgent);
+    set.insert(Item::GuestAgent);
     set.insert(Item::Chand);
     set.insert(Item::FsMount);
     set.insert(Item::AudioHal);
@@ -70,6 +72,9 @@ fn parse_targets(args: &[String]) -> Result<BTreeSet<Item>, String> {
             "all" => select_all(&mut set),
             "displays-agent" | "beringia-displays-agent" => {
                 set.insert(Item::DisplaysAgent);
+            }
+            "guest-agent" | "beringia-agent" => {
+                set.insert(Item::GuestAgent);
             }
             "chand" | "beringia-chand" => {
                 set.insert(Item::Chand);
@@ -156,6 +161,9 @@ fn try_build(root: &Path, args: &[String]) -> Result<(), String> {
             Item::DisplaysAgent => {
                 packages.insert("beringia-displays-agent");
             }
+            Item::GuestAgent => {
+                packages.insert("beringia-guest-agent");
+            }
             Item::Chand => {
                 packages.insert("beringia-guest-chand");
             }
@@ -234,6 +242,9 @@ fn try_build(root: &Path, args: &[String]) -> Result<(), String> {
                     &release.join("beringia-displays-agent"),
                     &build.join("macos/beringia-displays-agent"),
                 )?;
+            }
+            Item::GuestAgent => {
+                copy_exec(&release.join("beringia-agent"), &build.join("agent/beringia-agent"))?;
             }
             Item::Chand => {
                 copy_exec(&release.join("beringia-chand"), &chand_out.join("beringia-chand"))?;

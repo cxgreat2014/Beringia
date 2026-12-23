@@ -676,12 +676,22 @@ impl DisplayRing {
                 .frame(instance, p.flags & BGR_DISPLAY_IN_FB != 0)
                 .map(|px| (px.as_ptr(), px.len()));
             if let Some((ptr, len)) = fb {
+                let fb_stride = p.width.saturating_mul(4);
+                let (w, h, stride) = if p.width > 0
+                    && p.height > 0
+                    && fb_stride > 0
+                    && (fb_stride as usize).saturating_mul(p.height as usize) <= len
+                {
+                    (p.width, p.height, fb_stride)
+                } else {
+                    (ctx.fb.width, ctx.fb.height, ctx.fb.stride)
+                };
                 let f = Frame {
                     ptr,
                     len,
-                    width: ctx.fb.width,
-                    height: ctx.fb.height,
-                    stride: ctx.fb.stride,
+                    width: w,
+                    height: h,
+                    stride,
                 };
                 let _ = self.publish(&f, ctx); // the framebuffer copy: still UNKNOWN
             }

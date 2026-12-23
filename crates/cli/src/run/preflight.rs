@@ -428,6 +428,7 @@ mod tests {
             "audio-hal",
             "chand",
             "displays-agent",
+            "guest-agent",
         ]);
         let golden = t.golden("system.warm.img");
         let (ok, err) = t.run("display-acceptance", DISPLAY_ARGS, &golden, Host::default(), false);
@@ -458,6 +459,7 @@ mod tests {
                 "audio-hal",
                 "chand",
                 "displays-agent",
+                "guest-agent",
             ]
         );
     }
@@ -475,6 +477,7 @@ mod tests {
             "audio-hal",
             "chand",
             "displays-agent",
+            "guest-agent",
         ]);
         let (own, warm) = (t.golden("system.own.img"), t.golden("system.warm.img"));
         let run = |a, g: &str| t.run_as(a, "display-acceptance", DISPLAY_ARGS, g, Host::default(), false);
