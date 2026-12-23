@@ -12,6 +12,7 @@ use crate::render::{Gpu, Target};
 use crate::vail::{Snapshot, View};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -94,6 +95,14 @@ impl Desktop {
             )
             .map_err(|e| format!("CreateWindowExW: {e}"))?;
             let _ = SetPropW(h, INSTANCE_PROP, Some(HANDLE((n as usize + 1) as *mut _)));
+            // Apply Windows 11 native hardware-rounded corners to the macOS desktop window.
+            let corners = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corners as *const _ as *const _,
+                std::mem::size_of_val(&corners) as u32,
+            );
             crate::drop::enable(h);
             // the title bar, and the frame worked out again now that the window has it (WM_NCCALCSIZE)
             let bar = CreateWindowExW(

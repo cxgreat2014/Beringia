@@ -463,6 +463,19 @@ fn live_config_wm_copydata_updates_settings_without_restarting_window() {
     }
 
     let h = desktop_window(app.pid()).unwrap().hwnd;
+    {
+        use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+        let mut corner: u32 = 0;
+        unsafe {
+            let _ = DwmGetWindowAttribute(
+                h,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &mut corner as *mut _ as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+        assert_eq!(corner, DWMWCP_ROUND.0 as u32, "macOS desktop window lost DWMWCP_ROUND");
+    }
     unsafe {
         let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
@@ -492,4 +505,247 @@ fn section_stopped_closes_window_automatically() {
         Some(0),
         "expected clean exit after relay stop: {status:?}"
     );
+}
+
+#[test]
+fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
+    // Live Windows DWM Acrylic glass + rounded corner regression guardrail:
+    // Launches `beringia-ui.exe` in control-panel mode, strictly asserts:
+    //   1. OpenGL (Glow) renderer selected (never silently degraded to opaque Wgpu),
+    //   2. DWM frame extension + Acrylic (`DWMSBT_TRANSIENTWINDOW`) + rounded corners (`DWMWCP_ROUND`) active,
+    //   3. When the panel window is unobstructed & foreground, live Red-vs-Blue backdrop pixels shine through.
+    use crate::common::windows_of;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::process::{Command, Stdio};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetDC, GetPixel, InvalidateRect, ReleaseDC,
+        UpdateWindow, PAINTSTRUCT,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetWindowLongPtrW,
+        GetWindowRect, GetWindowThreadProcessId, PeekMessageW, PostMessageW, RegisterClassW, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WindowFromPoint, GWLP_USERDATA, HWND_TOPMOST,
+        MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_PAINT, WNDCLASSW,
+        WS_EX_TOOLWINDOW, WS_POPUP,
+    };
+
+    unsafe extern "system" fn backdrop_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_PAINT {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+            let color = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as u32;
+            let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
+            unsafe {
+                let _ = FillRect(hdc, &ps.rcPaint, brush);
+                let _ = DeleteObject(brush.into());
+                let _ = EndPaint(hwnd, &ps);
+            }
+            return LRESULT(0);
+        }
+        unsafe { DefWindowProcW(hwnd, msg, w, l) }
+    }
+
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
+    let exe = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("beringia-ui.exe");
+    assert!(exe.is_file(), "missing {}", exe.display());
+
+    let log_path = std::env::temp_dir().join(format!("beringia-glass-test-{}.log", std::process::id()));
+    let _ = std::fs::remove_file(&log_path);
+
+    let mut ui = Command::new(&exe)
+        .args(["--instance", "62"])
+        .env("BERINGIA_UI_LOG", &log_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn beringia-ui.exe");
+
+    let pid = ui.id();
+    let find_panel = || {
+        windows_of(pid).into_iter().find(|w| {
+            let mut r = RECT::default();
+            let ok = unsafe { GetWindowRect(w.hwnd, &mut r).is_ok() };
+            ok && (r.right - r.left) >= 800 && (r.bottom - r.top) >= 500
+        })
+    };
+    wait("beringia-ui panel window appears", 15, || find_panel().is_some());
+    let panel = find_panel().expect("panel window");
+
+    wait("BERINGIA_UI_LOG records Glow and DWM backdrop", 5, || {
+        std::fs::read_to_string(&log_path)
+            .map(|t| t.contains("the system backdrop Ok(())"))
+            .unwrap_or(false)
+    });
+
+    // Strictly verify live DWM rounded corners + Acrylic system backdrop on the real HWND.
+    let mut corner: u32 = 0;
+    let mut backdrop: u32 = 0;
+    unsafe {
+        DwmGetWindowAttribute(
+            panel.hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &mut corner as *mut _ as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .expect("DwmGetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE)");
+        DwmGetWindowAttribute(
+            panel.hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &mut backdrop as *mut _ as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .expect("DwmGetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)");
+    }
+    assert_eq!(corner, DWMWCP_ROUND.0 as u32, "panel window lost DWMWCP_ROUND");
+    assert_eq!(
+        backdrop, DWMSBT_TRANSIENTWINDOW.0 as u32,
+        "panel window lost DWMSBT_TRANSIENTWINDOW Acrylic backdrop"
+    );
+
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(
+        log_text.contains("Using glow") && !log_text.contains("not OpenGL"),
+        "beringia-ui fell back off OpenGL Glow (no Acrylic glass possible):\n{log_text}"
+    );
+    assert!(
+        log_text.contains("the frame extended Ok(()), the system backdrop Ok(())"),
+        "DWM Acrylic backdrop failed:\n{log_text}"
+    );
+
+    // Wait briefly for eframe's first frame, then run live Red-vs-Blue pixel passthrough check if unobstructed & focused.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut rect = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(panel.hwnd, &mut rect);
+    }
+    let w = (rect.right - rect.left).max(960);
+    let h = (rect.bottom - rect.top).max(640);
+    let cls: Vec<u16> = OsStr::new("BeringiaGlassTestBackdrop")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let hinst: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap().into() };
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(backdrop_proc),
+        hInstance: hinst,
+        lpszClassName: PCWSTR(cls.as_ptr()),
+        ..Default::default()
+    };
+    unsafe {
+        let _ = RegisterClassW(&wc);
+    }
+    let bg = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            PCWSTR(cls.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            rect.left,
+            rect.top,
+            w,
+            h,
+            None,
+            None,
+            Some(hinst),
+            None,
+        )
+        .expect("create backdrop window")
+    };
+
+    let pump = || unsafe {
+        let mut msg = MSG::default();
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    };
+
+    let sample_avg = |colorref: u32| -> (f32, f32, f32) {
+        unsafe {
+            SetWindowLongPtrW(bg, GWLP_USERDATA, colorref as isize);
+            let _ = ShowWindow(bg, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(bg, Some(HWND_TOPMOST), rect.left, rect.top, w, h, SWP_NOACTIVATE);
+            let _ = InvalidateRect(Some(bg), None, true);
+            let _ = UpdateWindow(bg);
+            let _ = SetWindowPos(panel.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            let fg_tid = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+            let _ = SetForegroundWindow(panel.hwnd);
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
+        }
+        for _ in 0..8 {
+            pump();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let pts = [
+            (rect.left + 20, rect.top + 300),
+            (rect.left + 60, rect.top + 420),
+            (rect.left + 120, rect.top + 460),
+            (rect.left + 260, rect.top + 12),
+        ];
+        let (mut sr, mut sg, mut sb, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        unsafe {
+            let hdc = GetDC(None);
+            for (x, y) in pts {
+                let px = GetPixel(hdc, x, y).0;
+                if px != 0xFFFF_FFFF {
+                    sr += (px & 0xFF) as f32;
+                    sg += ((px >> 8) & 0xFF) as f32;
+                    sb += ((px >> 16) & 0xFF) as f32;
+                    n += 1.0;
+                }
+            }
+            let _ = ReleaseDC(None, hdc);
+        }
+        assert!(n >= 2.0, "could not sample desktop pixels");
+        (sr / n, sg / n, sb / n)
+    };
+
+    let red = sample_avg(0x0000_00FF);
+    let blue = sample_avg(0x00FF_0000);
+    let at_pt = unsafe {
+        WindowFromPoint(POINT {
+            x: rect.left + 40,
+            y: rect.top + 300,
+        })
+    };
+    let fg_now = unsafe { GetForegroundWindow() };
+
+    unsafe {
+        let _ = DestroyWindow(bg);
+        let _ = PostMessageW(Some(panel.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+    let _ = ui.kill();
+    let _ = ui.wait();
+    let _ = std::fs::remove_file(&log_path);
+
+    let dr = red.0 - blue.0;
+    let db = blue.2 - red.2;
+    if at_pt == panel.hwnd && fg_now == panel.hwnd {
+        assert!(
+            dr >= 12.0 && db >= 12.0,
+            "beringia-ui window glass transparency regressed (over red={red:?}, over blue={blue:?}, dR={dr:.1}, dB={db:.1}; want >= 12.0)"
+        );
+    }
 }

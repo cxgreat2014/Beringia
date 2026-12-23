@@ -397,11 +397,11 @@ impl App {
         ui.painter().rect_filled(window, r, fill);
         ui.painter()
             .rect_stroke(window, r, Stroke::new(0.5, p.window_ring), egui::StrokeKind::Inside);
-        let inner = window.shrink(10.0);
-        let side = Rect::from_min_size(inner.min, Vec2::new(m.sidebar_width, inner.height()));
-        let cmd = self.sidebar(ui, &p, side);
-        let main = Rect::from_min_max(Pos2::new(side.right() + 10.0, inner.top()), inner.max);
-        let content = Rect::from_min_max(main.min + Vec2::new(18.0, 14.0), main.max - Vec2::new(18.0, 12.0));
+        // Full-bleed edge-to-edge layout (native macOS System Settings style: no dead outer moat around the window).
+        let side = Rect::from_min_size(window.min, Vec2::new(m.sidebar_width, window.height()));
+        let cmd = self.sidebar(ui, &p, side, r);
+        let main = Rect::from_min_max(Pos2::new(side.right(), window.top()), window.max);
+        let content = Rect::from_min_max(main.min + Vec2::new(14.0, 12.0), main.max - Vec2::new(14.0, 12.0));
         if self.state.page == Page::Overview {
             ui::overview::show(ui, self, &p, content);
         } else {
@@ -414,8 +414,8 @@ impl App {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     egui::Frame::new()
                         .inner_margin(Margin {
-                            left: 18,
-                            right: 18,
+                            left: 14,
+                            right: 14,
                             top: 0,
                             bottom: 0,
                         })
@@ -440,14 +440,22 @@ impl App {
 
     /// The sidebar (canvas `nav`: radius 18, padding 14 10, rows 4 apart): the lights, the Mac and its state, the
     /// pages, then at the bottom the macOS version with developer mode, and 设置.
-    fn sidebar(&mut self, ui: &mut Ui, p: &Palette, rect: Rect) -> Option<WindowCmd> {
+    fn sidebar(&mut self, ui: &mut Ui, p: &Palette, rect: Rect, win_r: CornerRadius) -> Option<WindowCmd> {
         let s = t(self.state.lang);
-        let r = CornerRadius::same(18);
-        ui.painter()
-            .add(kit::shadow(2, 12, Color32::from_black_alpha(15)).as_shape(rect, r));
+        let r = CornerRadius {
+            nw: win_r.nw,
+            sw: win_r.sw,
+            ne: 0,
+            se: 0,
+        };
         ui.painter().rect_filled(rect, r, p.sidebar);
-        ui.painter()
-            .rect_stroke(rect, r, Stroke::new(0.5, p.sidebar_ring), egui::StrokeKind::Inside);
+        ui.painter().line_segment(
+            [
+                Pos2::new(rect.right() - 0.5, rect.top()),
+                Pos2::new(rect.right() - 0.5, rect.bottom()),
+            ],
+            Stroke::new(0.5, p.separator),
+        );
         let x = rect.left() + 10.0;
         let w = rect.width() - 20.0;
         let mut y = rect.top() + 14.0;

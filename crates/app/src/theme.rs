@@ -120,13 +120,25 @@ pub fn over_acrylic(c: Color32) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, ((1.0 - through) * 255.0).round() as u8)
 }
 
-/// Adjust a palette when Windows Acrylic backdrop is active: keeps cards and the sidebar visibly translucent
-/// (macOS frosted-glass depth) instead of stacking heavy white fills on top of Acrylic's own tint.
+/// Effective fraction of the desktop behind the window that shines through Windows Acrylic + window fill + a UI layer
+/// (sidebar or card). Used by `tests/theme.rs` to lock minimum frosted-glass translucency against regressions.
+pub fn effective_glass_passthrough(window_alpha: u8, layer_alpha: u8) -> f32 {
+    ACRYLIC_PASSES * (1.0 - window_alpha as f32 / 255.0) * (1.0 - layer_alpha as f32 / 255.0)
+}
+
+/// Adjust a palette when Windows Acrylic backdrop is active: keeps cards, the sidebar, and dark-mode window backing
+/// visibly translucent (macOS frosted-glass depth) instead of stacking heavy fills on top of Acrylic's own tint.
 pub fn with_acrylic(mut p: Palette, light: bool) -> Palette {
     if light {
-        p.sidebar = white(42);
-        p.card = white(74);
-        p.sidebar_box = white(56);
+        p.sidebar = white(30);
+        p.card = white(56);
+        p.sidebar_box = white(40);
+    } else {
+        // Dark mode: lower base window alpha so `over_acrylic(p.window)` stays airy (~11%) over dark Acrylic.
+        p.window = Color32::from_rgba_unmultiplied(30, 30, 34, 178);
+        p.sidebar = white(6);
+        p.card = white(8);
+        p.sidebar_box = white(7);
     }
     p
 }
