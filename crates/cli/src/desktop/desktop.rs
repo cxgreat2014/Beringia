@@ -17,6 +17,7 @@
 //! BERINGIA_EMIT_PHASES=1 (`beringia start`) also prints the phase lines and "BERINGIA_RUN <id>" on stdout. The run's
 //! evidence is in $BERINGIA_RUNS_DIR/<id>/, with macOS's logs harvested at the end; this entry's own logs in
 //! $BERINGIA_WORK/desktop/<time>/.
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -535,6 +536,97 @@ pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {
     a
 }
 
+/// Desktop boot arguments with optional Static Trust Cache enforcement (`v1.1.0`):
+/// when `trust_cache_active` is true, strips `amfi_get_out_of_my_way=1` so AMFI verifies binaries
+/// against the static TrustCache passed in `/chosen/memory-map/TrustCache` with SIP active.
+pub fn boot_args_with_trust_cache(base: &str, software: bool, verbose: bool, trust_cache_active: bool) -> String {
+    let a = boot_args(base, software, verbose);
+    if !trust_cache_active {
+        return a;
+    }
+    a.split(' ')
+        .filter(|w| *w != "amfi_get_out_of_my_way=1" && !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn collect_cdhashes(dir: &Path, out: &mut Vec<beringia_kc::trustcache::TrustCacheEntry>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        if meta.is_dir() {
+            collect_cdhashes(&path, out);
+        } else if meta.is_file() && meta.len() >= 64 && meta.len() <= 64 * 1024 * 1024 {
+            if let Ok(bytes) = fs::read(&path) {
+                let label = path.display().to_string();
+                if let Ok(cdhash) = beringia_kc::trustcache::extract_macho_cdhash(&bytes, &label) {
+                    out.push(beringia_kc::trustcache::TrustCacheEntry {
+                        cdhash,
+                        hash_type: 2,
+                        flags: 0,
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Stage Beringia's read-only guest runtime volume (`BeringiaRuntime`, mounted at `/Volumes/BeringiaRuntime:ro`
+/// via `beringia-fsd`) and build the XNU Static TrustCache segment (`trustcache.bin`) containing exact 20-byte
+/// SHA-256 CDHashes for all signed Mach-O guest plugins (`v1.1.0`).
+pub fn stage_runtime_volume(
+    state_dir: &Path,
+    bundle: &str,
+    sound: &str,
+    unified_agent: Option<&str>,
+) -> Result<(PathBuf, PathBuf, usize), String> {
+    let rv = state_dir.join("runtime-vol");
+    let _ = fs::remove_dir_all(&rv);
+    fs::create_dir_all(&rv).map_err(|e| format!("create {}: {e}", rv.display()))?;
+
+    let link_or_skip = |src: &str, name: &str| {
+        if src.is_empty() {
+            return;
+        }
+        let sp = Path::new(src);
+        if sp.exists() {
+            let dst = rv.join(name);
+            let _ = std::os::unix::fs::symlink(sp, &dst);
+        }
+    };
+    link_or_skip(bundle, "XnuCpuMetal.bundle");
+    link_or_skip(sound, "BeringiaAudio.driver");
+    if let Some(ua) = unified_agent.filter(|s| !s.is_empty()) {
+        link_or_skip(ua, "beringia-agent");
+    }
+
+    let mut hashes = Vec::new();
+    collect_cdhashes(&rv, &mut hashes);
+    let tc_path = state_dir.join("trustcache.bin");
+    if !hashes.is_empty() {
+        let seg = beringia_kc::trustcache::build_dt_segment(&hashes);
+        fs::write(&tc_path, seg).map_err(|e| format!("write {}: {e}", tc_path.display()))?;
+    } else {
+        let _ = fs::remove_file(&tc_path);
+    }
+    Ok((rv, tc_path, hashes.len()))
+}
+
+/// Build the `BERINGIA_FS_DRIVES` spec combining Windows drvfs letters with the read-only `BeringiaRuntime` volume.
+pub fn fs_drives_spec(windows_drives: &[String], runtime_vol: Option<&Path>) -> String {
+    let mut entries: Vec<String> = windows_drives
+        .iter()
+        .map(|d| format!("{d}=/mnt/{}", d.to_ascii_lowercase()))
+        .collect();
+    if let Some(rv) = runtime_vol {
+        entries.push(format!("BeringiaRuntime={}:ro", rv.display()));
+    }
+    entries.join(";")
+}
+
 /// Why the desktop cannot boot with this DSMOS key file (BERINGIA_OSK_FILE, the configuration's paths.osk_file), or
 /// None. Without the key XNU boots and WindowServer draws, and then every program of Apple's that is protected
 /// (loginwindow first) waits in the pager that decrypts it: no login, and nothing that says why.
@@ -720,10 +812,60 @@ fn go(
         "" => display::DESKTOP_BOOT_ARGS,
         b => b,
     };
-    let args = boot_args(base, software, var(env, "BERINGIA_BOOT_VERBOSE") != "0");
+    let state_dir = PathBuf::from(var(env, "BERINGIA_STATE"));
+    let unified_agent_pre = format!("{}/agent/beringia-agent", var(env, "BERINGIA_BUILD"));
+    let has_unified_pre = Path::new(&unified_agent_pre).is_file();
+    let runtime_stage = stage_runtime_volume(
+        &state_dir,
+        bundle,
+        sound,
+        has_unified_pre.then_some(unified_agent_pre.as_str()),
+    )
+    .ok();
+    let trust_cache_path = runtime_stage
+        .as_ref()
+        .filter(|(_, _, n)| *n > 0 && var(env, "BERINGIA_DISABLE_TRUSTCACHE") != "1")
+        .map(|(_, tc, _)| tc.clone());
+    let trust_cache_active = trust_cache_path.is_some();
+    let args = boot_args_with_trust_cache(
+        base,
+        software,
+        var(env, "BERINGIA_BOOT_VERBOSE") != "0",
+        trust_cache_active,
+    );
     let mut exp = Command::new(exe());
     exp.env("BERINGIA_GATE", "display-acceptance")
         .env("BERINGIA_BOOT_ARGS", &args);
+    if let Some(ref tc) = trust_cache_path {
+        exp.env("BERINGIA_TRUST_CACHE", tc);
+        log(&format!(
+            "Static TrustCache armed ({} CDHash(es), AMFI/SIP enforced): {}",
+            runtime_stage.as_ref().map(|x| x.2).unwrap_or(0),
+            tc.display()
+        ));
+    }
+    let assets_dir = var(env, "BERINGIA_ASSETS");
+    if !assets_dir.is_empty() {
+        let assets_path = PathBuf::from(assets_dir);
+        let nvram_path = assets_path.join("nvram.bin");
+        exp.env("BERINGIA_NVRAM", &nvram_path);
+        let ota_state = crate::run::ota::load_state(&assets_path);
+        if let Some(ref rh) = ota_state.active_root_hash {
+            if rh.len() == 64 {
+                exp.env("BERINGIA_ROOT_HASH", rh);
+            }
+        }
+        if let crate::run::ota::OtaAction::BootUpdateRamdisk { ramdisk, marker } =
+            crate::run::ota::detect_pending_ota(&assets_path, &nvram_path)
+        {
+            exp.env("BERINGIA_OTA_RAMDISK", "1");
+            exp.env("BERINGIA_RAMDISK", &ramdisk);
+            log(&format!(
+                "Apple OTA Update Ramdisk handoff armed (NVRAM {marker}): {}",
+                ramdisk.display()
+            ));
+        }
+    }
     // the user's own system, booted as it is and not as a snapshot: the disk the configuration names (beringia disk),
     // else, where the user sets macOS up, the file every start boots
     let disk = disk_mode(var(env, "BERINGIA_SYSTEM_UUID"), var(env, "BERINGIA_ACCOUNT_MODE"));
@@ -785,15 +927,24 @@ fn go(
     };
     let unified_agent = format!("{}/agent/beringia-agent", var(env, "BERINGIA_BUILD"));
     let has_unified = Path::new(&unified_agent).is_file();
-    let use_bfs = !fs_drives.is_empty()
+    let runtime_vol_dir = runtime_stage.as_ref().map(|(rv, _, _)| rv.as_path());
+    let use_bfs = (!fs_drives.is_empty() || runtime_vol_dir.is_some())
         && fs_script.is_file()
         && (has_unified || Path::new(&fsmount_bin).is_file())
         && Path::new(fsd_bin).is_file();
     if use_bfs {
+        let spec = fs_drives_spec(&fs_drives, runtime_vol_dir);
+        if !spec.is_empty() {
+            exp.env("BERINGIA_FS_DRIVES", &spec);
+        }
         exp.args(["--do", &format!("3:\"{}\" up", fs_script.display())]);
+        let mut vols = fs_drives.clone();
+        if runtime_vol_dir.is_some() {
+            vols.push("BeringiaRuntime:ro".to_string());
+        }
         log(&format!(
             "BeringiaFS auto-mount enabled: /Volumes/{{{}}}",
-            fs_drives.join(",")
+            vols.join(",")
         ));
     } else if share_drives_enabled() && !fs_drives.is_empty() {
         log(&format!("BeringiaFS skipped (missing {} or {})", fsmount_bin, fsd_bin));
@@ -1531,5 +1682,22 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
             interop_window_options(false, false, false),
             ["--no-clipboard", "--no-clipboard-files", "--no-ime"]
         );
+    }
+
+    #[test]
+    fn boot_args_strips_amfi_bypass_when_trust_cache_active() {
+        let base = "-v rd=disk0 amfi_get_out_of_my_way=1 beringia_metal=2";
+        let with_tc = boot_args_with_trust_cache(base, false, true, true);
+        assert!(!with_tc.contains("amfi_get_out_of_my_way=1"), "{with_tc}");
+        assert!(with_tc.contains("beringia_metal=2"), "{with_tc}");
+        let without_tc = boot_args_with_trust_cache(base, false, true, false);
+        assert!(without_tc.contains("amfi_get_out_of_my_way=1"), "{without_tc}");
+    }
+
+    #[test]
+    fn fs_drives_spec_appends_read_only_runtime_volume() {
+        let drives = vec!["C".to_string(), "D".to_string()];
+        let spec = fs_drives_spec(&drives, Some(Path::new("/run/beringia/runtime-vol")));
+        assert_eq!(spec, "C=/mnt/c;D=/mnt/d;BeringiaRuntime=/run/beringia/runtime-vol:ro");
     }
 }

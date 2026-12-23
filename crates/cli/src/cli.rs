@@ -487,6 +487,18 @@ enum KcCommand {
         /// Use Beringia's kexts as they are built
         #[arg(long)]
         no_kexts: bool,
+        /// Extract Apple kexts directly from a mounted macOS system volume or .kc fileset (KDK-free)
+        #[arg(long, value_name = "PATH")]
+        from_system: Option<PathBuf>,
+    },
+    /// Verify KPI ABI after an Apple OTA update, relinking KC or rolling back to the previous Sealed Snapshot
+    OtaReconcile {
+        #[arg(long)]
+        build: String,
+        #[arg(long, value_name = "PATH")]
+        from_system: PathBuf,
+        #[arg(long)]
+        root_hash: Option<String>,
     },
     /// Bind one kext's imports through its declared dependencies (KPI aliases renamed); report the rest
     Kpibind {
@@ -1871,7 +1883,14 @@ pub fn main() -> ExitCode {
             use crate::install::kc;
             match command {
                 KcCommand::Build { closure, kexts } => with_env(|env, _| kc::build(env, closure, kexts)),
-                KcCommand::Full { no_kexts } => with_env(|env, _| kc::full(env, no_kexts)),
+                KcCommand::Full { no_kexts, from_system } => {
+                    with_env(|env, _| kc::full(env, no_kexts, from_system.as_deref()))
+                }
+                KcCommand::OtaReconcile {
+                    build,
+                    from_system,
+                    root_hash,
+                } => with_env(|env, _| kc::ota_reconcile(env, &build, &from_system, root_hash.as_deref())),
                 KcCommand::Kpibind {
                     strict,
                     allow,

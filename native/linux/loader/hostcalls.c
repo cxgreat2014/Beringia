@@ -8,6 +8,7 @@
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/mutex.h>
+#include <linux/slab.h>
 #include <linux/preempt.h>
 #include <linux/sched.h>
 #include <linux/cpumask.h>
@@ -419,6 +420,37 @@ static void console_line(struct ldr *l, int cpu, unsigned long len, const char *
 
 static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned long a1, unsigned long a2);
 
+static long ldr_nvram_write(struct ldr *l, unsigned long a1, unsigned long a2)
+{
+	void *src, *buf;
+	long r;
+
+	if (!l->nvram_file)
+		return -ENOSYS;
+	if (!a2 || a2 > 4096)
+		return -EINVAL;
+	src = bh_phys(l->inst, a1, a2);
+	if (!src)
+		return -EFAULT;
+	buf = kmalloc(a2, GFP_ATOMIC);
+	if (!buf)
+		return -ENOMEM;
+	memcpy(buf, src, a2);
+	preempt_enable();
+	local_irq_enable();
+	mutex_lock(&l->nvram_io_lock);
+	r = bh_file_rw(l->nvram_file, 1, buf, a2, 0);
+	if (r == (long)a2)
+		r = bh_file_sync(l->nvram_file);
+	else if (r >= 0)
+		r = -EIO;
+	mutex_unlock(&l->nvram_io_lock);
+	local_irq_disable();
+	preempt_disable();
+	kfree(buf);
+	return r;
+}
+
 long ldr_hostcall(struct bh_instance *inst, int cpu, unsigned long nr, unsigned long a1, unsigned long a2)
 {
 	struct ldr *l = bh_inst_priv(inst);
@@ -589,6 +621,8 @@ static long ldr_hostcall_body(struct ldr *l, int cpu, unsigned long nr, unsigned
 		return ldr_audio(l, a1, a2);
 	case BERINGIA_CALL_AUDIO_READ:
 		return ldr_audio_read(l, a1, a2);
+	case BERINGIA_CALL_NVRAM_WRITE:
+		return ldr_nvram_write(l, a1, a2);
 	case BERINGIA_CALL_FS_OPEN:
 	case BERINGIA_CALL_FS_KICK:
 	case BERINGIA_CALL_FS_CLOSE:

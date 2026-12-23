@@ -1166,6 +1166,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     };
     let mut dump = Dump::from_env();
     let mut section: Option<Section> = None;
+    let mut section_stopped_at: Option<Instant> = None;
     let mut next_open = Instant::now();
     let mut said = String::new();
     let t0 = Instant::now();
@@ -1392,6 +1393,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         if section.as_ref().is_some_and(|s| s.view().stopped()) {
             println!("beringia-windows: the section was stopped (the relay ended)");
             section = None;
+            section_stopped_at.get_or_insert_with(Instant::now);
             surfaces.retain(&[]);
             side.pieces.clear();
             // the next relay takes the same section over (crates/relay/src/section.rs): open it again later, not on
@@ -1401,13 +1403,19 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         if section.is_none() && Instant::now() >= next_open {
             match Section::open(&name) {
                 Ok(s) => {
-                    println!(
-                        "beringia-windows: section open: {} bytes, {} surfaces",
-                        s.view().bytes(),
-                        s.view().live().len()
-                    );
-                    section = Some(s);
-                    said.clear();
+                    if s.view().stopped() {
+                        // Still the stopped section from the ended relay; keep waiting within the grace window.
+                        next_open = Instant::now() + Duration::from_millis(250);
+                    } else {
+                        println!(
+                            "beringia-windows: section open: {} bytes, {} surfaces",
+                            s.view().bytes(),
+                            s.view().live().len()
+                        );
+                        section = Some(s);
+                        section_stopped_at = None;
+                        said.clear();
+                    }
                 }
                 Err(e) => {
                     if e != said {
@@ -1417,6 +1425,12 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     next_open = Instant::now() + Duration::from_millis(250);
                 }
             }
+        }
+        // Issue #1: if an active relay stopped (macOS shut down or `beringia stop --run`) and no replacement relay
+        // took over within 3 seconds, close the window automatically instead of freezing on the last frame.
+        if section.is_none() && section_stopped_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) {
+            println!("beringia-windows: relay did not return after stop; closing desktop window");
+            break 'run;
         }
         if let Some(sec) = section.as_ref() {
             let view = sec.view();

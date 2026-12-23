@@ -282,7 +282,8 @@ pub fn build(env: &Env, target: Option<String>) -> Result<ExitCode, String> {
             "ARCH_CONFIGS=X86_64".into(),
             "MACHINE_CONFIGS=NONE".into(),
             format!("KERNEL_CONFIGS={config}"),
-            format!("KDKROOT={}", var(env, "BERINGIA_KDK")),
+            // Zero-KDK pure open-source XNU build (v1.1.0, Option A): never pass KDKROOT.
+            "KDKROOT=".into(),
             format!("CFLAGS_EXTRA={cflags}"),
             "ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=x86_64".into(),
             "DEPLOYMENT_TARGET_FLAGS=-mmacosx-version-min=26.0 -DXNU_TARGET_OS_OSX".into(),

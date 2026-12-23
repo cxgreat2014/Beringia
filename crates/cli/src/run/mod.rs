@@ -15,6 +15,7 @@ pub mod lock;
 pub mod machine;
 pub mod mount;
 pub mod net;
+pub mod ota;
 pub mod preflight;
 pub mod selftest;
 pub mod stop;

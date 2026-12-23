@@ -199,10 +199,33 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 	}
 	{
 		u8 seed[64];
+		u32 chosen_props = 7;
+		bool loaded_nvram = false;
 
 		bh_random(seed, sizeof(seed));
-		build_nvram(nvram_bank, sys_id);
-		dt_node(&b, l->boot_uuid[0] ? 9 : 7, 1);
+		if (l->nvram_file) {
+			long r = bh_file_rw(l->nvram_file, 0, nvram_bank, NVRAM_BANK, 0);
+			struct nv3_store *h = (struct nv3_store *)nvram_bank;
+
+			if (r == NVRAM_BANK && h->name == 0x4e565633 && h->size == NVRAM_BANK) {
+				loaded_nvram = true;
+				bh_logf(l->inst, "xnu: loaded persistent NVRAM bank (gen %u)", h->generation);
+			}
+		}
+		if (!loaded_nvram) {
+			build_nvram(nvram_bank, sys_id);
+			if (l->nvram_file) {
+				bh_file_rw(l->nvram_file, 1, nvram_bank, NVRAM_BANK, 0);
+				bh_file_sync(l->nvram_file);
+			}
+		}
+		if (l->boot_uuid[0])
+			chosen_props += 2;
+		if (l->have_root_hash)
+			chosen_props += 1;
+		if (l->ota_ramdisk)
+			chosen_props += 1;
+		dt_node(&b, chosen_props, 1);
 		dt_str(&b, "name", "chosen");
 		dt_prop(&b, "random-seed", seed, sizeof(seed));
 		dt_u32(&b, "nvram-bank-size", NVRAM_BANK);
@@ -214,14 +237,23 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 			dt_str(&b, "boot-uuid", l->boot_uuid);
 			dt_str(&b, "apfs-preboot-uuid", l->boot_uuid);
 		}
+		if (l->have_root_hash)
+			dt_prop(&b, "ar-root-hash", l->root_hash, sizeof(l->root_hash));
+		if (l->ota_ramdisk)
+			dt_u32(&b, "beringia-ota-ramdisk", 1);
 		{
 			u32 dtmap[2];
 
-			dt_node(&b, 2, 0);
+			dt_node(&b, l->trust_cache_size ? 3 : 2, 0);
 			dt_str(&b, "name", "memory-map");
 			dtmap[0] = (u32)l->dt_pa;
 			dtmap[1] = 16384;
 			dt_prop(&b, "DeviceTree", dtmap, sizeof(dtmap));
+			if (l->trust_cache_size) {
+				u64 tcrange[2] = { l->trust_cache_pa, l->trust_cache_size };
+
+				dt_prop(&b, "TrustCache", tcrange, sizeof(tcrange));
+			}
 		}
 	}
 	{
@@ -369,6 +401,54 @@ static int fill_shared(struct ldr *l)
 	return 0;
 }
 
+static int load_trust_cache(struct ldr *l)
+{
+	u64 size, aligned, pa, off;
+	void *f;
+	u8 *dst;
+
+	if (!l->trust_cache_path)
+		return 0;
+	f = bh_file_open(l->trust_cache_path, 0, &size);
+	if (!f) {
+		bh_logf(l->inst, "xnu: cannot open trust cache %s", l->trust_cache_path);
+		return -ENOENT;
+	}
+	if (size < 8 || size > (1ULL << 20)) {
+		bh_logf(l->inst, "xnu: trust cache %s size %llu out of range (8..1MiB)", l->trust_cache_path, size);
+		bh_file_close(f);
+		return -EINVAL;
+	}
+	pa = (l->physfree + 4095) & ~4095ULL;
+	aligned = (size + 4095) & ~4095ULL;
+	if (pa + aligned > l->low.pa + l->low.size) {
+		bh_file_close(f);
+		return -ENOSPC;
+	}
+	dst = bh_phys(l->inst, pa, aligned);
+	if (!dst) {
+		bh_file_close(f);
+		return -ENOSPC;
+	}
+	memset(dst, 0, aligned);
+	for (off = 0; off < size;) {
+		long r = bh_file_rw(f, 0, dst + off, size - off, off);
+
+		if (r <= 0) {
+			bh_file_close(f);
+			return r < 0 ? r : -EIO;
+		}
+		off += r;
+	}
+	bh_file_close(f);
+	l->trust_cache_pa = pa;
+	l->trust_cache_size = size;
+	l->physfree = pa + aligned;
+	bh_logf(l->inst, "xnu: static trust cache %s at PA %#llx (%llu bytes)",
+		l->trust_cache_path, pa, size);
+	return 0;
+}
+
 static int load_ramdisk(struct ldr *l)
 {
 	u64 size, off, pa;
@@ -434,6 +514,9 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 	if (!ba || !mm || !bh_phys(l->inst, l->dt_pa, 16384) || l->physfree > l->low.pa + l->low.size)
 		return -ENOSPC;
 	err = reserve_fb(l);
+	if (err)
+		return err;
+	err = load_trust_cache(l);
 	if (err)
 		return err;
 	err = load_ramdisk(l);
@@ -525,7 +608,7 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	ba->flags |= kBootArgsFlagCSRActiveConfig;
-	ba->csrActiveConfig = 0x6f;
+	ba->csrActiveConfig = l->have_csr ? l->csr_config : (l->trust_cache_size ? 0x0u : 0x6fu);
 	ba->KC_hdrs_vaddr = 0;
 
 	err = build_page_tables(l, l->pml4_pa);

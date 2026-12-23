@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Beringia <beringia@localhost>
+Date: Wed, 23 Dec 2026 16:15:00 -0500
+Subject: [PATCH] build: zero-kdk open-source abi stand-ins
+
+Provides minimal ABI-compatible declarations in EXTERNAL_HEADERS so xnu
+compiles cleanly with KDKROOT="" (zero Apple KDK header dependencies).
+---
+diff --git a/EXTERNAL_HEADERS/CodeSignature/Entitlements.h b/EXTERNAL_HEADERS/CodeSignature/Entitlements.h
+new file mode 100644
+index 0000000..8c55f8b
+--- /dev/null
++++ b/EXTERNAL_HEADERS/CodeSignature/Entitlements.h
+@@ -0,0 +1,25 @@
++/* SPDX-License-Identifier: APSL-2.0 */
++/* Minimal clean-room stand-in for zero-KDK XNU builds (entitlement string constants only). */
++#ifndef BERINGIA_CODESIGNATURE_ENTITLEMENTS_H
++#define BERINGIA_CODESIGNATURE_ENTITLEMENTS_H
++
++#ifndef kCSDebuggerEntitlement
++#define kCSDebuggerEntitlement "com.apple.private.cs.debugger"
++#endif
++#ifndef kCSPlatformJITEntitlement
++#define kCSPlatformJITEntitlement "dynamic-codesigning"
++#endif
++#ifndef kCSDeveloperJITEntitlement
++#define kCSDeveloperJITEntitlement "com.apple.developer.cs.allow-jit"
++#endif
++#ifndef kCSAlternateJITEntitlement
++#define kCSAlternateJITEntitlement kCSDeveloperJITEntitlement
++#endif
++#define kCSWebBrowserHostEntitlement "com.apple.developer.web-browser-engine.host"
++#define kCSWebBrowserGPUEntitlement "com.apple.developer.web-browser-engine.rendering"
++#define kCSWebBrowserNetworkEntitlement "com.apple.developer.web-browser-engine.networking"
++#define kCSWebBrowserWebContentEntitlement "com.apple.developer.web-browser-engine.webcontent"
++#define kCSEmbeddedWebBrowserEntitlement "com.apple.developer.embedded-web-browser-engine"
++#define kCSWebBrowserEntitlement kCSWebBrowserWebContentEntitlement
++
++#endif /* BERINGIA_CODESIGNATURE_ENTITLEMENTS_H */
+diff --git a/EXTERNAL_HEADERS/CoreEntitlements/V2/API.h b/EXTERNAL_HEADERS/CoreEntitlements/V2/API.h
+new file mode 100644
+index 0000000..0ab7c47
+--- /dev/null
++++ b/EXTERNAL_HEADERS/CoreEntitlements/V2/API.h
+@@ -0,0 +1,15 @@
++/* SPDX-License-Identifier: APSL-2.0 */
++/* Minimal clean-room stand-in for zero-KDK XNU builds.
++ * XNU only passes const CEContext_t* opaquely through OSEntitlementsInterface_t. */
++#ifndef BERINGIA_COREENTITLEMENTS_V2_API_H
++#define BERINGIA_COREENTITLEMENTS_V2_API_H
++
++#include <stdint.h>
++#include <stdbool.h>
++
++typedef struct _CEContext CEContext_t;
++typedef uint16_t CEReturn_t;
++
++#define kCEReturnSuccess 0u
++
++#endif /* BERINGIA_COREENTITLEMENTS_V2_API_H */
+diff --git a/EXTERNAL_HEADERS/TrustCache/API.h b/EXTERNAL_HEADERS/TrustCache/API.h
+new file mode 100644
+index 0000000..ed0dc40
+--- /dev/null
++++ b/EXTERNAL_HEADERS/TrustCache/API.h
+@@ -0,0 +1,152 @@
++/* SPDX-License-Identifier: APSL-2.0 */
++/* Minimal clean-room ABI stand-in for zero-KDK XNU builds.
++ * Sizes and offsets match the x86_64 AppleMobileFileIntegrity.kext libTrustCache ABI. */
++#ifndef BERINGIA_TRUSTCACHE_API_H
++#define BERINGIA_TRUSTCACHE_API_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <img4/firmware.h>
++
++#define kTCEntryHashSize 20
++#define kTCUuidSize 16
++#define kUUIDSize kTCUuidSize
++
++#define kLibTrustCacheHasCryptex1BootOS 1
++#define kLibTrustCacheHasCryptex1BootApp 1
++#define kLibTrustCacheHasQueryForREM 1
++
++typedef img4_runtime_t Img4Runtime_t;
++
++typedef uint8_t TCType_t;
++enum {
++	kTCTypeStatic = 0,
++	kTCTypeEngineering = 1,
++	kTCTypeLegacy = 2,
++	kTCTypeDTRS = 3,
++	kTCTypeLTRS = 4,
++	kTCTypePersonalizedDiskImage = 5,
++	kTCTypeDeveloperDiskImage = 6,
++	kTCTypeLTRSWithDDINonce = 7,
++	kTCTypeCryptex = 8,
++	kTCTypeEphemeralCryptex = 9,
++	kTCTypeUpdateBrain = 10,
++	kTCTypeInstallAssistant = 11,
++	kTCTypeBootabilityBrain = 12,
++	kTCTypeCryptex1BootOS = 13,
++	kTCTypeCryptex1BootApp = 14,
++	kTCTypeCryptex1PreBootApp = 15,
++	kTCTypeGlobalDiskImage = 16,
++	kTCTypeMobileAssetBrain = 17,
++	kTCTypeSafariDownlevel = 18,
++	kTCTypeCryptex1PreBootOS = 19,
++	kTCTypeSupplementalPersistent = 20,
++	kTCTypeSupplementalEphemeral = 21,
++	kTCTypeCryptex1Generic = 22,
++	kTCTypeCryptex1GenericSupplemental = 23,
++	kTCTypeMobileAssetBrainEphemeral = 24,
++	kTCTypeCryptex1MobileAssetCode = 25,
++	kTCTypeTotal = 26,
++	kTCTypeInvalid = 255,
++};
++
++typedef uint8_t TCQueryType_t;
++enum {
++	kTCQueryTypeAll = 0,
++	kTCQueryTypeStatic = 1,
++	kTCQueryTypeMost = 2,
++	kTCQueryTypeLoadable = 3,
++	kTCQueryTypeTotal = 4,
++};
++
++typedef uint64_t TCCapabilities_t;
++enum {
++	kTCCapabilityNone = 0,
++};
++
++enum {
++	kTCReturnSuccess = 0,
++	kTCReturnError = 1,
++	kTCReturnDuplicate = 35,
++	kTCReturnNotFound = 36,
++};
++
++typedef struct _TCReturn {
++	uint8_t component;
++	uint8_t error;
++	uint16_t uniqueError;
++} TCReturn_t;
++
++typedef struct _TrustCache {
++	uint64_t _opaque[4];
++} TrustCache_t;
++
++typedef struct _TrustCacheQueryToken {
++	uint64_t _opaque[2];
++} TrustCacheQueryToken_t;
++
++typedef struct _TrustCacheMutableRuntime {
++	uint64_t _opaque[2];
++} TrustCacheMutableRuntime_t;
++
++typedef struct _TrustCacheRuntime {
++	const Img4Runtime_t *image4RT;
++	bool allowSecondStaticTC;
++	bool allowEngineeringTC;
++	bool allowLegacyTC;
++	uint8_t _reserved0[21];
++	TrustCacheMutableRuntime_t *mutableRT;
++	uint64_t _reserved1;
++} TrustCacheRuntime_t;
++
++static inline void
++trustCacheInitializeRuntime(
++	TrustCacheRuntime_t *runtime,
++	TrustCacheMutableRuntime_t *mutableRT,
++	bool allowSecondStaticTC,
++	bool allowEngineeringTC,
++	bool allowLegacyTC,
++	const Img4Runtime_t *image4RT)
++{
++	memset(runtime, 0, sizeof(*runtime));
++	memset(mutableRT, 0, sizeof(*mutableRT));
++	runtime->image4RT = image4RT;
++	runtime->allowSecondStaticTC = allowSecondStaticTC;
++	runtime->allowEngineeringTC = allowEngineeringTC;
++	runtime->allowLegacyTC = allowLegacyTC;
++	runtime->mutableRT = mutableRT;
++}
++
++typedef struct _TrustCacheTypeConfig {
++	const char *entitlementValue;
++} TrustCacheTypeConfig_t;
++
++static const TrustCacheTypeConfig_t TCTypeConfig[kTCTypeTotal] = {
++	[kTCTypeDTRS] = { .entitlementValue = "personalized.engineering-root" },
++	[kTCTypeLTRS] = { .entitlementValue = "personalized.trust-cache" },
++	[kTCTypePersonalizedDiskImage] = { .entitlementValue = "personalized.pdi" },
++	[kTCTypeDeveloperDiskImage] = { .entitlementValue = "personalized.ddi" },
++	[kTCTypeLTRSWithDDINonce] = { .entitlementValue = "personalized.ddi" },
++	[kTCTypeCryptex] = { .entitlementValue = "personalized.cryptex-research" },
++	[kTCTypeEphemeralCryptex] = { .entitlementValue = "personalized.ephemeral-cryptex" },
++	[kTCTypeUpdateBrain] = { .entitlementValue = "global.ota-update-brain" },
++	[kTCTypeInstallAssistant] = { .entitlementValue = "global.install-assistant" },
++	[kTCTypeBootabilityBrain] = { .entitlementValue = "global.bootability-brain" },
++	[kTCTypeCryptex1BootOS] = { .entitlementValue = "cryptex1.boot.os" },
++	[kTCTypeCryptex1BootApp] = { .entitlementValue = "cryptex1.boot.app" },
++	[kTCTypeCryptex1PreBootApp] = { .entitlementValue = "cryptex1.preboot.app" },
++	[kTCTypeGlobalDiskImage] = { .entitlementValue = "global.pdi" },
++	[kTCTypeMobileAssetBrain] = { .entitlementValue = "personalized.mobile-asset-brain" },
++	[kTCTypeSafariDownlevel] = { .entitlementValue = "cryptex1.safari-downlevel" },
++	[kTCTypeCryptex1PreBootOS] = { .entitlementValue = "cryptex1.preboot.os" },
++	[kTCTypeSupplementalPersistent] = { .entitlementValue = "personalized.supplemental-persistent" },
++	[kTCTypeSupplementalEphemeral] = { .entitlementValue = "personalized.supplemental-ephemeral" },
++	[kTCTypeCryptex1Generic] = { .entitlementValue = "cryptex1.generic" },
++	[kTCTypeCryptex1GenericSupplemental] = { .entitlementValue = "cryptex1.generic.supplemental" },
++	[kTCTypeMobileAssetBrainEphemeral] = { .entitlementValue = "personalized.mobile-asset-brain" },
++	[kTCTypeCryptex1MobileAssetCode] = { .entitlementValue = "personalized.mobile-asset-code" },
++};
++
++#endif /* BERINGIA_TRUSTCACHE_API_H */

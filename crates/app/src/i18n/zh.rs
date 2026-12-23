@@ -404,4 +404,7 @@ pub static STRINGS: Strings = Strings {
     usb_detach: "断开",
     usb_empty: "未检测到可直通 USB 设备",
     usb_empty_hint: "安装 usbipd-win 后可在此一键直通 iPhone / iPad 供 Xcode 真机调试",
+    system_integrity: "系统卷与安全保护",
+    ssv_sip_active: "已密封 (SSV) · SIP 与 AMFI 已启用",
+    ota_rollback_title: "大版本 OTA 已自动回滚",
 };

@@ -73,6 +73,7 @@ enum beringia_call {
 	/* 47: reserved for the file system (a copy straight into the request's pages) */
 	BERINGIA_CALL_AUDIO_WRITE   = 48,   /* a1 = PA, a2 = length (<= 4096, one page, whole frames): sound for Linux to play */
 	BERINGIA_CALL_AUDIO_READ    = 49,   /* a1 = PA, a2 = length (<= 4096, whole frames): mic sound from Linux; a1=0, a2=0|1: probe/stop|start */
+	BERINGIA_CALL_NVRAM_WRITE   = 50,   /* a1 = PA of NVRAM bank (<= 4096 B), a2 = length: persist to host */
 };
 
 /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,

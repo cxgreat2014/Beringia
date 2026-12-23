@@ -203,10 +203,24 @@ fn secs(t0: Instant) -> Value {
 }
 
 fn status_line(state: &str, run_id: &str, instance: u32) -> String {
+    let assets_dir = std::env::var("BERINGIA_ASSETS")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/beringia".into());
+            std::path::PathBuf::from(home).join("beringia-work/assets")
+        });
+    let ota = crate::run::ota::load_state(&assets_dir);
     dumps(&[
         ("state", json!(state)),
         ("run_id", json!(run_id)),
         ("instance", json!(instance)),
+        ("sealed_root", json!(ota.sealed_root)),
+        ("sip_enabled", json!(ota.sip_enabled)),
+        ("amfi_enforced", json!(ota.amfi_enforced)),
+        ("ota_status", json!(ota.status)),
+        ("ota_notice", json!(ota.rollback_notice)),
     ])
 }
 

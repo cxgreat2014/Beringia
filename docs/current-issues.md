@@ -25,6 +25,13 @@ For milestones and priorities see [../ROADMAP.md](../ROADMAP.md); for closed iss
 
 ---
 
+## Resolved in v1.1.0 (2026-12-23)
+
+- **Zero-KDK pure open-source prebuilt XNU (`Option A`)**: Clean-room ABI stand-in headers (`patches/xnu/build/0004-zero-kdk-open-source-abi-stand-ins.patch`) eliminate all 14 Apple KDK header dependencies from XNU (`KDKROOT=""`, verified 0 `.d` files under KDK). Pure open-source `kernel.development{,.unstripped}` and Beringia's own kexts are pre-packaged in `beringia-wsl-runtime`, skipping local LLVM/XNU compilation on user machines (`--from-source` override retained).
+- **Zero-disk-touch guest plugins + XNU Static Trust Cache + SIP/AMFI enabled**: Host-backed read-only `BeringiaRuntime` volume (`/Volumes/BeringiaRuntime:ro` via `beringia-fsd`) + exact 20-byte SHA-256 CDHash extraction (`beringia-kc::trustcache`) passed via `/chosen/memory-map/TrustCache` (`DTTrustCacheRange`), removing `amfi_get_out_of_my_way=1` and tightening `csrActiveConfig` when TrustCache is armed.
+- **Sealed System Volume (`ar-root-hash`), persistent 4 KiB NVRAM & Apple built-in OTA loop**: `BeringiaNVRAMController` (`patches/xnu/hosted/0083-persistent-nvram-controller.patch`) persists `nvram(8)` and Apple Software Update variables via `BERINGIA_CALL_NVRAM_WRITE (50)`; `beringia kc full --from-system` extracts Apple `MH_FILESET` KernelCollections KDK-free with a static KPI ABI gate (`beringia-kc::extract`) that automatically rolls back major-version OTA ABI breaks and alerts the Control Panel UI.
+- **Desktop window auto-close on macOS shutdown ([issue #1](https://github.com/cxgreat2014/Beringia/issues/1))**: Fixed desktop viewer freezing on the last frame after `beringia stop --run` or when reopened via Control Panel (`crates/windows/src/app.rs` `section_stopped_at` auto-exit + unconditional `--close-window` in `crates/cli/src/desktop/display.rs`).
+
 ## Recently Resolved (2026-12-21)
 
 - **Shutdown stall (`IOFramebuffer` paging-off gate), `is_ept_pmap` panic & early-boot RCU stall** (`d4235902`): Dedicated `fVBLWorkLoop` in `BeringiaFramebuffer`, XNU RCU spin-yield (`0080`), and `pmap_destroy` leaked PTE scrub (`0081`).

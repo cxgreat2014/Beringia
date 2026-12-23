@@ -2,6 +2,7 @@
 build/0001-build-xnu-on-a-linux-host-droidvm-build-support.patch
 build/0002-upstream-llvm-has-no-builtin-xnu-type-builtins.patch
 build/0003-stand-ins-for-private-headers-and-symbols-the-pu.patch
+build/0004-zero-kdk-open-source-abi-stand-ins.patch
 hosted/0001-beringia-host-calls-console-and-panic-report.patch
 hosted/0002-share-the-kernel-half-with-the-host.patch
 hosted/0003-tsc-frequency-from-the-host.patch
@@ -84,3 +85,4 @@ hosted/0079-expand-nkpt-for-multi-instance.patch
 hosted/0080-yield-to-host-in-inter-cpu-spin-barriers.patch
 hosted/0081-scrub-leaked-user-ptes-before-pmap-destroy-frees.patch
 hosted/0082-batched-ipi-mask-and-polling-mask-wakeup-abi-6.patch
+hosted/0083-persistent-nvram-controller.patch

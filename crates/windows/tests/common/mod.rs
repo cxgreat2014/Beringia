@@ -88,6 +88,11 @@ impl Producer {
         // SAFETY: as publish
         unsafe { fake::withdraw(self.base, i) };
     }
+
+    pub fn stop(&self) {
+        // SAFETY: as publish
+        unsafe { fake::stop(self.base) };
+    }
 }
 
 impl Drop for Producer {

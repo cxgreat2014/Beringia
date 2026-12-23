@@ -469,3 +469,27 @@ fn live_config_wm_copydata_updates_settings_without_restarting_window() {
     let status = app.child.wait().unwrap();
     assert_eq!(status.code(), Some(0), "window exited abnormally: {status:?}");
 }
+
+#[test]
+fn section_stopped_closes_window_automatically() {
+    // Regression E2E for GitHub Issue #1: when the relay stops the VAIL2 section (macOS shut down or
+    // `beringia stop --run`) and no replacement relay takes over within the 3 s grace window, the desktop window
+    // must exit automatically instead of staying frozen on the last frame.
+    let p = Producer::new("issue1_stop", 8 << 20);
+    let e = Endpoint::new();
+    let mut app = App::start(&p, e.port, &["--instance", "11", "--mode", "desktop"]);
+    p.publish(0, 0x1000, &surface(0, 1, 320, 200, (0, 0)), 1);
+    wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
+    assert!(desktop_window(app.pid()).is_some());
+
+    p.stop();
+    wait("desktop window exits after relay stop", 10, || {
+        app.child.try_wait().ok().flatten().is_some()
+    });
+    let status = app.child.wait().unwrap();
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "expected clean exit after relay stop: {status:?}"
+    );
+}

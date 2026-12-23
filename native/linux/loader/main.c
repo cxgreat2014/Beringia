@@ -107,6 +107,67 @@ static void close_disk(struct ldr *l)
 	}
 }
 
+static int open_nvram(struct ldr *l, const char *nvram_path)
+{
+	u64 size = 0;
+	void *f;
+
+	if (!nvram_path || !nvram_path[0])
+		return 0;
+	f = bh_file_open(nvram_path, 1, &size);
+	if (!f) {
+		bh_logf(l->inst, "xnu: cannot open nvram %s writable", nvram_path);
+		return -ENOENT;
+	}
+	l->nvram_file = f;
+	bh_logf(l->inst, "xnu: persistent NVRAM %s (%llu bytes)", nvram_path, size);
+	return 0;
+}
+
+static void close_nvram(struct ldr *l)
+{
+	if (l->nvram_file) {
+		bh_file_close(l->nvram_file);
+		l->nvram_file = NULL;
+	}
+}
+
+static int hex_nibble(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+static int validate_root_hash(struct ldr *l, const char *hash_hex)
+{
+	int i;
+
+	if (!hash_hex || !hash_hex[0])
+		return 0;
+	for (i = 0; i < 32; i++) {
+		int hi = hex_nibble(hash_hex[i * 2]);
+		int lo = hex_nibble(hash_hex[i * 2 + 1]);
+
+		if (hi < 0 || lo < 0) {
+			bh_logf(l->inst, "xnu: root_hash=%s: want 64 hex digits (SHA-256)", hash_hex);
+			return -EINVAL;
+		}
+		l->root_hash[i] = (u8)((hi << 4) | lo);
+	}
+	if (hash_hex[64]) {
+		bh_logf(l->inst, "xnu: root_hash=%s: want 64 hex digits (SHA-256)", hash_hex);
+		return -EINVAL;
+	}
+	l->have_root_hash = 1;
+	bh_log(l->inst, "xnu: /chosen carries ar-root-hash (Sealed System Volume)");
+	return 0;
+}
+
 static int validate_osk(struct ldr *l, const struct beringia_ctl_create *req)
 {
 	int i;
@@ -188,6 +249,7 @@ static int ldr_start(struct bh_instance *inst, const struct beringia_ctl_create 
 	l->ncpus = req->ncpus;
 	l->linux_cpu = lcpu0;
 	mutex_init(&l->block_io_lock);
+	mutex_init(&l->nvram_io_lock);
 
 	bh_logf(inst, "xnu: Beringia loader, ABI %d, instance %u, kernel %s",
 		BERINGIA_ABI_VERSION, bh_inst_id(inst), req->kernel);
@@ -203,6 +265,19 @@ static int ldr_start(struct bh_instance *inst, const struct beringia_ctl_create 
 	if (err)
 		goto fail;
 	l->ramdisk_path = req->ramdisk[0] ? req->ramdisk : NULL;
+	l->trust_cache_path = req->trust_cache[0] ? req->trust_cache : NULL;
+	if (req->flags & BERINGIA_CREATE_F_HAVE_CSR) {
+		l->have_csr = 1;
+		l->csr_config = req->csr_config;
+	}
+	if (req->flags & BERINGIA_CREATE_F_OTA_RAMDISK)
+		l->ota_ramdisk = 1;
+	err = validate_root_hash(l, req->root_hash);
+	if (err)
+		goto fail;
+	err = open_nvram(l, req->nvram);
+	if (err)
+		goto fail;
 	err = validate_fb(l, req->fb_width, req->fb_height);
 	if (err)
 		goto fail;
@@ -240,6 +315,7 @@ static int ldr_start(struct bh_instance *inst, const struct beringia_ctl_create 
 	return 0;
 
 fail:
+	close_nvram(l);
 	memzero_explicit(l->osk, sizeof(l->osk));
 	vfree(l);
 	return err;
@@ -261,6 +337,7 @@ static void ldr_stop(struct bh_instance *inst)
 	bh_gpu_reset(inst);
 	bh_fb_unpublish(inst);
 	close_disk(l);
+	close_nvram(l);
 	bh_inst_set_priv(inst, NULL);
 	bh_log(inst, "xnu: instance stopped");
 	vfree(l);

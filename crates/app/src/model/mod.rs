@@ -263,6 +263,7 @@ impl Model {
                 // not the answer of a distribution that was removed a moment ago
                 self.answered |= up && !self.host.as_ref().is_some_and(|h| h.removed);
             }
+            Event::SystemIntegrity(si) => self.machine.integrity = si,
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
                 (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
                 ("running", _) => {

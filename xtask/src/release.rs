@@ -221,7 +221,15 @@ pub fn forbidden(rel: &str) -> Option<&'static str> {
         }
     }
     if base.starts_with("kernel.development") || base.starts_with("kernel.release") {
-        return Some("an XNU kernel");
+        // v1.1.0 Option A (ADR 0014 amendment): pure open-source zero-KDK XNU built with KDKROOT=""
+        // is permitted ONLY at the explicit prebuilt/build/xnu path; any other kernel binary is forbidden.
+        let allowed_prebuilt_xnu = rel == "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+            || rel == "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+            || rel == "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+            || rel == "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped";
+        if !allowed_prebuilt_xnu {
+            return Some("an XNU kernel");
+        }
     }
     if base.starts_with("system.") && base.ends_with(".img") || base == "system.warm.img" {
         return Some("a system image");
@@ -325,6 +333,16 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             work.join("deps/macos-UnifiedLogs/LICENSE"),
             "work/deps/macos-UnifiedLogs/LICENSE".into(),
         ),
+        // v1.1.0 Option A: zero-KDK pure open-source XNU (KDKROOT="", 0 Apple KDK bytes) + Beringia self-authored kexts
+        (
+            build.join("xnu/obj/DEVELOPMENT_X86_64/kernel.development"),
+            "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development".into(),
+        ),
+        (
+            build.join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"),
+            "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped".into(),
+        ),
+        (build.join("kexts"), "build/kexts".into()),
     ];
     v.sort_by(|a, b| a.1.cmp(&b.1));
     v

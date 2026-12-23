@@ -84,12 +84,15 @@ pub const BERINGIA_CTL_BOOTARGS_MAX: u32 = 512;
 pub const BERINGIA_CTL_UUID_MAX: u32 = 40;
 pub const BERINGIA_CTL_OSK_LEN: u32 = 64;
 pub const BERINGIA_CTL_DUMP_MAX: u32 = 64;
+pub const BERINGIA_CTL_HASH_MAX: u32 = 68;
 pub const BERINGIA_STATE_STARTING: u32 = 1;
 pub const BERINGIA_STATE_RUNNING: u32 = 2;
 pub const BERINGIA_STATE_HALTED: u32 = 3;
 pub const BERINGIA_STATE_STOPPING: u32 = 4;
 pub const BERINGIA_STATE_SUSPENDED: u32 = 5;
 pub const BERINGIA_CREATE_F_HAVE_OSK: u32 = 1;
+pub const BERINGIA_CREATE_F_HAVE_CSR: u32 = 2;
+pub const BERINGIA_CREATE_F_OTA_RAMDISK: u32 = 4;
 pub const BERINGIA_SHUTDOWN_F_ESCALATE: u32 = 1;
 pub const beringia_call_BERINGIA_CALL_CONSOLE: beringia_call = 1;
 pub const beringia_call_BERINGIA_CALL_PANIC: beringia_call = 2;
@@ -118,6 +121,7 @@ pub const beringia_call_BERINGIA_CALL_FS_KICK: beringia_call = 45;
 pub const beringia_call_BERINGIA_CALL_FS_CLOSE: beringia_call = 46;
 pub const beringia_call_BERINGIA_CALL_AUDIO_WRITE: beringia_call = 48;
 pub const beringia_call_BERINGIA_CALL_AUDIO_READ: beringia_call = 49;
+pub const beringia_call_BERINGIA_CALL_NVRAM_WRITE: beringia_call = 50;
 pub type beringia_call = ::core::ffi::c_uint;
 #[repr(C)]
 #[derive(Debug, Default, Copy, Clone)]
@@ -1542,12 +1546,17 @@ pub struct beringia_ctl_create {
     pub boot_args: [::core::ffi::c_char; 512usize],
     pub boot_uuid: [::core::ffi::c_char; 40usize],
     pub osk: [::core::ffi::c_char; 64usize],
+    pub csr_config: bctl_u32,
+    pub reserved_v110: bctl_u32,
+    pub trust_cache: [::core::ffi::c_char; 256usize],
+    pub nvram: [::core::ffi::c_char; 256usize],
+    pub root_hash: [::core::ffi::c_char; 68usize],
 }
 #[allow(clippy::unnecessary_operation, clippy::identity_op)]
 const _: () = {
     [
         "Size of beringia_ctl_create",
-    ][::core::mem::size_of::<beringia_ctl_create>() - 1680usize];
+    ][::core::mem::size_of::<beringia_ctl_create>() - 2272usize];
     [
         "Alignment of beringia_ctl_create",
     ][::core::mem::align_of::<beringia_ctl_create>() - 8usize];
@@ -1596,6 +1605,21 @@ const _: () = {
     [
         "Offset of field: beringia_ctl_create::osk",
     ][::core::mem::offset_of!(beringia_ctl_create, osk) - 1616usize];
+    [
+        "Offset of field: beringia_ctl_create::csr_config",
+    ][::core::mem::offset_of!(beringia_ctl_create, csr_config) - 1680usize];
+    [
+        "Offset of field: beringia_ctl_create::reserved_v110",
+    ][::core::mem::offset_of!(beringia_ctl_create, reserved_v110) - 1684usize];
+    [
+        "Offset of field: beringia_ctl_create::trust_cache",
+    ][::core::mem::offset_of!(beringia_ctl_create, trust_cache) - 1688usize];
+    [
+        "Offset of field: beringia_ctl_create::nvram",
+    ][::core::mem::offset_of!(beringia_ctl_create, nvram) - 1944usize];
+    [
+        "Offset of field: beringia_ctl_create::root_hash",
+    ][::core::mem::offset_of!(beringia_ctl_create, root_hash) - 2200usize];
 };
 impl Default for beringia_ctl_create {
     fn default() -> Self {

@@ -40,6 +40,15 @@ struct ldr {
 	u64 boot_args_pa, memmap_pa, dt_pa, dt_len, pml4_pa, physfree;
 	const char *ramdisk_path;
 	u64 ramdisk_pa, ramdisk_size;
+	const char *trust_cache_path;
+	u64 trust_cache_pa, trust_cache_size;
+	void *nvram_file;
+	struct mutex nvram_io_lock;
+	u8 root_hash[32];
+	int have_root_hash;
+	u32 csr_config;
+	int have_csr;
+	int ota_ramdisk;
 	void *disk_file;
 	u64 disk_size;
 	int disk_read_only;

@@ -71,11 +71,22 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             });
         });
     });
+    let integrity = app.model.machine.integrity.clone();
     cols.right(ui, |ui| {
         form::section(ui, p, "macOS", None, |l| {
             l.row(s.current_version, None, |r: &mut Row| {
                 r.value(&macos, 13.0, Weight::Regular, p.text2);
             });
+            if integrity.sealed_root && integrity.sip_enabled && integrity.amfi_enforced {
+                l.row(s.system_integrity, None, |r: &mut Row| {
+                    r.value(s.ssv_sip_active, 13.0, Weight::Semibold, p.green_ok);
+                });
+            }
+            if let Some(ref notice) = integrity.ota_notice {
+                l.row(s.ota_rollback_title, Some(notice.as_str()), |r: &mut Row| {
+                    r.value("OTA", 12.0, Weight::Semibold, p.red_text);
+                });
+            }
             l.row(s.auto_download, None, |r: &mut Row| {
                 r.switch(s.auto_download, &mut sw.auto_download);
             });

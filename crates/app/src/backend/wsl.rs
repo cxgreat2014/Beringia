@@ -482,6 +482,16 @@ pub fn parse_status(text: &str) -> Option<Event> {
     })
 }
 
+/// Parse optional `v1.1.0` SSV / SIP / AMFI / OTA rollback fields from `beringia status --json`.
+pub fn parse_system_integrity(text: &str) -> Option<Event> {
+    let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+    if v.get("sealed_root").is_none() && v.get("ota_notice").is_none() && v.get("sip_enabled").is_none() {
+        return None;
+    }
+    let si: crate::model::machine::SystemIntegrity = serde_json::from_value(v).ok()?;
+    Some(Event::SystemIntegrity(si))
+}
+
 /// The host's memory in GB, rounded (Windows' installed total; elsewhere /proc/meminfo's), 0 when unknown.
 pub fn host_memory_gb() -> u32 {
     #[cfg(windows)]
@@ -643,10 +653,15 @@ impl WslBackend {
             loop {
                 let probe = run_of(c.command(&["status", "--json"]));
                 let cli_missing = probe == Err(Some(NOT_FOUND));
-                let status = probe.ok().and_then(|o| parse_status(&o));
+                let raw_status = probe.ok();
+                let integrity = raw_status.as_deref().and_then(parse_system_integrity);
+                let status = raw_status.as_deref().and_then(parse_status);
                 let up = status.is_some();
                 if t.send(Event::Wsl { up, cli_missing }).is_err() {
                     return; // the backend is gone
+                }
+                if let Some(si) = integrity {
+                    let _ = t.send(si);
                 }
                 if let Some(s) = status {
                     // while macOS runs, one stats stream (restarted when it ends)

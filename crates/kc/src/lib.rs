@@ -5,6 +5,8 @@
 //! ([`skeleton`]), orders the kexts ([`deps`]) and binds each kext's imports the way Apple's linker does
 //! ([`kpibind`]); `beringia kc build` runs them and kcinject.
 pub mod deps;
+pub mod extract;
 pub mod kpibind;
 pub mod macho;
 pub mod skeleton;
+pub mod trustcache;

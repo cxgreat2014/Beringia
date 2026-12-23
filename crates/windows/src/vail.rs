@@ -249,6 +249,15 @@ pub mod fake {
         (*g).bytes = bytes;
     }
 
+    /// Mark the section stopped (as `beringia-relay` does on shutdown / exit).
+    ///
+    /// # Safety
+    /// `base` maps at least the header page, writable.
+    pub unsafe fn stop(base: *mut u8) {
+        let g = base as *mut vail2_global;
+        AtomicU32::from_ptr(std::ptr::addr_of_mut!((*g).stop)).store(1, Ordering::Release);
+    }
+
     /// Entry `i` of the table.
     ///
     /// # Safety

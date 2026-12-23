@@ -431,6 +431,9 @@ pub struct Strings {
     pub usb_detach: &'static str,
     pub usb_empty: &'static str,
     pub usb_empty_hint: &'static str,
+    pub system_integrity: &'static str,
+    pub ssv_sip_active: &'static str,
+    pub ota_rollback_title: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

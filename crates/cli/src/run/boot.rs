@@ -14,7 +14,10 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
-use beringia_abi::{beringia_ctl_create, BERINGIA_CPU_AUTO, BERINGIA_CREATE_F_HAVE_OSK};
+use beringia_abi::{
+    beringia_ctl_create, BERINGIA_CPU_AUTO, BERINGIA_CREATE_F_HAVE_CSR, BERINGIA_CREATE_F_HAVE_OSK,
+    BERINGIA_CREATE_F_OTA_RAMDISK,
+};
 use beringia_core::rules;
 use beringia_core::Env;
 
@@ -634,6 +637,41 @@ fn load_and_create(
     }
     if !boot_uuid.is_empty() {
         ctl::copy_cstr(&mut req.boot_uuid, boot_uuid, "boot_uuid")?;
+    }
+    let trust_cache = var(env, "BERINGIA_TRUST_CACHE");
+    if !trust_cache.is_empty() && Path::new(trust_cache).is_file() {
+        ctl::copy_cstr(&mut req.trust_cache, trust_cache, "trust_cache")?;
+    }
+    let nvram = var(env, "BERINGIA_NVRAM");
+    if !nvram.is_empty() {
+        let nv_path = Path::new(nvram);
+        if !nv_path.exists() {
+            if let Some(parent) = nv_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::write(nv_path, vec![0u8; 4096]);
+        }
+        if nv_path.is_file() {
+            ctl::copy_cstr(&mut req.nvram, nvram, "nvram")?;
+        }
+    }
+    let root_hash = var(env, "BERINGIA_ROOT_HASH");
+    if !root_hash.is_empty() {
+        ctl::copy_cstr(&mut req.root_hash, root_hash, "root_hash")?;
+    }
+    let csr_str = var(env, "BERINGIA_CSR_CONFIG");
+    if !csr_str.is_empty() {
+        let parsed = csr_str
+            .strip_prefix("0x")
+            .or_else(|| csr_str.strip_prefix("0X"))
+            .map(|h| u32::from_str_radix(h, 16))
+            .unwrap_or_else(|| csr_str.parse::<u32>())
+            .map_err(|e| format!("BERINGIA_CSR_CONFIG={csr_str}: {e}"))?;
+        req.flags |= BERINGIA_CREATE_F_HAVE_CSR;
+        req.csr_config = parsed;
+    }
+    if var(env, "BERINGIA_OTA_RAMDISK") == "1" {
+        req.flags |= BERINGIA_CREATE_F_OTA_RAMDISK;
     }
     if let Some(mut key) = osk_bytes {
         req.flags |= BERINGIA_CREATE_F_HAVE_OSK;

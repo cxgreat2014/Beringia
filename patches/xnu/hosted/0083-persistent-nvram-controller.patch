@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Beringia <beringia@localhost>
+Date: Wed, 23 Dec 2026 16:40:00 -0500
+Subject: [PATCH] hosted: persistent nvram controller
+
+Enables IONVRAMController on x86_64 and adds BeringiaNVRAMController backed by
+the host's persistent 4 KiB NVRAM file via hostcall BERINGIA_CALL_NVRAM_WRITE (50),
+so macOS Software Update (OTA) boot variables and nvram(8) changes survive reboots.
+---
+diff --git a/EXTERNAL_HEADERS/beringia/abi.h b/EXTERNAL_HEADERS/beringia/abi.h
+index 976a814..1e53606 100644
+--- a/EXTERNAL_HEADERS/beringia/abi.h
++++ b/EXTERNAL_HEADERS/beringia/abi.h
+@@ -72,6 +72,8 @@ enum beringia_call {
+ 	BERINGIA_CALL_FS_CLOSE      = 46,   /* a1 = id: the host forgets the ring; never blocks */
+ 	/* 47: reserved for the file system (a copy straight into the request's pages) */
+ 	BERINGIA_CALL_AUDIO_WRITE   = 48,   /* a1 = PA, a2 = length (<= 4096, one page, whole frames): sound for Linux to play */
++	BERINGIA_CALL_AUDIO_READ    = 49,   /* a1 = PA, a2 = length (<= 4096, whole frames): mic sound from Linux; a1=0, a2=0|1: probe/stop|start */
++	BERINGIA_CALL_NVRAM_WRITE   = 50,   /* a1 = PA of NVRAM bank (<= 4096 B), a2 = length: persist to host */
+ };
+ 
+ /* Host calls fail with a negated Linux errno, the host's numbers, not the hosted kernel's errno.h (EAGAIN is 35 there,
+@@ -90,6 +92,8 @@ enum beringia_call {
+ #define BERINGIA_AUDIO_RATE         48000
+ #define BERINGIA_AUDIO_CHANNELS     2
+ #define BERINGIA_AUDIO_FRAME_BYTES  8       /* BERINGIA_AUDIO_CHANNELS floats */
++/* ioctl on /dev/beringia/<N>/audio: _IOR('B', 0x41, int) — reads guest mic_active (0 or 1) and clears EPOLLPRI. */
++#define BERINGIA_AUDIO_MIC_STATE_IOCTL 0x80044241u
+ 
+ /* The first bytes of a player's connection to beringia-audiod (crates/audiod; the desktop window's player,
+  * crates/windows/src/sound), little-endian: what the frames that follow are. */
+diff --git a/iokit/Kernel/BeringiaPlatform.cpp b/iokit/Kernel/BeringiaPlatform.cpp
+index 91364dd..868ce2e 100644
+--- a/iokit/Kernel/BeringiaPlatform.cpp
++++ b/iokit/Kernel/BeringiaPlatform.cpp
+@@ -38,6 +38,8 @@
+  */
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IONVRAM.h>
++#include <IOKit/nvram/IONVRAMController.h>
++extern "C" addr64_t kvtophys(vm_offset_t addr);
+ #include <IOKit/IOCPU.h>
+ #include <machine/machine_routines.h>
+ extern "C" void sysctl_unblock_osenvironment(void);
+@@ -122,6 +124,73 @@ beringia_busy_watch(void *, wait_result_t)
+ 	}
+ }
+ 
++/*
++ * Persistent NVRAM controller for hosted XNU (v1.1.0).
++ * Shadows the 4 KiB nv3_store bank from /chosen/nvram-proxy-data and flushes writes back to the host via
++ * BERINGIA_CALL_NVRAM_WRITE so Apple Software Update (OTA) and nvram(8) variables survive reboots.
++ */
++static uint8_t beringia_nvram_bank[4096] __attribute__((aligned(4096)));
++
++class BeringiaNVRAMController : public IONVRAMController
++{
++	OSDeclareDefaultStructors(BeringiaNVRAMController);
++
++public:
++	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE
++	{
++		if (!IONVRAMController::start(provider)) {
++			return false;
++		}
++		IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
++		if (chosen) {
++			OSData *data = OSDynamicCast(OSData, chosen->getProperty("nvram-proxy-data"));
++			if (data && data->getLength() <= sizeof(beringia_nvram_bank)) {
++				bcopy(data->getBytesNoCopy(), beringia_nvram_bank, data->getLength());
++			}
++			chosen->release();
++		}
++		registerService();
++		return true;
++	}
++
++	virtual IOReturn select(uint32_t bank) APPLE_KEXT_OVERRIDE
++	{
++		return bank == 0 ? kIOReturnSuccess : kIOReturnBadArgument;
++	}
++
++	virtual IOReturn eraseBank(void) APPLE_KEXT_OVERRIDE
++	{
++		bzero(beringia_nvram_bank, sizeof(beringia_nvram_bank));
++		return kIOReturnSuccess;
++	}
++
++	virtual IOReturn read(IOByteCount offset, UInt8 *buffer, IOByteCount length) APPLE_KEXT_OVERRIDE
++	{
++		if (!buffer || offset >= sizeof(beringia_nvram_bank) ||
++		    length > sizeof(beringia_nvram_bank) - offset) {
++			return kIOReturnBadArgument;
++		}
++		bcopy(beringia_nvram_bank + offset, buffer, length);
++		return kIOReturnSuccess;
++	}
++
++	virtual IOReturn write(IOByteCount offset, UInt8 *buffer, IOByteCount length) APPLE_KEXT_OVERRIDE
++	{
++		if (!buffer || offset >= sizeof(beringia_nvram_bank) ||
++		    length > sizeof(beringia_nvram_bank) - offset) {
++			return kIOReturnBadArgument;
++		}
++		bcopy(buffer, beringia_nvram_bank + offset, length);
++		uint64_t pa = (uint64_t)kvtophys((vm_offset_t)beringia_nvram_bank);
++		if (pa) {
++			(void)beringia_call_away(BERINGIA_CALL_NVRAM_WRITE, pa, sizeof(beringia_nvram_bank));
++		}
++		return kIOReturnSuccess;
++	}
++};
++
++OSDefineMetaClassAndStructors(BeringiaNVRAMController, IONVRAMController);
++
+ class BeringiaPlatform : public IODTPlatformExpert
+ {
+ 	OSDeclareDefaultStructors(BeringiaPlatform);
+@@ -231,6 +300,16 @@ public:
+ 		 * it as ready, as IOPlatformExpert::registerNVRAMController does once a real controller has registered.
+ 		 */
+ 		publishResource("IORTC", this);
++		{
++			BeringiaNVRAMController *nv = OSTypeAlloc(BeringiaNVRAMController);
++			if (nv && nv->init()) {
++				nv->setName("BeringiaNVRAMController");
++				if (nv->attach(this)) {
++					nv->start(this);
++				}
++				nv->release();
++			}
++		}
+ 		publishResource("IONVRAM");
+ 		/* On x86, registerNVRAMController also publishes IOPlatformUUID. Do the same for the stub NVRAM path;
+ 		 * gethostuuid() waits for this resource. The loader supplies /efi/platform/system-id, the property
+diff --git a/iokit/conf/files.x86_64 b/iokit/conf/files.x86_64
+index 33e7bcb..70e166b 100644
+--- a/iokit/conf/files.x86_64
++++ b/iokit/conf/files.x86_64
+@@ -10,3 +10,4 @@ iokit/Kernel/IOPMrootDomain.cpp    			    optional iokitcpp
+ 
+ # Key Store helper
+ iokit/Kernel/i386/IOKeyStoreHelper.cpp			    standard
++iokit/Families/IONVRAM/IONVRAMController.cpp				optional iokitcpp

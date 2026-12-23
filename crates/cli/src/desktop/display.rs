@@ -728,7 +728,9 @@ impl Side {
         }
         kill(&self.relay);
         kill(&self.viewer);
-        if self.window_open() && !self.window_path.as_os_str().is_empty() {
+        // Always ask the instance's desktop window to close, even if the originally spawned child already exited
+        // (e.g. user closed the window with `startup.on_close = keep` and later reopened it from Control Panel, Issue #1).
+        if !self.window_path.as_os_str().is_empty() {
             let _ = Command::new(&self.window_path)
                 .args(["--close-window", &inst.to_string()])
                 .stdout(Stdio::null())

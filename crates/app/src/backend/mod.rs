@@ -105,6 +105,8 @@ pub enum Event {
         state: String,
         run_id: String,
     },
+    /// SSV, SIP/AMFI and built-in Apple OTA rollback status from `beringia status --json` (v1.1.0)
+    SystemIntegrity(crate::model::machine::SystemIntegrity),
     /// `beringia start --json`'s setup line: macOS's own setup is on the screen and waits for the person at the window
     /// (an install whose user sets macOS up, at its first start); `hint` says what they do
     Setup {

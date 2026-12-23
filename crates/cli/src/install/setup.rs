@@ -200,7 +200,7 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
         }
         "toolchain" => h.update(hp(&p.repo.join("crates/cli/src/install/toolchain.rs"))),
         "xnu.build" => {
-            h.update(hp(&p.kdk));
+            // v1.1.0 Option A: XNU builds with KDKROOT="" (zero KDK header dependency).
             h.update(hp(&p.repo.join("patches/xnu/series")));
             // the patches themselves and the headers xnu prepare copies in: an update that changes one rebuilds
             h.update(hash_tree(&p.repo.join("patches/xnu")));
@@ -237,6 +237,20 @@ pub fn input_hash(step: &str, p: &Paths, inputs: &Inputs) -> String {
         _ => {}
     }
     hex(&h.finalize())
+}
+
+/// Whether prebuilt zero-KDK pure open-source XNU is already staged in `p.build` (v1.1.0 Option A).
+pub fn has_prebuilt_xnu(p: &Paths) -> bool {
+    p.build
+        .join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped")
+        .is_file()
+}
+
+/// Whether all self-authored Beringia kexts are already staged in `p.build/kexts` (v1.1.0 Option A).
+pub fn has_prebuilt_kexts(p: &Paths) -> bool {
+    super::kc::BERINGIA_KEXTS
+        .iter()
+        .all(|k| p.build.join("kexts").join(k).join(format!("{k}.kext")).is_dir())
 }
 
 /// The running Linux kernel release (`uname -r`), or empty if unavailable.
@@ -607,17 +621,42 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
             Ok(Some(osk.clone()))
         }
         "toolchain" => {
+            let from_src = std::env::var("BERINGIA_FROM_SOURCE").as_deref() == Ok("1");
+            if !from_src && has_prebuilt_xnu(p) && has_prebuilt_kexts(p) {
+                emit(Event::new(
+                    step,
+                    "running",
+                    1.0,
+                    "skipped: prebuilt zero-KDK open-source XNU and Beringia kexts present",
+                ));
+                return Ok(None);
+            }
             run(vec![cli.clone(), "toolchain".into(), "setup".into()], emit)?;
             Ok(None)
         }
         "xnu.build" => {
+            let from_src = std::env::var("BERINGIA_FROM_SOURCE").as_deref() == Ok("1");
+            if !from_src && has_prebuilt_xnu(p) {
+                emit(Event::new(
+                    step,
+                    "running",
+                    1.0,
+                    "using prebuilt zero-KDK pure open-source XNU (0 Apple KDK bytes)",
+                ));
+                return Ok(Some(p.build.join("xnu")));
+            }
             for sc in ["prepare", "fakeroot", "build"] {
                 run(vec![cli.clone(), "xnu".into(), sc.into()], emit)?;
             }
             Ok(Some(p.build.join("xnu")))
         }
         "kc.link" => {
-            run(vec![cli.clone(), "kc".into(), "full".into()], emit)?;
+            let from_src = std::env::var("BERINGIA_FROM_SOURCE").as_deref() == Ok("1");
+            let mut cmd = vec![cli.clone(), "kc".into(), "full".into()];
+            if !from_src && has_prebuilt_kexts(p) {
+                cmd.push("--no-kexts".into());
+            }
+            run(cmd, emit)?;
             Ok(Some(p.build.join("kc")))
         }
         "update.unpack" => {

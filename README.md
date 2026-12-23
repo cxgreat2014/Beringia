@@ -14,7 +14,7 @@
   <a href="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml"><img src="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/host-WSL2%20on%20x86__64%20Windows-0078D6" alt="Host: WSL2 on x86_64 Windows">
   <img src="https://img.shields.io/badge/guest-macOS%2026.5.1%20(25F80)-555555" alt="Guest: macOS 26.5.1 (25F80)">
-  <img src="https://img.shields.io/badge/stage-v1.0.0%20GA-brightgreen" alt="Stage: v1.0.0 GA">
+  <img src="https://img.shields.io/badge/stage-v1.1.0-brightgreen" alt="Stage: v1.1.0">
   <img src="https://img.shields.io/badge/license-GPL--2.0%20%2F%20APSL--2.0-blue" alt="License: GPL-2.0 and APSL-2.0">
 </p>
 

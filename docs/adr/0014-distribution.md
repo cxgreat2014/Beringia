@@ -6,6 +6,14 @@ Amended 2026-12-12: the user chose Rust for the Windows launcher too (one code b
 management command; `docs/superpowers/plans/2026-12-12-image-builder.md`). Item 4's C#/.NET 8 no longer holds; an ADR
 of its own follows with that plan's phase 4.
 
+
+Amended 2026-12-23 (`v1.1.0`, Option A): clean-room ABI stand-in headers (`patches/xnu/build/0004-zero-kdk-open-source-abi-stand-ins.patch`)
+eliminated all 14 Apple KDK header dependencies from the hosted XNU build (`KDKROOT=""`, verified 0 `.d` files referencing KDK).
+Consequently, the pure open-source APSL-2.0 `kernel.development{,.unstripped}` binary and Beringia's own self-authored kexts
+contain zero Apple closed-source bytes and are pre-packaged in `beringia-wsl-runtime` under `prebuilt/build/xnu/` and `prebuilt/build/kexts/`,
+reducing first-time setup on user machines by skipping local LLVM toolchain and XNU compilation (`--from-source` override retained).
+All Apple closed-source binaries (`Apple*.kext`, `*.kc`, `*.pkg`, `*.dmg`, `*.ipsw`, `*.osk`, KDK trees) remain strictly forbidden.
+
 ## Context
 
 New users previously had to compile a custom WSL2 kernel, cross-toolchain, LLVM/Mesa, XNU, and kernel collection

@@ -78,4 +78,36 @@ pub struct Machine {
     pub setup: bool,
     /// macOS's own report (sw_vers): product version and build
     pub version: Option<(String, String)>,
+    pub integrity: SystemIntegrity,
+}
+
+/// macOS System Volume seal (SSV), SIP/AMFI status, and built-in OTA rollback status (`v1.1.0`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct SystemIntegrity {
+    #[serde(default = "default_true")]
+    pub sealed_root: bool,
+    #[serde(default = "default_true")]
+    pub sip_enabled: bool,
+    #[serde(default = "default_true")]
+    pub amfi_enforced: bool,
+    #[serde(default)]
+    pub ota_status: String,
+    #[serde(default)]
+    pub ota_notice: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SystemIntegrity {
+    fn default() -> Self {
+        Self {
+            sealed_root: true,
+            sip_enabled: true,
+            amfi_enforced: true,
+            ota_status: "ok".to_string(),
+            ota_notice: None,
+        }
+    }
 }

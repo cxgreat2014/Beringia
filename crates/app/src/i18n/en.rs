@@ -404,4 +404,7 @@ pub static STRINGS: Strings = Strings {
     usb_detach: "Detach",
     usb_empty: "No USB devices detected",
     usb_empty_hint: "Install usbipd-win to pass through iPhone / iPad devices for Xcode debugging",
+    system_integrity: "System Volume & Security",
+    ssv_sip_active: "Sealed (SSV) · SIP & AMFI Active",
+    ota_rollback_title: "Major OTA Automatically Rolled Back",
 };

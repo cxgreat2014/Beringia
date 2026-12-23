@@ -11,3 +11,6 @@ publish = false
 plist = { version = "1.7", default-features = false }
 regex = "1"
 sha2 = "0.10"
+
+[dev-dependencies]
+beringia-testdata = { path = "../testdata" }

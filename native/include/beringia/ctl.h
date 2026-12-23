@@ -32,6 +32,7 @@ typedef uint64_t bctl_u64;
 #define BERINGIA_CTL_UUID_MAX       40
 #define BERINGIA_CTL_OSK_LEN        64
 #define BERINGIA_CTL_DUMP_MAX       64
+#define BERINGIA_CTL_HASH_MAX       68
 
 /* Instance lifecycle states reported by BERINGIA_CTL_STATUS / LIST. */
 #define BERINGIA_STATE_STARTING     1u
@@ -42,6 +43,8 @@ typedef uint64_t bctl_u64;
 
 /* Create flags. */
 #define BERINGIA_CREATE_F_HAVE_OSK  (1u << 0)
+#define BERINGIA_CREATE_F_HAVE_CSR  (1u << 1)
+#define BERINGIA_CREATE_F_OTA_RAMDISK (1u << 2)
 
 /* Shutdown flags. */
 #define BERINGIA_SHUTDOWN_F_ESCALATE (1u << 0)
@@ -81,6 +84,11 @@ struct beringia_ctl_create {
 	char boot_args[BERINGIA_CTL_BOOTARGS_MAX];
 	char boot_uuid[BERINGIA_CTL_UUID_MAX];
 	char osk[BERINGIA_CTL_OSK_LEN]; /* zeroed by kernel immediately after loading into DT */
+	bctl_u32 csr_config;        /* SIP csrActiveConfig when BERINGIA_CREATE_F_HAVE_CSR is set */
+	bctl_u32 reserved_v110;
+	char trust_cache[BERINGIA_CTL_PATH_MAX]; /* optional DT TrustCache segment binary path */
+	char nvram[BERINGIA_CTL_PATH_MAX];       /* optional persistent 4 KiB NVRAM backing file */
+	char root_hash[BERINGIA_CTL_HASH_MAX];   /* optional 64-hex-char APFS SSV root hash */
 };
 
 /* Snapshot of one live instance. */

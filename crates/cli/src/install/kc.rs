@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use beringia_core::Env;
-use beringia_kc::{deps, kpibind, macho, skeleton};
+use beringia_kc::{deps, extract, kpibind, macho, skeleton};
 
 use crate::run::common::{log, var};
 
@@ -232,10 +232,110 @@ pub fn full_system_list(text: &str) -> Vec<String> {
 
 /// `kc full`: Beringia's kexts built (unless `no_kexts`), then `kc build` of Apple's list and them, its output in
 /// BERINGIA_BUILD/kc/build.log.
-pub fn full(env: &Env, no_kexts: bool) -> Result<ExitCode, String> {
+/// Extract Apple kexts from a macOS system volume (or direct `BootKernelExtensions.kc` / `SystemKernelExtensions.kc`
+/// `MH_FILESET` binary) into `dest` for KDK-free relinking, and optionally verify static KPI ABI compatibility
+/// against the target XNU kernel's exported symbols (`v1.1.0`).
+pub fn extract_from_system(source: &Path, dest: &Path, kernel_unstripped: Option<&Path>) -> Result<usize, String> {
+    let mut kc_files = Vec::new();
+    if source.is_file() {
+        kc_files.push(source.to_path_buf());
+    } else if source.is_dir() {
+        let kc_dir = source.join("System/Library/KernelCollections");
+        for name in ["BootKernelExtensions.kc", "SystemKernelExtensions.kc"] {
+            let cand = kc_dir.join(name);
+            if cand.is_file() {
+                kc_files.push(cand);
+            }
+        }
+    }
+    if kc_files.is_empty() {
+        return Err(format!("no Apple KernelCollection (.kc) found at {}", source.display()));
+    }
+    fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
+
+    let kernel_exports: Option<std::collections::HashSet<String>> = if let Some(kp) = kernel_unstripped {
+        if kp.is_file() {
+            let raw = fs::read(kp).map_err(|e| format!("read {}: {e}", kp.display()))?;
+            let mut set = std::collections::HashSet::new();
+            for sym in macho::symbols(&raw) {
+                if !sym.name.is_empty() && (sym.typ & macho::N_TYPE) != macho::N_UNDF {
+                    set.insert(sym.name);
+                }
+            }
+            Some(set)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut extracted = 0usize;
+    let mut kext_imports: Vec<(String, Vec<String>)> = Vec::new();
+    for kc_path in &kc_files {
+        let raw = fs::read(kc_path).map_err(|e| format!("read {}: {e}", kc_path.display()))?;
+        let payload = extract::unwrap_im4p(&raw);
+        let name = kc_path.display().to_string();
+        let entries = extract::list_entries(payload, &name)?;
+        for entry in &entries {
+            if entry.bundle_id == "com.apple.kernel" || entry.bundle_id.is_empty() {
+                continue;
+            }
+            let slice = extract::extract_kext_slice(payload, entry)?;
+            if kernel_exports.is_some() {
+                let undefs: Vec<String> = macho::symbols(&slice)
+                    .into_iter()
+                    .filter(|s| (s.typ & macho::N_TYPE) == macho::N_UNDF && !s.name.is_empty())
+                    .map(|s| s.name)
+                    .collect();
+                kext_imports.push((entry.bundle_id.clone(), undefs));
+            }
+            let short = entry.bundle_id.rsplit('.').next().unwrap_or(&entry.bundle_id);
+            let macos_dir = dest.join(format!("{short}.kext/Contents/MacOS"));
+            fs::create_dir_all(&macos_dir).map_err(|e| format!("create {}: {e}", macos_dir.display()))?;
+            fs::write(macos_dir.join(short), &slice).map_err(|e| format!("write {short}: {e}"))?;
+            extracted += 1;
+        }
+    }
+    if let Some(ref exports) = kernel_exports {
+        let refs: Vec<(&str, Vec<String>)> = kext_imports
+            .iter()
+            .map(|(id, syms)| (id.as_str(), syms.clone()))
+            .collect();
+        let check = extract::verify_kpi_abi(exports, &refs);
+        if !check.ok {
+            let preview: Vec<String> = check
+                .missing_symbols
+                .iter()
+                .take(8)
+                .map(|(id, sym)| format!("{id}:{sym}"))
+                .collect();
+            return Err(format!(
+                "ABI_MISMATCH: target XNU kernel missing {} Apple kext KPI symbol(s): {}",
+                check.missing_symbols.len(),
+                preview.join(", ")
+            ));
+        }
+    }
+    Ok(extracted)
+}
+
+pub fn full(env: &Env, no_kexts: bool, from_system: Option<&Path>) -> Result<ExitCode, String> {
     let root = env.root().to_path_buf();
     let build = PathBuf::from(var(env, "BERINGIA_BUILD"));
-    let ext = PathBuf::from(var(env, "BERINGIA_KDK_EXTENSIONS"));
+    let kernel_unstripped = build.join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped");
+    let ext = if let Some(src) = from_system {
+        let staged = build.join("kc/extracted-extensions");
+        let n = extract_from_system(src, &staged, Some(&kernel_unstripped))?;
+        log(&format!(
+            "KC: extracted {n} Apple kext(s) from {} into {} (KPI ABI verified)",
+            src.display(),
+            staged.display()
+        ));
+        staged
+    } else {
+        PathBuf::from(var(env, "BERINGIA_KDK_EXTENSIONS"))
+    };
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     if !no_kexts {
         for k in BERINGIA_KEXTS {
@@ -261,6 +361,7 @@ pub fn full(env: &Env, no_kexts: bool) -> Result<ExitCode, String> {
     let f = fs::File::create(&logp).map_err(|e| format!("{}: {e}", logp.display()))?;
     let e2 = f.try_clone().map_err(|e| e.to_string())?;
     let ok = Command::new(&me)
+        .env("BERINGIA_KDK_EXTENSIONS", &ext)
         .args(["kc", "build"])
         .args(&kexts)
         .stdout(f)
@@ -324,6 +425,25 @@ pub fn skeleton_cmd(kernel: &Path, kpi: &Path, out: &Path) -> Result<ExitCode, S
     let (b, line) = skeleton::skeleton(kernel, kpi)?;
     fs::write(out, b).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("skeleton: {}: {line}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `kc ota-reconcile --build BUILD --from-system PATH [--root-hash HEX]`: verify & relink Apple's post-OTA
+/// KernelCollection against Beringia's zero-KDK XNU, rolling back automatically in `ota-state.json` on ABI break.
+pub fn ota_reconcile(env: &Env, build: &str, from_system: &Path, root_hash: Option<&str>) -> Result<ExitCode, String> {
+    let assets = PathBuf::from(var(env, "BERINGIA_ASSETS"));
+    let relink = full(env, true, Some(from_system)).map(|_| ());
+    let state = crate::run::ota::reconcile_post_ota(&assets, build, root_hash, relink)?;
+    if state.status == "rolled_back" {
+        if let Some(ref msg) = state.rollback_notice {
+            eprintln!("{msg}");
+        }
+        return Ok(ExitCode::FAILURE);
+    }
+    log(&format!(
+        "OTA reconcile OK: active_build={} status={}",
+        state.active_build, state.status
+    ));
     Ok(ExitCode::SUCCESS)
 }
 

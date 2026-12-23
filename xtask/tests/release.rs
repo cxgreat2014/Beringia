@@ -46,6 +46,8 @@ fn the_scan_lets_ours_through() {
         "opt/beringia/kernel/6.18.58.1-microsoft-standard-WSL2/apfs.ko",
         "opt/beringia/tools/disk/build-apfsprogs.sh",
         "opt/beringia/docs/kernel.md",
+        "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development",
+        "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped",
     ] {
         assert_eq!(forbidden(p), None, "{p}");
     }
