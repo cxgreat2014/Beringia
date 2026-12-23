@@ -223,10 +223,17 @@ pub fn forbidden(rel: &str) -> Option<&'static str> {
     if base.starts_with("kernel.development") || base.starts_with("kernel.release") {
         // v1.1.0 Option A (ADR 0014 amendment): pure open-source zero-KDK XNU built with KDKROOT=""
         // is permitted ONLY at the explicit prebuilt/build/xnu path; any other kernel binary is forbidden.
-        let allowed_prebuilt_xnu = rel == "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
-            || rel == "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
-            || rel == "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
-            || rel == "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped";
+        let allowed_prebuilt_xnu = matches!(
+            rel,
+            "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+                | "opt/beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+                | "beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+                | "beringia/prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+                | "prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+                | "prebuilt/build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+                | "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development"
+                | "build/xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped"
+        );
         if !allowed_prebuilt_xnu {
             return Some("an XNU kernel");
         }
