@@ -55,7 +55,19 @@ impl Paths {
             dzn: Path::new(var(env, "BERINGIA_WORK")).join("gpu/dzn"),
             audiod: PathBuf::from(var(env, "BERINGIA_AUDIOD")),
             viewer,
-            windows: Path::new(build).join("windows/beringia-windows.exe"),
+            windows: {
+                let ui = Path::new(build).join("windows/beringia-ui.exe");
+                if ui.exists() {
+                    ui
+                } else {
+                    let legacy = Path::new(build).join("windows/beringia-windows.exe");
+                    if legacy.exists() {
+                        legacy
+                    } else {
+                        ui
+                    }
+                }
+            },
             relay: Path::new(build).join("windows/beringia-relay"),
             instance: var(env, "BERINGIA_INSTANCE").parse().unwrap_or(0),
             sfx: var(env, "BERINGIA_SFX").to_string(),
@@ -301,7 +313,7 @@ pub fn record_owner(state: &Path) {
 /// The display side, started: its processes, and the waiters that start them.
 pub struct Side {
     pub window: Option<Child>,
-    window_exe: String,
+    window_path: PathBuf,
     software: bool,
     viewer: Arc<Mutex<Option<Child>>>,
     viewer_started: Arc<AtomicBool>,
@@ -336,16 +348,36 @@ impl Side {
         let inst = paths.instance;
         let vm = text(Command::new("wslinfo").args(["--vm-id", "-n"])).unwrap_or_default();
         let wdir = win_dir(env).ok_or("no Windows directory for the window's program")?;
-        let exe = wdir.join(format!("beringia-windows{}.exe", paths.sfx));
-        // the window first: it shows that macOS is starting, then its desktop
-        if std::fs::read(&paths.windows).ok() != std::fs::read(&exe).ok() {
-            std::fs::copy(&paths.windows, &exe)
-                .map_err(|e| format!("cannot copy the window's program to {}: {e}", exe.display()))?;
-        }
+        let installed_ui = PathBuf::from("/mnt/c/Program Files/Beringia/beringia-ui.exe");
+        let (exe, run_dir) = if let Some(explicit) = std::env::var_os("BERINGIA_DESKTOP_EXE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+        {
+            let dir = explicit.parent().map(Path::to_path_buf).unwrap_or_else(|| wdir.clone());
+            (explicit, dir)
+        } else if installed_ui.is_file()
+            && (!paths.windows.is_file() || std::fs::read(&paths.windows).ok() == std::fs::read(&installed_ui).ok())
+        {
+            (installed_ui, PathBuf::from("/mnt/c/Program Files/Beringia"))
+        } else {
+            let cached = wdir.join(format!("beringia-ui{}.exe", paths.sfx));
+            if std::fs::read(&paths.windows).ok() != std::fs::read(&cached).ok() {
+                std::fs::copy(&paths.windows, &cached)
+                    .map_err(|e| format!("cannot copy the window's program to {}: {e}", cached.display()))?;
+            }
+            (cached, wdir.clone())
+        };
+        let is_legacy_windows = exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().starts_with("beringia-windows"));
         let mut c = Command::new(&exe);
-        c.current_dir(&wdir)
-            .args(["--instance", &inst.to_string(), "--vm", &vm])
-            .args(options);
+        c.current_dir(&run_dir);
+        if !is_legacy_windows {
+            c.arg("--window");
+        }
+        c.args(["--instance", &inst.to_string(), "--vm", &vm]).args(options);
         if std::env::var("BERINGIA_WINDOWS_DUMP").is_ok_and(|d| !d.is_empty()) {
             let w = std::env::var("WSLENV").unwrap_or_default();
             let add = "BERINGIA_WINDOWS_DUMP/p:BERINGIA_WINDOWS_DUMP_MS";
@@ -416,13 +448,9 @@ impl Side {
                 }
             })
         };
-        let window_exe = exe
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
         Ok(Side {
             window: Some(window),
-            window_exe,
+            window_path: exe,
             software: false,
             viewer: Arc::default(),
             viewer_started: Arc::new(AtomicBool::new(false)),
@@ -522,7 +550,7 @@ impl Side {
         }
         Ok(Side {
             window: None,
-            window_exe: String::new(),
+            window_path: PathBuf::new(),
             software: true,
             viewer,
             viewer_started,
@@ -689,9 +717,9 @@ impl Side {
         }
         kill(&self.relay);
         kill(&self.viewer);
-        if self.window_open() {
-            let _ = Command::new("taskkill.exe")
-                .args(["/IM", &self.window_exe])
+        if self.window_open() && !self.window_path.as_os_str().is_empty() {
+            let _ = Command::new(&self.window_path)
+                .args(["--close-window", &inst.to_string()])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
@@ -702,11 +730,14 @@ impl Side {
                 std::thread::sleep(Duration::from_millis(100));
             }
             if self.window_open() {
-                let _ = Command::new("taskkill.exe")
-                    .args(["/F", "/IM", &self.window_exe])
+                let _ = Command::new(&self.window_path)
+                    .args(["--close-window", &inst.to_string(), "--force"])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
+                if let Some(w) = self.window.as_mut() {
+                    let _ = w.kill();
+                }
             }
         }
         if let Some(mut w) = self.window.take() {

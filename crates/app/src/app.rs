@@ -58,12 +58,36 @@ impl Default for NewDiskForm {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SettingsCat {
+    #[default]
+    General,
+    Hardware,
+    Display,
+    Share,
+    Sound,
+    Input,
+}
+
+impl SettingsCat {
+    pub const ALL: [SettingsCat; 6] = [
+        SettingsCat::General,
+        SettingsCat::Hardware,
+        SettingsCat::Display,
+        SettingsCat::Share,
+        SettingsCat::Sound,
+        SettingsCat::Input,
+    ];
+}
+
 #[derive(Debug, Default)]
 pub struct AppState {
     pub lang: Lang,
     /// Some: pinned in Settings (true: light); None: follow Windows
     pub theme_pin: Option<bool>,
     pub page: Page,
+    /// Active category in the unified macOS-style Settings page (Scheme C).
+    pub settings_cat: SettingsCat,
     /// the glass (Acrylic) is behind the window: its own fill stays translucent (theme::over_acrylic)
     pub backdrop: bool,
     pub dev_mode: bool,
@@ -222,7 +246,12 @@ impl App {
         if !self.prologue(ui) {
             return;
         }
-        let p = current_theme(ui, &self.state).palette();
+        let theme = current_theme(ui, &self.state);
+        let p = if self.state.backdrop {
+            crate::theme::with_acrylic(theme.palette(), theme.light)
+        } else {
+            theme.palette()
+        };
         crate::tray::panel::show(ui, self, &p);
     }
 
@@ -261,9 +290,9 @@ impl App {
             self.state.install_pending = false;
         }
         self.state.installed = self.model.answered;
-        // the first-run page instead of the pages (设置 stays: the language is chosen there)
+        // the first-run page instead of the pages (设置 stays: language and theme can be chosen there)
         let installing = self.installing();
-        if installing && !matches!(self.state.page, Page::Install | Page::Prefs) {
+        if installing && !matches!(self.state.page, Page::Install | Page::Settings | Page::Prefs) {
             self.state.page = Page::Install;
         } else if !installing && self.state.page == Page::Install {
             self.state.page = Page::Overview;
@@ -318,7 +347,12 @@ impl App {
             return None;
         }
         self.state.dev_mode = self.state.dev_mode || self.model.dev_mode;
-        let p = current_theme(ui, &self.state).palette();
+        let theme = current_theme(ui, &self.state);
+        let p = if self.state.backdrop {
+            crate::theme::with_acrylic(theme.palette(), theme.light)
+        } else {
+            theme.palette()
+        };
         let m = metrics();
         let window = ui.max_rect();
         // the window's translucent fill over the glass (the desktop, blurred); without a system backdrop over the
@@ -388,11 +422,10 @@ impl App {
                             ui.set_width(content.width());
                             ui.spacing_mut().item_spacing = Vec2::new(8.0, 14.0);
                             match self.state.page {
-                                Page::Settings => ui::settings::show(ui, self, &p),
+                                Page::Settings | Page::Prefs => ui::settings::show(ui, self, &p),
                                 Page::Storage => ui::storage::show(ui, self, &p),
                                 Page::Updates => ui::updates::show(ui, self, &p),
                                 Page::Queue => ui::queue::show(ui, self, &p),
-                                Page::Prefs => ui::prefs::show(ui, self, &p),
                                 Page::Install => ui::install::show(ui, self, &p),
                                 Page::Overview => {}
                             }
@@ -453,12 +486,15 @@ impl App {
             + self.model.macos_update().is_some() as u32;
         let pages = [
             (Page::Overview, Icon::Home, s.nav_overview, 0),
-            (Page::Settings, Icon::Sliders, s.nav_settings, 0),
+            (Page::Settings, Icon::Gear, s.nav_settings, 0),
             (Page::Storage, Icon::Disk, s.nav_storage, 0),
             (Page::Updates, Icon::Download, s.nav_updates, badge),
         ];
-        // not installed: the one page there is
-        let install = [(Page::Install, Icon::Download, s.install_title, 0)];
+        // not installed: first-run install + unified Settings (for language/theme)
+        let install = [
+            (Page::Install, Icon::Download, s.install_title, 0),
+            (Page::Settings, Icon::Gear, s.nav_settings, 0),
+        ];
         for (page, icon, label, count) in if installing { &install[..] } else { &pages[..] } {
             let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 34.0));
             self.nav_item(ui, p, r, *page, *icon, label, *count);
@@ -476,9 +512,7 @@ impl App {
             let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, 34.0));
             self.nav_item(ui, p, r, Page::Queue, Icon::List, s.nav_queue, waiting);
         }
-        // from the bottom: 设置, then the box
-        let prefs = Rect::from_min_size(Pos2::new(x, rect.bottom() - 14.0 - 34.0), Vec2::new(w, 34.0));
-        self.nav_item(ui, p, prefs, Page::Prefs, Icon::Gear, s.nav_prefs, 0);
+        // Bottom status summary box (no redundant Settings tab underneath)
         let version = self
             .model
             .machine
@@ -486,16 +520,23 @@ impl App {
             .as_ref()
             .map(|(v, b)| format!("{v} ({b})"))
             .unwrap_or_else(|| s.unknown.into());
+        let app_ver = self
+            .model
+            .updates
+            .as_ref()
+            .map(|u| u.beringia_version.clone())
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
         let rows = [
             ("macOS", version),
+            ("Beringia", app_ver),
             (
                 s.dev_mode,
                 if self.state.dev_mode { s.on } else { s.off_short }.to_string(),
             ),
         ];
         let lh = kit::measure(ui, kit::rich("macOS", 12.0, kit::Weight::Regular, p.text2)).y;
-        let bh = 12.0 * 2.0 + lh * 2.0 + 6.0;
-        let b = Rect::from_min_size(Pos2::new(x, prefs.top() - 4.0 - bh), Vec2::new(w, bh));
+        let bh = 12.0 * 2.0 + lh * rows.len() as f32 + 6.0 * (rows.len() - 1) as f32;
+        let b = Rect::from_min_size(Pos2::new(x, rect.bottom() - 14.0 - bh), Vec2::new(w, bh));
         ui.painter().rect_filled(b, CornerRadius::same(12), p.sidebar_box);
         for (i, (k, v)) in rows.into_iter().enumerate() {
             let ry = b.top() + 12.0 + i as f32 * (lh + 6.0);
@@ -515,7 +556,7 @@ impl App {
     /// chosen), a count badge at the right.
     #[allow(clippy::too_many_arguments)]
     fn nav_item(&mut self, ui: &mut Ui, p: &Palette, rect: Rect, page: Page, icon: Icon, label: &str, count: u32) {
-        let selected = self.state.page == page;
+        let selected = self.state.page == page || (page == Page::Settings && self.state.page == Page::Prefs);
         let resp = ui.interact(rect, ui.scope_id().with(("nav", label)), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
         if selected {

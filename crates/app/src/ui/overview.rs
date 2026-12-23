@@ -9,7 +9,7 @@ use super::icons::{self, Icon};
 use super::kit::{self, rich, Weight};
 use super::widgets::bytes;
 use crate::app::{power_text, App};
-use crate::i18n::{t, window_modes, Strings};
+use crate::i18n::{t, window_mode_descs, window_modes, Strings};
 use crate::model::machine::{LastRun, Phase, Power};
 use crate::model::{Action, Model, WindowMode};
 use crate::theme::Palette;
@@ -348,28 +348,25 @@ fn controls(ui: &mut Ui, app: &mut App, p: &Palette, s: &Strings, row: Rect) -> 
         if r.0.clicked() {
             app.act(Action::Start);
         }
-        x = r.1.right() + 10.0;
-        let mode = window_modes(s)[app.model.window_mode().index()];
-        let l = rich(format!("{}{}", s.start_opens, mode), 12.0, Weight::Regular, p.text2);
-        let h = kit::measure(ui, l.clone()).y;
-        kit::label_clipped(ui, Pos2::new(x, row.center().y - h / 2.0), (middle_end - x).max(0.0), l);
+        x = r.1.right() + 8.0;
     } else {
-        let r = capsule(ui, p, Pos2::new(x, row.top()), s.open_desktop, None, running, 20.0);
+        let r = capsule(ui, p, Pos2::new(x, row.top()), s.open_desktop, None, running, 16.0);
         if r.0.clicked() {
             app.act(Action::OpenDesktop);
         }
-        x = r.1.right() + 10.0;
-        if let Some(i) = segmented_within(
-            ui,
-            p,
-            Pos2::new(x, row.top() + 2.0),
-            s.window_mode,
-            &window_modes(s),
-            app.model.window_mode().index(),
-            middle_end - x,
-        ) {
-            app.act(Action::SetWindowMode(WindowMode::ALL[i]));
-        }
+        x = r.1.right() + 8.0;
+    }
+    if let Some(i) = segmented_within_tips(
+        ui,
+        p,
+        Pos2::new(x, row.top() + 2.0),
+        s.window_mode,
+        &window_modes(s),
+        Some(&window_mode_descs(s)),
+        app.model.window_mode().index(),
+        (middle_end - x).max(120.0),
+    ) {
+        app.act(Action::SetWindowMode(WindowMode::ALL[i]));
     }
     // sleep, restart, shut down at the right: 36 round, gap 10
     let mut bx = row.right() - 36.0;
@@ -451,6 +448,20 @@ pub fn segmented_within(
     selected: usize,
     max_w: f32,
 ) -> Option<usize> {
+    segmented_within_tips(ui, p, at, group, items, None, selected, max_w)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn segmented_within_tips(
+    ui: &mut Ui,
+    p: &Palette,
+    at: Pos2,
+    group: &str,
+    items: &[&str],
+    tips: Option<&[&str]>,
+    selected: usize,
+    max_w: f32,
+) -> Option<usize> {
     let texts: Vec<f32> = items
         .iter()
         .enumerate()
@@ -464,7 +475,7 @@ pub fn segmented_within(
         })
         .collect();
     let n = items.len().max(1) as f32;
-    let pad = ((max_w - 4.0 - texts.iter().sum::<f32>()) / n).clamp(12.0, 24.0);
+    let pad = ((max_w - 4.0 - texts.iter().sum::<f32>()) / n).clamp(10.0, 24.0);
     let widths: Vec<f32> = texts.iter().map(|t| t + pad).collect();
     let track = Rect::from_min_size(
         at - Vec2::new(0.0, 2.0),
@@ -478,8 +489,11 @@ pub fn segmented_within(
     for (i, it) in items.iter().enumerate() {
         let seg = Rect::from_min_size(Pos2::new(x, track.top() + 2.0), Vec2::new(widths[i], 30.0));
         let sel = i == selected;
-        let r = ui.interact(seg, ui.scope_id().with(("seg", group, i)), Sense::click());
+        let mut r = ui.interact(seg, ui.scope_id().with(("seg", group, i)), Sense::click());
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, *it));
+        if let Some(tip) = tips.and_then(|t| t.get(i)) {
+            r = r.on_hover_text(*tip);
+        }
         if sel {
             ui.painter()
                 .add(kit::shadow(1, 3, Color32::from_black_alpha(31)).as_shape(seg, CornerRadius::same(8)));
@@ -642,7 +656,15 @@ fn cpu_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
         .map(|(u, s)| format!("{:.1}", u + s))
         .unwrap_or_else(|| s.unknown.into());
     y = big(ui, p, Pos2::new(c.left(), y), &total, s.load) + 8.0;
-    let chart = Rect::from_min_size(Pos2::new(c.left(), y), Vec2::new(c.width(), 86.0));
+    let cores_now = f.map(|f| f.cores.clone()).unwrap_or_default();
+    let core_count = cores_now.len().max(cores as usize).max(1);
+    let core_rows = core_count.div_ceil(4);
+    let main_chart_h = match core_rows {
+        0 | 1 => 82.0,
+        2 => 64.0,
+        _ => 52.0,
+    };
+    let chart = Rect::from_min_size(Pos2::new(c.left(), y), Vec2::new(c.width(), main_chart_h));
     let user: Vec<f32> = m.history.iter().map(|f| f.cpu_user.unwrap_or(0.0)).collect();
     let both: Vec<f32> = m
         .history
@@ -660,6 +682,7 @@ fn cpu_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
     y = chart.bottom() + 8.0;
     let pct = |v: Option<f32>| v.map(|v| format!("{v:.1}%")).unwrap_or_else(|| s.unknown.into());
     let lw = (c.width() - 8.0) / 3.0;
+    let mut legend_bottom = y;
     for (i, (color, name, v)) in [
         (p.accent, s.user, pct(u)),
         (p.red, s.system, pct(sy)),
@@ -671,46 +694,105 @@ fn cpu_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {
         let x = c.left() + i as f32 * (lw + 4.0);
         let n = kit::label_at(ui, Pos2::new(x + 11.0, y), rich(name, 10.0, Weight::Regular, p.text2));
         kit::swatch(ui, Pos2::new(x + 3.5, n.center().y), 7.0, color);
-        kit::label_at(
+        let vr = kit::label_at(
             ui,
             Pos2::new(x, n.bottom() + 1.0),
             kit::num(v, 13.0, Weight::Semibold, p.text),
         );
+        legend_bottom = legend_bottom.max(vr.bottom());
     }
-    // "每个核心" and the bars sit at the bottom
-    let bars = Rect::from_min_max(Pos2::new(c.left(), c.bottom() - 22.0), c.max);
-    let cores_now = f.map(|f| f.cores.clone()).unwrap_or_default();
+    // "每个核心": mini per-core line charts arranged at most 4 per row, wrapping onto additional rows
+    let section_top = legend_bottom + 8.0;
     if cores_now.is_empty() {
-        // not read (no run, or its CPUs' placement unreadable): a dash with the reason, not bars at zero
+        // not read (no run, or its CPUs' placement unreadable): a dash with the reason, not flat lines
         let lab = rich(format!("{} {}", s.per_core, s.unknown), 10.0, Weight::Regular, p.text2);
-        let h = kit::measure(ui, lab.clone()).y;
-        let r = kit::label_at(ui, Pos2::new(c.left(), bars.top() - 4.0 - h), lab);
+        let r = kit::label_at(ui, Pos2::new(c.left(), section_top), lab);
         ui.interact(r, ui.scope_id().with("per-core-why"), Sense::hover())
             .on_hover_text(s.per_core_why);
         return;
     }
     let lab = rich(s.per_core, 10.0, Weight::Regular, p.text2);
-    let h = kit::measure(ui, lab.clone()).y;
-    kit::label_at(ui, Pos2::new(c.left(), bars.top() - 4.0 - h), lab);
-    let n = cores_now.len().max(cores as usize).max(1);
-    let w = (bars.width() - 3.0 * (n - 1) as f32) / n as f32;
-    for i in 0..n {
-        let x = bars.left() + i as f32 * (w + 3.0);
-        let bar = Rect::from_min_size(Pos2::new(x, bars.top()), Vec2::new(w, 22.0));
-        ui.painter().rect_filled(bar, CornerRadius::same(3), p.core_track);
-        let v = cores_now.get(i).copied().unwrap_or(0.0).clamp(0.0, 100.0);
-        let fill = Rect::from_min_max(Pos2::new(x, bar.bottom() - 22.0 * v / 100.0), bar.max);
-        ui.painter().with_clip_rect(bar).rect_filled(
-            fill,
-            CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: 3,
-                se: 3,
-            },
-            p.accent,
-        );
+    let lr = kit::label_at(ui, Pos2::new(c.left(), section_top), lab);
+    let grid_top = lr.bottom() + 4.0;
+    let avail_h = (c.bottom() - grid_top).max(20.0);
+    let cols = core_count.min(4);
+    let gap_x = 5.0;
+    let gap_y = 5.0;
+    let cell_w = (c.width() - gap_x * (cols - 1) as f32) / cols as f32;
+    let cell_h = ((avail_h - gap_y * (core_rows - 1) as f32) / core_rows as f32).clamp(18.0, 38.0);
+    let total_grid_h = cell_h * core_rows as f32 + gap_y * (core_rows - 1) as f32;
+    let start_y = (c.bottom() - total_grid_h).max(grid_top);
+    for i in 0..core_count {
+        let row = i / 4;
+        let col = i % 4;
+        let x = c.left() + col as f32 * (cell_w + gap_x);
+        let cy = start_y + row as f32 * (cell_h + gap_y);
+        let cell = Rect::from_min_size(Pos2::new(x, cy), Vec2::new(cell_w, cell_h));
+        let vals: Vec<f32> = m
+            .history
+            .iter()
+            .map(|f| f.cores.get(i).copied().unwrap_or(0.0).clamp(0.0, 100.0))
+            .collect();
+        let now_v = cores_now.get(i).copied().unwrap_or(0.0).clamp(0.0, 100.0);
+        core_line_chart(ui, p, cell, &vals, i + 1, now_v);
     }
+}
+
+/// A compact per-core sparkline chart (0-100) with subtle area fill, crisp polyline, core index badge, and hover readout.
+fn core_line_chart(ui: &mut Ui, p: &Palette, rect: Rect, vals: &[f32], core_num: usize, now: f32) {
+    let r5 = CornerRadius::same(5);
+    ui.painter().rect_filled(rect, r5, p.core_track);
+    let painter = ui.painter_at(rect.shrink(1.0));
+    let inner = rect.shrink2(Vec2::new(1.5, 2.0));
+    let cap = 60usize;
+    let dx = inner.width() / (cap - 1) as f32;
+    let pts: Vec<Pos2> = if vals.is_empty() {
+        Vec::new()
+    } else if vals.len() == 1 {
+        let y = inner.bottom() - inner.height() * vals[0] / 100.0;
+        vec![Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)]
+    } else {
+        let off = cap.saturating_sub(vals.len());
+        vals.iter()
+            .rev()
+            .take(cap)
+            .rev()
+            .enumerate()
+            .map(|(k, v)| {
+                Pos2::new(
+                    inner.left() + (off + k) as f32 * dx,
+                    inner.bottom() - inner.height() * v.clamp(0.0, 100.0) / 100.0,
+                )
+            })
+            .collect()
+    };
+    if pts.len() >= 2 {
+        let fill_color = p.accent.gamma_multiply(0.22);
+        let mut mesh = egui::Mesh::default();
+        for (i, pt) in pts.iter().enumerate() {
+            mesh.colored_vertex(*pt, fill_color);
+            mesh.colored_vertex(Pos2::new(pt.x, inner.bottom()), fill_color);
+            if i > 0 {
+                let k = (i * 2) as u32;
+                mesh.add_triangle(k - 2, k - 1, k);
+                mesh.add_triangle(k - 1, k + 1, k);
+            }
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        painter.add(egui::Shape::line(pts, Stroke::new(1.4, p.accent)));
+    }
+    ui.painter()
+        .rect_stroke(rect, r5, Stroke::new(0.5, p.chart_edge), egui::StrokeKind::Inside);
+    let font = egui::FontId::new(8.5, crate::fonts::family(Weight::Regular, false, true));
+    painter.text(
+        rect.min + Vec2::new(4.0, 2.0),
+        egui::Align2::LEFT_TOP,
+        format!("C{core_num}"),
+        font,
+        p.text3,
+    );
+    ui.interact(rect, ui.scope_id().with(("core-spark", core_num)), Sense::hover())
+        .on_hover_text(format!("CPU {core_num} · {now:.1}%"));
 }
 
 fn memory_card(ui: &mut Ui, m: &Model, p: &Palette, s: &Strings, rect: Rect) {

@@ -16,6 +16,11 @@ pub fn window_modes(s: &Strings) -> [&'static str; 3] {
     [s.whole, s.borderless, s.windows_only]
 }
 
+/// One-line description for each window mode in [`crate::model::WindowMode::ALL`]'s order.
+pub fn window_mode_descs(s: &Strings) -> [&'static str; 3] {
+    [s.mode_desc_window, s.mode_desc_hybrid, s.mode_desc_coherence]
+}
+
 pub struct Strings {
     pub close: &'static str,
     pub minimise: &'static str,
@@ -293,6 +298,9 @@ pub struct Strings {
     pub install_title: &'static str,
     pub install_sub: &'static str,
     pub install_checking: &'static str,
+    pub install_program_where: &'static str,
+    pub install_program_hint: &'static str,
+    pub install_add_path: &'static str,
     pub install_where: &'static str,
     pub install_folder: &'static str,
     pub install_folder_hint: &'static str,
@@ -336,6 +344,48 @@ pub struct Strings {
     pub uninstall_button: &'static str,
     pub uninstall_confirm: &'static str,
     pub install_start_over: &'static str,
+    pub mode_desc_window: &'static str,
+    pub mode_desc_hybrid: &'static str,
+    pub mode_desc_coherence: &'static str,
+    pub shared_folders: &'static str,
+    pub share_enable: &'static str,
+    pub share_folder: &'static str,
+    pub share_hint: &'static str,
+    pub share_none: &'static str,
+    // Scheme C unified Settings categories
+    pub cat_general: &'static str,
+    pub cat_general_sub: &'static str,
+    pub cat_hardware: &'static str,
+    pub cat_hardware_sub: &'static str,
+    pub cat_display: &'static str,
+    pub cat_display_sub: &'static str,
+    pub cat_share: &'static str,
+    pub cat_share_sub: &'static str,
+    pub cat_sound: &'static str,
+    pub cat_sound_sub: &'static str,
+    pub cat_input: &'static str,
+    pub cat_input_sub: &'static str,
+    // Upgraded First-Run Install telemetry
+    pub install_overall: &'static str,
+    pub install_speed: &'static str,
+    pub install_transferred: &'static str,
+    pub install_cur_progress: &'static str,
+    pub install_eta: &'static str,
+    pub install_cur_stage: &'static str,
+    pub install_steps_title: &'static str,
+    pub install_summary: &'static str,
+    pub install_start_now: &'static str,
+    pub install_wsl_ready: &'static str,
+    pub install_auto_start: &'static str,
+    pub install_disk_summary: &'static str,
+    pub install_disk_sparse_cap: &'static str,
+    pub install_runtime_env: &'static str,
+    pub install_pause_dl: &'static str,
+    pub install_eta_about: &'static str,
+    pub install_eta_less_min: &'static str,
+    pub install_hero_title: &'static str,
+    pub install_hero_sub: &'static str,
+    pub install_running_sub: &'static str,
 }
 
 pub fn t(lang: Lang) -> &'static Strings {

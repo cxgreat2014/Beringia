@@ -153,6 +153,9 @@ impl Server {
                     if let Some(s) = self.clients.remove(&id) {
                         let _ = s.shutdown(std::net::Shutdown::Both);
                     }
+                    if self.clients.is_empty() {
+                        agent.on_idle();
+                    }
                 }
             }
             for e in agent.errors.drain(..).chain(self.notes.drain(..)) {

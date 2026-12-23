@@ -253,9 +253,19 @@ pub fn builtin() -> Registry {
         artifact(
             "windows",
             &["cargo", "xtask", "windows"],
-            &["beringia-windows.exe", "poke.exe", "beringia-relay"],
             &[
+                "beringia-ui.exe",
+                "beringia.exe",
+                "beringiad.exe",
+                "poke.exe",
+                "beringia-relay",
+            ],
+            &[
+                "crates/app",
                 "crates/windows",
+                "crates/cli",
+                "crates/winhost",
+                "crates/icon",
                 "crates/relay",
                 "crates/wire",
                 "crates/abi",

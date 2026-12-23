@@ -87,7 +87,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     cols.end(ui);
     // the switches are this program's settings (kept by App::save_prefs)
     app.state.update_switches = sw;
-    if let Some(a) = act {
+    if let Some(a) = act.take() {
         app.act(a);
     }
     reinstall(ui, app, p, s);

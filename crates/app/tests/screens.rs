@@ -2,7 +2,7 @@
 //! Each screen of the design canvas, driven through its accessibility tree with the scripted backend, light and dark.
 use std::path::PathBuf;
 
-use beringia_app::app::{App, Page};
+use beringia_app::app::{App, Page, SettingsCat};
 use beringia_app::backend::fake::FakeBackend;
 use beringia_app::model::Action;
 use egui_kittest::kittest::Queryable;
@@ -18,7 +18,15 @@ fn app(script: &str, light: bool) -> App {
 }
 
 fn harness(a: App) -> Harness<'static, App> {
-    let mut h = Harness::builder().with_size(egui::vec2(1240.0, 800.0)).build_ui_state(
+    harness_sized(a, 800.0)
+}
+
+fn harness_tall(a: App) -> Harness<'static, App> {
+    harness_sized(a, 1400.0)
+}
+
+fn harness_sized(a: App, height: f32) -> Harness<'static, App> {
+    let mut h = Harness::builder().with_size(egui::vec2(1240.0, height)).build_ui_state(
         |ui, a: &mut App| {
             a.frame(ui);
         },
@@ -48,8 +56,8 @@ fn overview_running() {
                 "正在运行",
                 "Tahoe 26.5.1 (25F80)",
                 "打开桌面",
-                "整窗",
-                "无边框",
+                "窗口模式",
+                "半融合",
                 "睡眠",
                 "重启",
                 "关机",
@@ -99,6 +107,8 @@ fn overview_off() {
                 "macOS halted",
             ],
         );
+        // Window-mode switcher stays visible even while Off so users can pick a mode before starting
+        has(&h, &["窗口模式", "半融合", "融合模式"]);
         // the canvas has two: the disc over the picture and the capsule
         assert_eq!(h.query_all_by_label("启动").count(), 2);
         h.query_all_by_label("启动").next().unwrap().click();
@@ -113,41 +123,48 @@ fn settings() {
     for light in [true, false] {
         let mut a = app("demo_running.json", light);
         a.state.page = Page::Settings;
-        let h = harness(a);
+        let mut h = harness(a);
+        // Default category: General & Appearance + all 6 master-detail categories in rail
         has(
             &h,
             &[
-                "配置",
+                "设置",
+                "通用与外观",
                 "处理器与内存",
-                "本机共 16 个逻辑处理器",
-                "显示",
-                "分辨率",
-                "刷新率",
-                "144 Hz",
-                "声音",
-                "麦克风",
-            ],
-        );
-        has(
-            &h,
-            &[
-                "键盘与鼠标",
-                "Windows 键用作 Command",
-                "自然滚动",
-                "滚动速度",
-                "启动",
-                "关闭桌面窗口时",
+                "显示与窗口模式",
+                "共享文件夹",
+                "声音与麦克风",
+                "键盘、鼠标与启动",
+                "语言",
+                "外观",
                 "1 项改动在重启后生效",
             ],
+        );
+        // Switch through Hardware, Display, Sound, Input categories via the left rail
+        h.state_mut().state.settings_cat = SettingsCat::Hardware;
+        h.run();
+        has(&h, &["本机共 16 个逻辑处理器", "内存"]);
+        h.state_mut().state.settings_cat = SettingsCat::Display;
+        h.run();
+        has(&h, &["分辨率", "刷新率", "144 Hz", "窗口模式"]);
+        h.state_mut().state.settings_cat = SettingsCat::Sound;
+        h.run();
+        has(&h, &["输出", "输入", "麦克风"]);
+        h.state_mut().state.settings_cat = SettingsCat::Input;
+        h.run();
+        has(
+            &h,
+            &["Windows 键用作 Command", "自然滚动", "滚动速度", "关闭桌面窗口时"],
         );
     }
 }
 
-/// G4: a change on the Configuration page is written at once; one a running macOS reads at its start is counted.
+/// G4: a change on the Settings page is written at once; one a running macOS reads at its start is counted.
 #[test]
 fn settings_changes_are_written() {
     let mut a = app("demo_running.json", true);
     a.state.page = Page::Settings;
+    a.state.settings_cat = SettingsCat::Input;
     let mut h = harness(a);
     h.get_by_role_and_label(egui::accesskit::Role::Switch, "自然滚动")
         .click();
@@ -162,6 +179,8 @@ fn settings_changes_are_written() {
     );
     // the demo's own pending change; scrolling is not read at the start
     has(&h, &["1 项改动在重启后生效"]);
+    h.state_mut().state.settings_cat = SettingsCat::Display;
+    h.run();
     h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "120 Hz")
         .click();
     h.run();
@@ -169,16 +188,17 @@ fn settings_changes_are_written() {
     has(&h, &["2 项改动在重启后生效"]);
 }
 
-/// Q-B3: the window mode is display.mode, set on the Configuration page or with the overview's switch, whatever the
-/// power state; a running macOS takes it at its next start.
+/// Q-B3: the window mode is display.mode, set on the Settings page or with the overview's switch, whatever the
+/// power state; live hot-switching takes effect immediately without incrementing pending restarts.
 #[test]
 fn the_window_mode_is_a_setting() {
     use beringia_app::model::WindowMode;
     let mut a = app("demo_running.json", true);
     a.state.page = Page::Settings;
+    a.state.settings_cat = SettingsCat::Display;
     let mut h = harness(a);
-    has(&h, &["窗口模式", "整窗", "无边框"]);
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "无边框")
+    has(&h, &["窗口模式", "半融合", "融合模式"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "半融合")
         .click();
     h.run();
     h.run();
@@ -187,18 +207,22 @@ fn the_window_mode_is_a_setting() {
         vec![Action::Configure(vec![("display.mode".into(), "borderless".into())])]
     );
     assert_eq!(h.state().model.window_mode(), WindowMode::Borderless);
-    // the demo's own pending change and this one
-    has(&h, &["2 项改动在重启后生效"]);
+    // live hot-switch: display.mode does not require a restart, so pending count stays at the demo's 1
+    has(&h, &["1 项改动在重启后生效"]);
 
-    // the overview's switch, macOS off: it says what the next start opens
+    // the overview's switch stays clickable even while macOS is off
     let mut h = harness(app("demo_off.json", true));
-    has(&h, &["启动后打开：整窗"]);
-    h.state_mut().model.config.as_mut().unwrap().mode = "borderless".into();
+    has(&h, &["窗口模式", "半融合", "融合模式"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "半融合")
+        .click();
     h.run();
-    has(&h, &["启动后打开：无边框"]);
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "borderless".into())])]
+    );
     // and while it runs, the switch writes it
     let mut h = harness(app("demo_running.json", true));
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "无边框")
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "半融合")
         .click();
     h.run();
     assert_eq!(
@@ -213,9 +237,10 @@ fn the_window_mode_offers_windows_only() {
     use beringia_app::model::WindowMode;
     let mut a = app("demo_running.json", true);
     a.state.page = Page::Settings;
+    a.state.settings_cat = SettingsCat::Display;
     let mut h = harness(a);
-    has(&h, &["窗口模式", "整窗", "无边框", "独立窗口"]);
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "独立窗口")
+    has(&h, &["窗口模式", "半融合", "融合模式"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "融合模式")
         .click();
     h.run();
     h.run();
@@ -224,15 +249,20 @@ fn the_window_mode_offers_windows_only() {
         vec![Action::Configure(vec![("display.mode".into(), "windows".into())])]
     );
     assert_eq!(h.state().model.window_mode(), WindowMode::Windows);
-    has(&h, &["2 项改动在重启后生效"]);
+    has(&h, &["1 项改动在重启后生效"]);
 
-    // the overview says it, and its switch offers it
+    // the overview's switch offers coherence mode while off as well
     let mut h = harness(app("demo_off.json", true));
-    h.state_mut().model.config.as_mut().unwrap().mode = "windows".into();
+    has(&h, &["窗口模式", "半融合", "融合模式"]);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "融合模式")
+        .click();
     h.run();
-    has(&h, &["启动后打开：独立窗口"]);
+    assert_eq!(
+        h.state().backend_actions(),
+        vec![Action::Configure(vec![("display.mode".into(), "windows".into())])]
+    );
     let mut h = harness(app("demo_running.json", true));
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "独立窗口")
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "融合模式")
         .click();
     h.run();
     assert_eq!(
@@ -263,6 +293,7 @@ fn press_release(h: &mut Harness<'static, App>, role: egui::accesskit::Role, lab
 fn the_output_device() {
     let mut a = app("demo_off.json", true);
     a.state.page = Page::Settings;
+    a.state.settings_cat = SettingsCat::Sound;
     let mut h = harness(a);
     h.state_mut().model.audio_outputs = vec!["扬声器 (Realtek Audio)".into(), "耳机 (USB)".into()];
     h.run();
@@ -274,6 +305,8 @@ fn the_output_device() {
         h.state().backend_actions(),
         vec![Action::Configure(vec![("sound.output".into(), "耳机 (USB)".into())])]
     );
+    h.state_mut().state.settings_cat = SettingsCat::Display;
+    h.run();
     press_release(&mut h, egui::accesskit::Role::ComboBox, "分辨率");
     h.get_by_label("2560 × 1440").click();
     h.run();
@@ -288,6 +321,7 @@ fn memory_beyond_the_reservation() {
     for (script, off) in [("demo_off.json", true), ("demo_running.json", false)] {
         let mut a = app(script, true);
         a.state.page = Page::Settings;
+        a.state.settings_cat = SettingsCat::Hardware;
         let mut h = harness(a);
         {
             let c = h.state_mut().model.config.as_mut().unwrap();
@@ -335,6 +369,7 @@ fn memory_beyond_the_reservation() {
 fn memory_below_the_reservation() {
     let mut a = app("demo_off.json", true);
     a.state.page = Page::Settings;
+    a.state.settings_cat = SettingsCat::Hardware;
     let mut h = harness(a);
     {
         let c = h.state_mut().model.config.as_mut().unwrap();
@@ -986,7 +1021,7 @@ fn removing_beringia_asks_twice() {
     none.state.page = Page::Updates;
     assert!(harness(none).query_by_label("Remove Beringia from this PC").is_none());
     a.state.install_form.dir = "D:\\Beringia".into();
-    let mut h = harness(a);
+    let mut h = harness_tall(a);
     has(&h, &["Remove Beringia from this PC"]);
     press(&mut h, "Remove…");
     assert!(h.state().backend_actions().is_empty(), "one press removes nothing");
@@ -1022,7 +1057,7 @@ fn a_resumed_install_is_not_held_by_the_room_a_new_one_needs() {
 fn a_failure_before_the_key_was_stored_keeps_the_key_field_and_the_folder() {
     let mut a = first_run("first_run_failed_early.json", true);
     a.state.install_pending = true;
-    let mut h = harness(a);
+    let mut h = harness_tall(a);
     has(&h, &["Try again", "Choose…", "Use a runtime package from a file…"]);
     type_key(&mut h, &"k".repeat(64));
     press(&mut h, "Try again");

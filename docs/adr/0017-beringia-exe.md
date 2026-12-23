@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # ADR 0017: beringia.exe, the control panel
 
-Status: accepted (2026-12-14). Renamed the same day (user): the program is `beringia-ui.exe`; `beringia.exe` is the
-command line on Windows (WSL's restart, the watchdog's task), `beringiad.exe` the watchdog. Plan: r0's `2026-12-14-gui-v1` (GUI v1.0), design canvas
+Status: accepted (2026-12-14); extended by [ADR 0020](0020-windows-binaries-and-install.md) (2026-12-22: folds
+`beringia-windows.exe` into `beringia-ui.exe --window`, locks `C:\Program Files\Beringia\` + `PATH` install, unified
+Settings UI, native `BeringiaFS` toggle, and `beringia -- <cmd>`). Renamed the same day (user): the program is
+`beringia-ui.exe`; `beringia.exe` is the command line on Windows, `beringiad.exe` the watchdog. Plan: r0's `2026-12-14-gui-v1` (GUI v1.0), design canvas
 https://claude.ai/artifact/D3hXv6WrqJxoeBhRvtaZgH.
 
 ## Context

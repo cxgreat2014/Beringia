@@ -90,6 +90,8 @@ pub enum Action {
     /// when a try before this one stored it; `package`: a runtime package on this PC, None for the release's
     Install {
         dir: String,
+        program_dir: Option<String>,
+        add_to_path: bool,
         key: Option<crate::install::Key>,
         package: Option<String>,
         /// the user agreed that .wslconfig is changed and WSL restarted, if the memory is not reserved yet
@@ -533,7 +535,7 @@ impl Model {
                 if !matches!(self.machine.power, Power::Running { .. }) {
                     return Err(Blocked::NotRunning);
                 }
-                if a == Action::Shutdown {
+                if matches!(a, Action::Shutdown | Action::Restart) {
                     self.machine.power = Power::Stopping;
                 }
             }

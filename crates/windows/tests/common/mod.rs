@@ -237,10 +237,11 @@ impl App {
     }
 
     pub fn start_env(p: &Producer, port: u16, extra: &[&str], env: &[(&str, &str)]) -> App {
-        let exe = std::env::current_exe().unwrap().with_file_name("beringia-windows.exe");
+        let exe = std::env::current_exe().unwrap().with_file_name("beringia-ui.exe");
         let mut child = Command::new(&exe)
             .envs(env.iter().copied())
             .args([
+                "--window",
                 "--section",
                 &p.name,
                 "--control-tcp",

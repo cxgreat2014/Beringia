@@ -17,7 +17,8 @@ const LATEST: &str = r#"{
   "html_url": "https://github.com/cxgreat2014/Beringia/releases/tag/v0.2.0",
   "assets": [
     {"name": "SHA256SUMS", "size": 160, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/SHA256SUMS"},
-    {"name": "beringia-ui.exe", "size": 44035072, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-ui.exe"}
+    {"name": "Beringia-0.2.0-windows-x64.exe", "size": 44035072, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/Beringia-0.2.0-windows-x64.exe"},
+    {"name": "beringia-cli-0.2.0-windows-x64.exe", "size": 3145728, "browser_download_url": "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-cli-0.2.0-windows-x64.exe"}
   ]
 }"#;
 
@@ -41,20 +42,31 @@ fn the_latest_release_offers_its_exe_with_the_sums_file() {
         o,
         Offer {
             version: "0.2.0".into(),
-            exe_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-ui.exe".into(),
+            exe_name: "Beringia-0.2.0-windows-x64.exe".into(),
+            exe_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/Beringia-0.2.0-windows-x64.exe"
+                .into(),
             exe_size: 44035072,
+            cli: Some((
+                "beringia-cli-0.2.0-windows-x64.exe".into(),
+                "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/beringia-cli-0.2.0-windows-x64.exe"
+                    .into(),
+            )),
             sums_url: "https://github.com/cxgreat2014/Beringia/releases/download/v0.2.0/SHA256SUMS".into(),
             page: "https://github.com/cxgreat2014/Beringia/releases/tag/v0.2.0".into(),
         }
     );
     assert_eq!(selfupdate::offer("0.2.0", LATEST).unwrap(), None, "up to date");
+    // Legacy v0.1.0 asset name still works
+    let legacy = LATEST.replace("Beringia-0.2.0-windows-x64.exe", "beringia-ui.exe");
+    let lo = selfupdate::offer("0.1.0", &legacy).unwrap().expect("legacy offer");
+    assert_eq!(lo.exe_name, "beringia-ui.exe");
 }
 
 #[test]
 fn a_release_without_its_exe_or_sums_is_not_offered() {
     let no_sums = LATEST.replace("\"SHA256SUMS\"", "\"notes.txt\"");
     assert_eq!(selfupdate::offer("0.1.0", &no_sums).unwrap(), None);
-    let no_exe = LATEST.replace("\"beringia-ui.exe\"", "\"beringia-runtime.tar.zst\"");
+    let no_exe = LATEST.replace("\"Beringia-0.2.0-windows-x64.exe\"", "\"beringia-runtime.tar.zst\"");
     assert_eq!(selfupdate::offer("0.1.0", &no_exe).unwrap(), None);
 }
 
@@ -133,27 +145,22 @@ fn the_running_program_itself_can_be_swapped() {
 fn the_runtime_for_this_kernel() {
     use beringia_app::selfupdate::{runtime_asset, runtime_asset_or_fallback, runtime_name};
     let k = "6.18.58.1-microsoft-standard-WSL2";
+    assert_eq!(runtime_name("1.2.0", k), "beringia-wsl-runtime-1.2.0-6.18.58.1.tar.zst");
+    let json = r#"{"tag_name": "v1.2.0", "assets": [
+            {"name": "Beringia-1.2.0-windows-x64.exe", "size": 9, "browser_download_url": "https://x/Beringia.exe"},
+            {"name": "beringia-wsl-runtime-1.2.0-6.18.58.1.tar.zst", "size": 7, "browser_download_url": "https://x/rt"},
+            {"name": "beringia-wsl-runtime-1.2.0-6.6.0-other.tar.zst", "size": 5, "browser_download_url": "https://x/o"}]}"#;
     assert_eq!(
-        runtime_name("1.2.0", k),
-        format!("beringia-runtime-1.2.0-wsl{k}.tar.zst")
-    );
-    let json = format!(
-        r#"{{"tag_name": "v1.2.0", "assets": [
-            {{"name": "beringia-ui.exe", "size": 9, "browser_download_url": "https://x/beringia-ui.exe"}},
-            {{"name": "beringia-runtime-1.2.0-wsl{k}.tar.zst", "size": 7, "browser_download_url": "https://x/rt"}},
-            {{"name": "beringia-runtime-1.2.0-wsl6.6.0-other.tar.zst", "size": 5, "browser_download_url": "https://x/o"}}]}}"#
-    );
-    assert_eq!(
-        runtime_asset(&json, "1.2.0", k),
+        runtime_asset(json, "1.2.0", k),
         Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7))
     );
-    assert_eq!(runtime_asset(&json, "1.2.0", "6.1.0-none"), None);
+    assert_eq!(runtime_asset(json, "1.2.0", "6.1.0-none"), None);
     assert_eq!(
-        runtime_asset_or_fallback(&json, "1.2.0", k),
+        runtime_asset_or_fallback(json, "1.2.0", k),
         Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7, true))
     );
     assert_eq!(
-        runtime_asset_or_fallback(&json, "1.2.0", "6.6.87.2-microsoft-standard-WSL2"),
+        runtime_asset_or_fallback(json, "1.2.0", "6.6.87.2-microsoft-standard-WSL2"),
         Some((runtime_name("1.2.0", k), "https://x/rt".to_string(), 7, false))
     );
 }

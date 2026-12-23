@@ -74,6 +74,8 @@ pub enum Ev {
         x: i32,
         y: i32,
     },
+    /// Live display-mode switch sent by the Control Panel (0 = desktop, 1 = borderless, 2 = windows).
+    SetMode(u32),
 }
 
 /// The message poke posts (RegisterWindowMessage "BeringiaPoke"): wParam the kind, lParam the client point.
@@ -81,6 +83,13 @@ pub fn poke_message() -> u32 {
     static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     // SAFETY: a registered message's number
     *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("BeringiaPoke")) })
+}
+
+/// The message the Control Panel posts (RegisterWindowMessage "BeringiaMode"): wParam 0=desktop, 1=borderless, 2=windows.
+pub fn mode_message() -> u32 {
+    static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: a registered message's number
+    *M.get_or_init(|| unsafe { RegisterWindowMessageW(w!("BeringiaMode")) })
 }
 
 thread_local! {
@@ -365,6 +374,10 @@ pub extern "system" fn desktop_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             x,
             y,
         });
+        return LRESULT(0);
+    }
+    if msg == mode_message() {
+        push(Ev::SetMode(wp.0 as u32));
         return LRESULT(0);
     }
     match msg {

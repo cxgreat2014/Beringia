@@ -280,8 +280,8 @@ fn the_configuration_from_the_cli() {
     assert_eq!(c.mode, "desktop", "display.mode unset: the desktop mode");
     assert_eq!(
         n.restart_changes(&c),
-        3,
-        "memory, refresh and the window mode wait for the next start"
+        2,
+        "memory and refresh wait for the next start; display.mode hot-switches live"
     );
     // the desktop window's flags
     assert_eq!(

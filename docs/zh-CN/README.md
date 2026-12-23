@@ -56,14 +56,14 @@ Beringia 是**处在 bring-up 阶段的研究性软件**。它能把真正的 ma
 
 ### 从发布版安装
 
-1. 从 [releases](https://github.com/cxgreat2014/Beringia/releases) 下载 `beringia-ui.exe` 并打开。
-2. 选择一个文件夹，粘贴 DSMOS 密钥（页面上的**获取密钥**会打开显示它的网页；[说明](../setup/macos-assets.md#the-dsmos-key-beringia_osk_file)），点**安装**。
-3. 面板会把 Beringia 的运行环境导入 WSL，为 macOS 保留内存（先显示 `.wslconfig` 里要改的行，重启 WSL 之前会征得同意），
-   从苹果下载 macOS 26.5.1 并在你的电脑上完成构建。安装失败或中途关闭，再打开会从停下的地方继续。
-4. 点**启动**。首次启动会进入 macOS 自己的设置：选择语言并创建你的账户。
+1. 从 [releases](https://github.com/cxgreat2014/Beringia/releases) 下载 **`Beringia-<版本号>-windows-x64.exe`**（图形控制面板）并双击运行。
+   - 首次安装会自动将三件套（`beringia-ui.exe`、`beringia.exe`、`beringiad.exe`）安装到 **`C:\Program Files\Beringia\`** 并加入系统 `PATH`（[ADR 0020](../adr/0020-windows-binaries-and-install.md)）。新开 PowerShell / CMD 即可直接运行 `beringia start|stop|status|console|config|logs|disk|doctor` 或类 WSL 语法 **`beringia -- <命令>`** 直接在 macOS 中执行命令；也可单独下载 **`beringia-cli-<版本号>-windows-x64.exe`**。
+   - `beringia-wsl-runtime-*.tar.zst` 为 WSL 运行环境包，控制面板会自动下载校验，一般**无需手动下载**（仅离线安装时选用）。
+2. 选择一个安装目录，粘贴 DSMOS 密钥（页面上的**获取密钥**会打开显示它的网页；[说明](../setup/macos-assets.md#the-dsmos-key-beringia_osk_file)），点**安装**。
+3. 面板会自动拉取运行环境导入 WSL、为 macOS 预留内存（修改 `.wslconfig` 并重启 WSL 前会征得同意）、从苹果下载 macOS 26.5.1 完成本机构建，并自动创建默认 256 GB 动态稀疏 VHDX 系统盘（未来可手动扩容至 2 TB）。安装中断再打开会断点续传。
+4. 点**启动**。首次启动会进入 macOS 设置助理：选择语言并创建你自己的账户；进入桌面即可实时热切窗口模式 / 半融合 / 融合模式。
 
-各个阶段的说明见 [control-panel.md](../control-panel.md#first-run)。目前还没有发布版（第一个是 v0.1.0）：在那之前，页面上的
-“使用本机的运行环境包…”可以选用 `cargo xtask release` 生成的包（[release.md](../release.md)）。
+各个阶段的说明见 [control-panel.md](../control-panel.md#first-run)，发布产物清单见 [release.md](../release.md)。
 
 ### 从源码构建
 
@@ -161,7 +161,7 @@ sudo beringia desktop     # 把 macOS 启动到桌面，并打开一个显示它
 - **两条 Metal 路径。** 应用拿到的是跑在 CPU 上的 Metal 设备（`gpu/cpu-metal`：Metal → metal2vulkan → Vulkan → Mesa lavapipe）。
   WindowServer 可以改走主机显卡：远端 Metal 设备（`crates/gpud`，`beringia-gpud`：D3D12 上的 Mesa dozen；[ADR 0008](../adr/0008-remote-metal-device.md)）。
 - **桌面在一个 Windows 窗口里。** gpud 把帧交给 WSLg 的 system distribution 里的 `beringia-relay`，它写进 Windows 能映射的共享段；
-  `beringia-windows.exe` 在一个普通窗口里显示，把键盘和指针送回去，并播放 macOS 的声音（[crates/windows/README.md](../../crates/windows/README.md)）。
+  `beringia-ui.exe --window`（`crates/windows`）在原生窗口中显示，把键盘和指针送回去，并播放 macOS 的声音（[crates/windows/README.md](../../crates/windows/README.md)）。
 - **可以同时跑两个。** 模块按实例各构建一份，两个托管的 macOS 可以并排运行；每次运行的磁盘都是 golden 镜像的写时复制快照。
 
 完整说明：[architecture.md](../architecture.md)（英文）。

@@ -20,8 +20,12 @@ pub const NO_WSL: &str = "WSL is not installed, or is too old to say its version
 pub const NO_KEY: &str = "the key is missing: paste it again";
 
 pub struct Request {
-    /// everything of Beringia's goes under it: `wsl\` (the distribution's disk) and `downloads\`
+    /// VM & data directory: `wsl\`, `macos.vhdx`, and `downloads\`
     pub dir: PathBuf,
+    /// Program installation directory (default `C:\Program Files\Beringia`, ADR 0020); None skips program placement
+    pub program_dir: Option<PathBuf>,
+    /// Register `program_dir` in Windows PATH and create Start Menu shortcut
+    pub add_to_path: bool,
     pub distro: String,
     /// None: a try before this one stored it
     pub key: Option<Key>,
@@ -55,6 +59,22 @@ pub trait Host {
     fn has_key(&self, distro: &str) -> bool;
     /// `beringia setup` with the two downloads; its steps as lines of the stage "setup"
     fn setup(&self, distro: &str, kdk: &Path, update: &Path, line: &mut dyn FnMut(Line)) -> Result<(), String>;
+    /// Install the three-binary suite (`beringia-ui.exe`, `beringia.exe`, `beringiad.exe`) into `program_dir`
+    /// (default `C:\Program Files\Beringia\`), register PATH, Start Menu shortcut, and Uninstall entry (ADR 0020).
+    fn install_program(
+        &self,
+        _distro: &str,
+        _dir: &Path,
+        _program_dir: &Path,
+        _add_to_path: bool,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Create the default dynamic sparse Windows VHDX system disk (`<dir>\macos.vhdx`, 256 GiB cap) after `setup`
+    /// finishes so Storage / Move / Grow / Compact / Snapshots work out of the box (gracefully ignored if non-NTFS).
+    fn ensure_system_disk(&self, _distro: &str, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// What a stage came to.
@@ -139,12 +159,18 @@ pub fn run(req: &Request, host: &dyn Host, emit: &mut dyn FnMut(Line)) -> bool {
     }
 
     if !stage("runtime.import", emit, &mut |_| {
-        if there {
-            return Ok(End::Skipped("Beringia is in WSL already"));
+        if !there {
+            let p = package.as_deref().ok_or("no runtime package")?;
+            host.import(&req.distro, &req.dir, p)?;
         }
-        let p = package.as_deref().ok_or("no runtime package")?;
-        host.import(&req.distro, &req.dir, p)?;
-        Ok(End::Done)
+        if let Some(pdir) = req.program_dir.as_deref().filter(|p| !p.as_os_str().is_empty()) {
+            host.install_program(&req.distro, &req.dir, pdir, req.add_to_path)?;
+        }
+        if there {
+            Ok(End::Skipped("Beringia is in WSL already"))
+        } else {
+            Ok(End::Done)
+        }
     }) {
         return false;
     }
@@ -193,8 +219,12 @@ pub fn run(req: &Request, host: &dyn Host, emit: &mut dyn FnMut(Line)) -> bool {
     });
     match (r, ended.as_deref()) {
         (_, Some("failed")) => false,
-        (Ok(()), Some("done")) => true,
+        (Ok(()), Some("done")) => {
+            let _ = host.ensure_system_disk(&req.distro, &req.dir);
+            true
+        }
         (Ok(()), _) => {
+            let _ = host.ensure_system_disk(&req.distro, &req.dir);
             emit(Line::new("setup", "done", 1.0, ""));
             true
         }
@@ -214,9 +244,30 @@ pub fn drive(dir: &Path) -> String {
     }
 }
 
-/// How much of the downloads is there, as the page says it: "7.4 of 19.5 GB" (10^9, as the download pages count).
+/// How much of the downloads is there, as the page says it: "7.4 / 19.5 GB" (10^9, as the download pages count).
 pub fn of_gb(done: u64, total: u64) -> String {
-    format!("{:.1} of {:.1} GB", done as f64 / 1e9, total as f64 / 1e9)
+    format!("{:.1} / {:.1} GB", done as f64 / 1e9, total as f64 / 1e9)
+}
+
+/// Format live download telemetry: transferred/total, optional speed (MB/s or KB/s), and optional ETA.
+pub fn transfer_summary(done: u64, total: u64, speed_bps: Option<f64>) -> String {
+    let base = of_gb(done, total);
+    let Some(bps) = speed_bps.filter(|v| *v >= 1024.0) else {
+        return base;
+    };
+    let speed = if bps >= 1_000_000.0 {
+        format!("{:.1} MB/s", bps / 1_000_000.0)
+    } else {
+        format!("{:.0} KB/s", bps / 1_000.0)
+    };
+    let rem = total.saturating_sub(done) as f64;
+    let secs = (rem / bps).ceil() as u64;
+    let eta = if secs < 60 {
+        "< 1 min".to_string()
+    } else {
+        format!("~{} min", secs.div_ceil(60))
+    };
+    format!("{base} · {speed} · {eta}")
 }
 
 #[cfg(windows)]
@@ -371,13 +422,10 @@ mod win {
             }
             let mut before = 0u64;
             let mut paths = Vec::new();
+            let mut ema_bps: Option<f64> = None;
             for item in items {
                 let size = item.size;
                 let path = dir.join(&item.file);
-                let mut say = |done: u64| {
-                    let all = before + done.min(size);
-                    progress(all as f32 / total.max(1) as f32, of_gb(all, total))
-                };
                 let mut whole = false;
                 if have(&item) == size {
                     // whole already: only checked. A whole file with the wrong digest is not resumable: it goes,
@@ -387,6 +435,27 @@ mod win {
                         Err(_) => std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?,
                     }
                 }
+                let mut last_at = std::time::Instant::now();
+                let mut last_all = before + have(&item).min(size);
+                let mut say = |done: u64, measure: bool| {
+                    let all = before + done.min(size);
+                    if measure {
+                        let now = std::time::Instant::now();
+                        let dt = now.duration_since(last_at).as_secs_f64();
+                        if dt >= 0.35 {
+                            let delta = all.saturating_sub(last_all) as f64;
+                            let inst = delta / dt;
+                            ema_bps = Some(match ema_bps {
+                                Some(prev) if inst > 0.0 => prev * 0.65 + inst * 0.35,
+                                Some(prev) => prev * 0.5,
+                                None => inst,
+                            });
+                            last_at = now;
+                            last_all = all;
+                        }
+                    }
+                    progress(all as f32 / total.max(1) as f32, transfer_summary(all, total, ema_bps))
+                };
                 if !whole {
                     let mut f = Fetch::new(item, dir);
                     f.start()?;
@@ -398,13 +467,13 @@ mod win {
                         match f.poll() {
                             State::Done => break,
                             State::Failed(e) => return Err(e),
-                            State::Running { done, .. } => say(done),
+                            State::Running { done, .. } => say(done, true),
                             State::Idle | State::Paused { .. } => f.start()?,
                         }
                         std::thread::sleep(Duration::from_millis(500));
                     }
                 }
-                say(size);
+                say(size, false);
                 before += size;
                 paths.push(path);
             }
@@ -569,6 +638,56 @@ mod win {
                 ));
             }
             setup_lines(cmd, line)
+        }
+
+        fn ensure_system_disk(&self, distro: &str, dir: &Path) -> Result<(), String> {
+            let c = self.cmd(distro);
+            if text_of(c.command(&["config", "get", "disk.vhdx"])).is_some_and(|(ok, out)| ok && !out.trim().is_empty())
+            {
+                return Ok(());
+            }
+            const DEFAULT_VHDX_BYTES: u64 = 256 << 30;
+            const GOLDEN_BYTES: u64 = 37 << 30;
+            let loc = crate::disk::location(dir)?;
+            crate::disk::check_location(&loc, DEFAULT_VHDX_BYTES, true, GOLDEN_BYTES).map_err(|e| format!("{e:?}"))?;
+            let vhdx_path = dir.join("macos.vhdx");
+            crate::disk::create_system_disk(&c, &vhdx_path, DEFAULT_VHDX_BYTES, true, &mut |_| {}, &mut |_, _| {})
+        }
+
+        fn install_program(
+            &self,
+            distro: &str,
+            dir: &Path,
+            program_dir: &Path,
+            add_to_path: bool,
+        ) -> Result<(), String> {
+            let ui_src = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+            let bin_stage = dir.join("downloads").join("bin");
+            let _ = std::fs::create_dir_all(&bin_stage);
+            let extract = |name: &str| -> Option<PathBuf> {
+                let linux_path = format!("/opt/beringia/prebuilt/build/windows/{name}");
+                let out = wsl(&["-d", distro, "--", "cat", &linux_path])
+                    .stdin(Stdio::null())
+                    .output()
+                    .ok()?;
+                if !out.status.success() || out.stdout.is_empty() {
+                    return None;
+                }
+                let dst = bin_stage.join(name);
+                std::fs::write(&dst, &out.stdout).ok()?;
+                Some(dst)
+            };
+            let cli_src = extract("beringia.exe");
+            let daemon_src = extract("beringiad.exe");
+            let args = crate::program::InstallProgramArgs {
+                program_dir: program_dir.to_path_buf(),
+                ui_src,
+                cli_src,
+                daemon_src,
+                add_path: add_to_path,
+                machine: crate::program::is_protected_dir(program_dir),
+            };
+            crate::program::install_maybe_elevated(&args)
         }
     }
 }

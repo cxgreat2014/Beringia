@@ -36,6 +36,19 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
   display acceptance 35.8/35.6 fps, metaltest CPU + remote dzn, 30 min stress), and step 9 (`crates/{runs,perf,artifacts,
   checks,shots,input,viewer}`, 29 Python tests ported to Rust, `cargo xtask route-c-e2e` and `cargo xtask ioaf2-aux`;
   zero Python files remain in the repository).
+- **Planned for `v0.3.0` (locked UX & architecture upgrades):**
+  1. **Dynamic macOS window resolution auto-fit (VMware-style):** add an `IOUserClient` custom-mode slot +
+     `raiseConnectChange()` flow in `BeringiaFramebuffer.kext` paired with `CGSConfigureDisplayMode` and VAIL2 dynamic
+     epoch rebuilds so resizing or maximizing the Windows desktop window dynamically updates macOS resolution (with
+     HiDPI support and zero black bars), replacing the fixed `desktop.fit` lock in Hybrid mode.
+  2. **Unified single-binary macOS guest agent (`beringia-agent`):** consolidate the five current `launchd` background
+     items (`beringia-chand`, `beringia-mount`, `beringia-displays-agent`, `pmset`, `defaults`) into one plugin-based
+     `beringia-agent` binary wrapped in `BeringiaAgent.app` (`--daemon` LaunchDaemon for root channel/BeringiaFS/awake
+     + `--gui` LaunchAgent for Aqua displays/resolution/nosaver, matching VMware `vmtoolsd` `vmsvc`/`vmusr`, with
+     `AssociatedBundleIdentifiers`).
+  3. **Hybrid mode detached-window re-dock ergonomics:** require the detached window's **full bounds** inside the
+     macOS desktop window (with a translucent drop-zone preview) before re-docking by default, plus a Settings option
+     for **explicit-only re-dock** (modifier key or menu action, like VMware Unity / Parallels Coherence).
 - **Open, on the user's path:** reaching 144 Hz at 1080p (display acceptance now passes Route C's >= 55 fps gate at
   61–71 fps, `7dbde5ae`; host zero-copy remains unavailable on current WSLg); integrated D3D12 GPU testing (no-dGPU
   systems now auto-fallback to software rendering in `beringia desktop`, `78887382`); and multi-instance UI/watchdog

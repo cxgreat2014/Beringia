@@ -408,6 +408,8 @@ fn an_install_is_sent_with_wsl_down_and_a_new_one_clears_the_old_lines() {
     drain(&mut m, &mut b);
     let a = Action::Install {
         dir: "D:\\Beringia".into(),
+        program_dir: Some(r"C:\Program Files\Beringia".into()),
+        add_to_path: true,
         key: None,
         package: None,
         reserve: false,

@@ -388,6 +388,8 @@ fn headless(h: beringia_app::install::Headless) -> i32 {
                 };
                 let req = Request {
                     dir: dir.into(),
+                    program_dir: None,
+                    add_to_path: false,
                     distro: distro
                         .or_else(|| std::env::var("BERINGIA_WSL_DISTRO").ok().filter(|d| !d.is_empty()))
                         .unwrap_or_else(|| RUNTIME_DISTRO.to_string()),
@@ -423,6 +425,69 @@ fn headless(h: beringia_app::install::Headless) -> i32 {
 }
 
 fn main() -> eframe::Result {
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args().skip(1);
+        match args.next().as_deref() {
+            Some("--window") => {
+                std::process::exit(beringia_windows::app::main_with_args(args));
+            }
+            Some("--close-window") => {
+                let inst = args.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+                let force = args.any(|s| s == "--force");
+                std::process::exit(beringia_windows::app::close_window(inst, force));
+            }
+            Some("--install-program") => {
+                let rc = match beringia_app::program::parse_install_program_args(args) {
+                    Ok(a) => match beringia_app::program::install_maybe_elevated(&a) {
+                        Ok(()) => 0,
+                        Err(e) => {
+                            eprintln!("beringia-ui --install-program: {e}");
+                            1
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("beringia-ui --install-program: {e}");
+                        2
+                    }
+                };
+                std::process::exit(rc);
+            }
+            Some("--install-program-direct") => {
+                let rc = match beringia_app::program::parse_install_program_args(args) {
+                    Ok(a) => match beringia_app::program::install_direct(&a) {
+                        Ok(()) => 0,
+                        Err(e) => {
+                            eprintln!("beringia-ui --install-program-direct: {e}");
+                            1
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("beringia-ui --install-program-direct: {e}");
+                        2
+                    }
+                };
+                std::process::exit(rc);
+            }
+            Some("--uninstall-program") => {
+                let rc = match beringia_app::program::parse_uninstall_program_args(args) {
+                    Ok(dir) => match beringia_app::program::uninstall_maybe_elevated(&dir) {
+                        Ok(()) => 0,
+                        Err(e) => {
+                            eprintln!("beringia-ui --uninstall-program: {e}");
+                            1
+                        }
+                    },
+                    Err(e) => {
+                        eprintln!("beringia-ui --uninstall-program: {e}");
+                        2
+                    }
+                };
+                std::process::exit(rc);
+            }
+            _ => {}
+        }
+    }
     log_to_file();
     match beringia_app::install::parse_args(std::env::args().skip(1)) {
         Ok(None) => {}

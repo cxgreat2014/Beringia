@@ -7,7 +7,7 @@
   "input": {"win_as_cmd": true, "natural_scroll": true, "scroll_speed": "medium"},
   "startup": {"autostart": false, "on_close": "keep"},
   "network": {"enabled": true},
-  "share": {"windows_dir": ""},
+  "share": {"drives": true, "windows_dir": ""},
   "boot": {"verbose": false},
   "paths": {"assets": "", "kdk": "", "osk_file": ""},
   "disk": {"vhdx": "", "uuid": ""},

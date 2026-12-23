@@ -6,8 +6,10 @@ what it is given (processor, memory, display, sound, keyboard and mouse), its sy
 It asks `beringia` in WSL for everything about macOS and keeps Windows' side (the disk file, `.wslconfig`, downloads,
 starting at sign-in) itself. Its structure: ADR 0017; its code and tests: `crates/app/README.md`.
 
-Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`, with the desktop window
-`beringia-windows.exe` beside it) and start it on Windows. A second start shows the window that is already open. Closing
+Build it with `cargo xtask windows` (`$BERINGIA_BUILD/windows/beringia-ui.exe`, which also serves the macOS
+desktop/seamless display and WASAPI audio via internal `--window` child processes; see [ADR 0020](adr/0020-windows-binaries-and-install.md))
+and start it on Windows. First-run install places the three-binary suite (`beringia-ui.exe`, `beringia.exe`,
+`beringiad.exe`) in `C:\Program Files\Beringia\` (customizable) and registers System `PATH` and a Start Menu shortcut. A second start shows the window that is already open. Closing
 the window while macOS runs hides it in the notification area (with macOS off, it ends the program); the icon's panel
 shows the state and starts or stops macOS.
 

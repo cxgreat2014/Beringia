@@ -73,14 +73,27 @@ fn try_build(root: &Path) -> Result<(), String> {
             "--config",
             LINKER,
             "-p",
-            "beringia-windows",
-            "-p",
             "beringia-app",
             "-p",
             "beringia",
             "-p",
             "beringia-winhost",
             "--bins",
+        ],
+    )?;
+    cargo(
+        root,
+        &target,
+        &[
+            "build",
+            "--locked",
+            "--release",
+            "--target",
+            WIN,
+            "--config",
+            LINKER,
+            "-p",
+            "beringia-windows",
             "--example",
             "poke",
         ],
@@ -99,17 +112,15 @@ fn try_build(root: &Path) -> Result<(), String> {
         ],
     )?;
     let rel = |t: &str| target.join(t).join("release");
-    copy(
-        &rel(WIN).join("beringia-windows.exe"),
-        &out.join("beringia-windows.exe"),
-    )?;
+    // ADR 0020: no standalone beringia-windows.exe; remove any stale copy from prior builds.
+    let _ = std::fs::remove_file(out.join("beringia-windows.exe"));
     copy(&rel(WIN).join("examples/poke.exe"), &out.join("poke.exe"))?;
     for exe in ["beringia-ui.exe", "beringia.exe", "beringiad.exe"] {
         copy(&rel(WIN).join(exe), &out.join(exe))?;
     }
     copy(&rel(MUSL).join("beringia-relay"), &out.join("beringia-relay"))?;
     println!(
-        "==> {}: beringia-ui.exe, beringia.exe, beringiad.exe, beringia-windows.exe, poke.exe, beringia-relay",
+        "==> {}: beringia-ui.exe, beringia.exe, beringiad.exe, poke.exe, beringia-relay",
         out.display()
     );
     Ok(())
@@ -183,23 +194,34 @@ fn try_test(root: &Path) -> Result<u32, String> {
             "--config",
             LINKER,
             "-p",
-            "beringia-windows",
+            "beringia-app",
             "-p",
             "beringia-winhost",
             "-p",
             "beringia",
             "--bins",
-            "--examples",
+        ],
+    )?;
+    cargo(
+        root,
+        &target,
+        &[
+            "build",
+            "--locked",
+            "--target",
+            WIN,
+            "--config",
+            LINKER,
+            "-p",
+            "beringia-windows",
+            "--example",
+            "poke",
         ],
     )?;
     let dir = win.join("test-windows");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    copy(
-        &target.join(WIN).join("debug/beringia-windows.exe"),
-        &dir.join("beringia-windows.exe"),
-    )?;
     copy(&target.join(WIN).join("debug/examples/poke.exe"), &dir.join("poke.exe"))?;
-    for exe in ["beringia.exe", "beringiad.exe"] {
+    for exe in ["beringia-ui.exe", "beringia.exe", "beringiad.exe"] {
         copy(&target.join(WIN).join("debug").join(exe), &dir.join(exe))?;
     }
     let mut failed = 0;

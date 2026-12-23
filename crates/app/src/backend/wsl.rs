@@ -864,22 +864,70 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
             if t.send(ev).is_err() {
                 return;
             }
+        } else if let Some(out) = output_of(c.program(
+            "sh",
+            &[
+                "-c",
+                "f=\"${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img\"; [ -f \"$f\" ] && stat -c '%s %b %n' \"$f\" 2>/dev/null",
+            ],
+        )) {
+            let mut parts = out.trim().splitn(3, ' ');
+            if let (Some(sz), Some(blk), Some(img_path)) = (
+                parts.next().and_then(|s| s.parse::<u64>().ok()),
+                parts.next().and_then(|s| s.parse::<u64>().ok()),
+                parts.next(),
+            ) {
+                if t.send(Event::Disk {
+                    path: format!("{img_path} (WSL)"),
+                    present: true,
+                    sparse: true,
+                    size_bytes: sz,
+                    used_bytes: blk.saturating_mul(512),
+                })
+                .is_err()
+                {
+                    return;
+                }
+            }
         }
         std::thread::sleep(Duration::from_secs(10));
     }
 }
 
-/// The desktop's window: beringia-windows.exe (beside beringia-ui.exe, or BERINGIA_DESKTOP_EXE) for WSL's VM.
+/// Notify a running `beringia-windows.exe` desktop window to hot-switch display mode live without restarting macOS.
+#[cfg(windows)]
+fn notify_window_mode(instance: u32, mode: &str) {
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetPropW, PostMessageW, RegisterWindowMessageW};
+    let code: usize = match mode {
+        "borderless" => 1,
+        "windows" => 2,
+        _ => 0,
+    };
+    // SAFETY: enumerate top-level BeringiaDesktop windows (including hidden ones in Coherence mode) and post message
+    unsafe {
+        let msg = RegisterWindowMessageW(w!("BeringiaMode"));
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("BeringiaDesktop"), None) {
+            if h.0.is_null() {
+                break;
+            }
+            let prop = GetPropW(h, w!("BeringiaInstance")).0 as usize;
+            if prop == instance as usize + 1 {
+                let _ = PostMessageW(Some(h), msg, WPARAM(code), LPARAM(0));
+            }
+            prev = Some(h);
+        }
+    }
+}
+
+/// The desktop's window: `beringia-ui.exe --window` (self, or `BERINGIA_DESKTOP_EXE`) for WSL's VM (ADR 0020).
 fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
     #[cfg(windows)]
     {
-        let exe = std::env::var_os("BERINGIA_DESKTOP_EXE")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::current_exe()
-                    .ok()
-                    .and_then(|e| e.parent().map(|d| d.join("beringia-windows.exe")))
-            });
+        let override_exe = std::env::var_os("BERINGIA_DESKTOP_EXE").map(std::path::PathBuf::from);
+        let exe = override_exe.clone().or_else(|| std::env::current_exe().ok());
         let vm = vm_id(c);
         // the keyboard and wheel settings of the configuration page (G4)
         let prefs = c
@@ -901,7 +949,15 @@ fn open_desktop(c: &WslCommand, t: &Sender<Event>) {
             .unwrap_or_default();
         match (exe, vm) {
             (Some(exe), Some(vm)) if !vm.is_empty() => {
-                if Command::new(&exe)
+                let mut cmd = Command::new(&exe);
+                let is_legacy_windows_bin = exe
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("beringia-windows.exe"));
+                if override_exe.is_none() || !is_legacy_windows_bin {
+                    cmd.arg("--window");
+                }
+                if cmd
                     .args(["--instance", "0", "--vm", &vm])
                     .args(&prefs)
                     .args(&mode)
@@ -1050,18 +1106,65 @@ fn beringia_update(c: &WslCommand, t: &Sender<Event>, install: bool) {
     let result = (|| -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| format!("this program's path: {e}"))?;
         let sums = curl(&o.sums_url, None)?;
-        let sum = selfupdate::sum_for(&sums, selfupdate::EXE)
-            .ok_or_else(|| format!("{} names no {}", selfupdate::SUMS, selfupdate::EXE))?;
-        // next to this one: the swap is a rename on the same volume
-        let mut new = exe.as_os_str().to_owned();
-        new.push(".new");
-        let new = std::path::PathBuf::from(new);
-        curl(&o.exe_url, Some(&new))?;
-        if let Err(e) = selfupdate::check(&new, &sum) {
-            let _ = std::fs::remove_file(&new);
+        let sum = selfupdate::sum_for(&sums, &o.exe_name)
+            .ok_or_else(|| format!("{} names no {}", selfupdate::SUMS, o.exe_name))?;
+        // Stage verified update binaries in a user-writable folder first so installing into C:\Program Files\Beringia
+        // can elevate cleanly with a single UAC prompt (ADR 0020).
+        let stage_dir = crate::manifest::download_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("update");
+        std::fs::create_dir_all(&stage_dir).map_err(|e| format!("{}: {e}", stage_dir.display()))?;
+        let new_ui = stage_dir.join("beringia-ui.exe.new");
+        curl(&o.exe_url, Some(&new_ui))?;
+        if let Err(e) = selfupdate::check(&new_ui, &sum) {
+            let _ = std::fs::remove_file(&new_ui);
             return Err(e);
         }
-        selfupdate::swap(&exe, &new).map_err(|e| format!("{}: {e}", exe.display()))?;
+        let mut new_cli: Option<std::path::PathBuf> = None;
+        if let Some((cli_name, cli_url)) = &o.cli {
+            if let Some(cli_sum) = selfupdate::sum_for(&sums, cli_name) {
+                let cli_tmp = stage_dir.join("beringia.exe.new");
+                if curl(cli_url, Some(&cli_tmp)).is_ok() {
+                    if selfupdate::check(&cli_tmp, &cli_sum).is_ok() {
+                        new_cli = Some(cli_tmp);
+                    } else {
+                        let _ = std::fs::remove_file(&cli_tmp);
+                    }
+                }
+            }
+        }
+        let install_dir = exe
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(crate::program::default_install_dir);
+        let protected =
+            crate::program::is_protected_dir(&install_dir) || !crate::program::is_writable_dir(&install_dir);
+        if protected {
+            let args = crate::program::InstallProgramArgs {
+                program_dir: install_dir,
+                ui_src: new_ui.clone(),
+                cli_src: new_cli.clone(),
+                daemon_src: None,
+                add_path: true,
+                machine: true,
+            };
+            crate::program::install_maybe_elevated(&args)?;
+            let _ = std::fs::remove_file(&new_ui);
+            if let Some(c) = new_cli {
+                let _ = std::fs::remove_file(c);
+            }
+        } else {
+            let mut local_new = exe.as_os_str().to_owned();
+            local_new.push(".new");
+            let local_new = std::path::PathBuf::from(local_new);
+            std::fs::copy(&new_ui, &local_new).map_err(|e| format!("{}: {e}", local_new.display()))?;
+            let _ = std::fs::remove_file(&new_ui);
+            selfupdate::swap(&exe, &local_new).map_err(|e| format!("{}: {e}", exe.display()))?;
+            if let Some(cli_tmp) = new_cli {
+                let _ = std::fs::copy(&cli_tmp, install_dir.join("beringia.exe"));
+                let _ = std::fs::remove_file(&cli_tmp);
+            }
+        }
         // what runs in WSL: the release's runtime for this machine's kernel (or fallback to any runtime package in the
         // release; `beringia setup --only runtime.link` builds the kernel tree + apfs.ko if not pre-bundled)
         let kernel = output_of(c.program("uname", &["-r"])).map(|k| k.trim().to_string());
@@ -1467,6 +1570,18 @@ impl Backend for WslBackend {
                 let (c, t) = (self.cmd.clone(), self.tx.clone());
                 std::thread::spawn(move || {
                     stream_lines(&c, &["stop", "--json"], parse_status, &t);
+                    #[cfg(windows)]
+                    if let Some(p) = c
+                        .output(&["config", "get", "disk.vhdx"])
+                        .map(|o| o.trim().to_string())
+                        .filter(|p| !p.is_empty())
+                    {
+                        if let Err(e) = crate::disk::attach(std::path::Path::new(&p)) {
+                            let _ = t.send(Event::Log {
+                                lines: vec![format!("disk: {e}")],
+                            });
+                        }
+                    }
                     stream_lines(&c, &["start", "--json"], parse_start_line, &t);
                 });
             }
@@ -1494,6 +1609,8 @@ impl Backend for WslBackend {
             #[cfg(windows)]
             Action::Install {
                 dir,
+                program_dir,
+                add_to_path,
                 key,
                 package,
                 reserve,
@@ -1503,6 +1620,8 @@ impl Backend for WslBackend {
                 std::thread::spawn(move || {
                     let req = super::install::Request {
                         dir: dir.into(),
+                        program_dir: program_dir.map(Into::into),
+                        add_to_path,
                         distro: install_distro(&c),
                         key,
                         package: package.map(Into::into),
@@ -1565,6 +1684,9 @@ impl Backend for WslBackend {
                             let _ = t.send(Event::Log {
                                 lines: vec![format!("beringia: config set {k} {v} failed")],
                             });
+                        } else if k == "display.mode" {
+                            #[cfg(windows)]
+                            notify_window_mode(0, v);
                         }
                     }
                     // what beringia keeps, read back: a refused value shows as it was

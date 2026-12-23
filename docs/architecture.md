@@ -54,9 +54,11 @@ End-to-end user-space and device data paths across Windows, WSL2 Linux, and host
 
 ```mermaid
 flowchart LR
-    subgraph WIN["Windows Host"]
-        UI["beringia-ui.exe\n(crates/app)"]
-        WND["beringia-windows.exe\nDisplay + Input + WASAPI\n(crates/windows)"]
+    subgraph WIN["Windows Host (C:\\Program Files\\Beringia\\; ADR 0020)"]
+        CLI["beringia.exe\nCLI + wsl/watchdog + -- <cmd>\n(crates/cli)"]
+        UI["beringia-ui.exe\nControl Panel GUI\n(crates/app)"]
+        WND["beringia-ui.exe --window\nDisplay + Input + WASAPI\n(crates/windows in-binary)"]
+        WGD["beringiad.exe\nWatchdog Daemon\n(crates/winhost)"]
     end
 
     subgraph WSL["WSL2 Linux"]
@@ -73,6 +75,7 @@ flowchart LR
         GST["Guest Daemons\n(crates/guest-*, displays-agent)"]
     end
 
+    CLI -->|CLI / exec| DAEM
     UI -->|CLI / status| DAEM
     WND <-->|VAIL v2 + Input| RLY
     WND <-->|AF_VSOCK audio| DAEM

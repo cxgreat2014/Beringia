@@ -64,17 +64,18 @@ If that is fine: welcome, and please tell us where the guide failed you ([CONTRI
 
 ### Install from a release
 
-1. Download `beringia-ui.exe` from the [releases](https://github.com/cxgreat2014/Beringia/releases) and open it.
+1. Download **`Beringia-<version>-windows-x64.exe`** (GUI Control Panel) from the [releases](https://github.com/cxgreat2014/Beringia/releases) and open it.
+   - First-run install places `beringia-ui.exe`, `beringia.exe` (CLI), and `beringiad.exe` (watchdog) in `C:\Program Files\Beringia\` and adds it to `PATH` ([ADR 0020](docs/adr/0020-windows-binaries-and-install.md)). From PowerShell / CMD, run `beringia start|stop|status|console|config|logs|disk|doctor` or **`beringia -- <cmd>`** (WSL-style guest command execution), or download **`beringia-cli-<version>-windows-x64.exe`** standalone.
+   - You do **not** need to download `beringia-wsl-runtime-*.tar.zst` manually unless installing offline — the Control Panel fetches and verifies it automatically.
 2. Choose a folder, paste the DSMOS key (**Get the key** on the page opens where it is shown;
    [what it is](docs/setup/macos-assets.md#the-dsmos-key-beringia_osk_file)), press **Install**.
 3. The panel fetches Beringia's runtime into WSL, reserves the memory macOS needs (it shows the lines of
-   `.wslconfig` it changes and asks before it restarts WSL), downloads macOS 26.5.1 from Apple and builds it for your
-   PC. An install that fails or is closed goes on from where it stopped.
+   `.wslconfig` it changes and asks before it restarts WSL), downloads macOS 26.5.1 from Apple, builds it for your PC,
+   and creates a dynamic 256 GB VHDX system disk (growable up to 2 TB). An install that fails or is closed goes on
+   from where it stopped.
 4. Press **Start**. The first start opens macOS's own setup: choose a language and make your account.
 
-[docs/control-panel.md](docs/control-panel.md#first-run) describes each stage. No release is published yet
-(v0.1.0 is the first): until then the page's "Use a runtime package from a file…" takes a package made with
-`cargo xtask release` ([docs/release.md](docs/release.md)).
+[docs/control-panel.md](docs/control-panel.md#first-run) describes each stage; [docs/release.md](docs/release.md) covers release artifacts and offline packages.
 
 ### Build from source
 
@@ -190,7 +191,7 @@ volume — not needed for self-setup; see [docs/image-deviations.md](docs/image-
   Vulkan → Mesa lavapipe). WindowServer can instead render on the host's GPU through a remote Metal device
   (`crates/gpud`, `beringia-gpud`: Mesa's dozen on D3D12; [ADR 0008](docs/adr/0008-remote-metal-device.md)).
 - **The desktop in a Windows window.** gpud hands the frames to `beringia-relay` in WSLg's system distribution, which
-  writes them into a section Windows maps; `beringia-windows.exe` shows them in an ordinary window and sends the
+  writes them into a section Windows maps; `beringia-ui.exe --window` (`crates/windows`) shows them in native windows and sends the
   keyboard and pointer back, and plays macOS's sound ([crates/windows/README.md](crates/windows/README.md)).
 
 The full story: [docs/architecture.md](docs/architecture.md).

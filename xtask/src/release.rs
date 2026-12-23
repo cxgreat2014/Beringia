@@ -130,9 +130,33 @@ pub fn python_files(opt: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Short kernel tag used in runtime package file names (strips the redundant `-microsoft-standard-WSL2` suffix).
+pub fn short_kernel(kernel: &str) -> &str {
+    kernel.strip_suffix("-microsoft-standard-WSL2").unwrap_or(kernel)
+}
+
+/// Expand a short kernel tag from a runtime package name back to `uname -r` form.
+pub fn expand_kernel(k: &str) -> String {
+    if k.contains('-') {
+        k.to_string()
+    } else {
+        format!("{k}-microsoft-standard-WSL2")
+    }
+}
+
+/// The Windows GUI executable's file name in a release.
+pub fn gui_exe_name(version: &str) -> String {
+    format!("Beringia-{version}-windows-x64.exe")
+}
+
+/// The Windows CLI executable's file name in a release.
+pub fn cli_exe_name(version: &str) -> String {
+    format!("beringia-cli-{version}-windows-x64.exe")
+}
+
 /// The runtime package's file name.
 pub fn package_name(version: &str, kernel: &str) -> String {
-    format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
+    format!("beringia-wsl-runtime-{version}-{}.tar.zst", short_kernel(kernel))
 }
 
 /// A release's version must be the workspace's (crates/app's, the version a running beringia-ui.exe reports): a panel
@@ -146,8 +170,31 @@ pub fn check_version(release: &str, workspace: &str) -> Result<(), String> {
     ))
 }
 
-/// The version and the kernel a runtime package's file name names ([`package_name`]'s inverse).
+/// The version and the full WSL kernel a runtime package's file name names ([`package_name`]'s inverse, plus
+/// backwards-compatible support for v0.1.0's `beringia-runtime-<ver>-wsl<kernel>.tar.zst`).
 pub fn parse_package_name(name: &str) -> Option<(String, String)> {
+    if let Some(rest) = name
+        .strip_prefix("beringia-wsl-runtime-")
+        .and_then(|s| s.strip_suffix(".tar.zst"))
+    {
+        // Split version and kernel at the `-` preceding the first 4-part kernel version (`N.N.N.N...`), or the last `-`
+        // for simple numeric short kernels like `6.18.58.1`.
+        for (idx, _) in rest.match_indices('-') {
+            let ver = &rest[..idx];
+            let k = &rest[idx + 1..];
+            if !ver.is_empty() && !k.is_empty() && k.as_bytes()[0].is_ascii_digit() && k.contains('.') {
+                let first_part = k.split('-').next().unwrap_or("");
+                if first_part.split('.').count() >= 3
+                    && first_part
+                        .split('.')
+                        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Some((ver.to_string(), expand_kernel(k)));
+                }
+            }
+        }
+        return None;
+    }
     let rest = name.strip_prefix("beringia-runtime-")?.strip_suffix(".tar.zst")?;
     let (version, kernel) = rest.split_once("-wsl")?;
     (!version.is_empty() && !kernel.is_empty()).then(|| (version.to_string(), kernel.to_string()))
@@ -264,6 +311,7 @@ pub fn prebuilt(work: &Path, build: &Path, gpud: &Path) -> Vec<(PathBuf, String)
             build.join("target/release/beringia-fsd"),
             "build/target/release/beringia-fsd".into(),
         ),
+        (build.join("fs/beringia-mount"), "build/fs/beringia-mount".into()),
         // mkapfs and apfsck with their sources (tools/disk/build-apfsprogs.sh), for the image builder
         (work.join("deps/apfsprogs"), "work/deps/apfsprogs".into()),
         // the unified log's decoder (tools/debug/build-unifiedlog.sh), which the warm-up judges its boots with, and
@@ -647,6 +695,7 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
             cli.clone(),
             work.join("gpu/dzn/dzn_icd.json"),
             build.join("windows/beringia-ui.exe"),
+            build.join("windows/beringia.exe"),
         ])
         .filter(|p| !p.exists())
         .map(|p| p.display().to_string())
@@ -806,11 +855,13 @@ fn release(repo: &Path, args: &[String]) -> Result<(), String> {
         q(&rootfs),
         q(&out.join(&name))
     ))?;
-    // beringia-ui.exe, as `cargo xtask windows` built it from the same commit (the gate checked the windows artifact)
-    fs::copy(build.join("windows/beringia-ui.exe"), out.join("beringia-ui.exe"))
-        .map_err(|e| format!("beringia-ui.exe: {e}"))?;
+    // Windows GUI & CLI executables, as `cargo xtask windows` built them from the same commit
+    let gui_name = gui_exe_name(&a.version);
+    let cli_name = cli_exe_name(&a.version);
+    fs::copy(build.join("windows/beringia-ui.exe"), out.join(&gui_name)).map_err(|e| format!("{gui_name}: {e}"))?;
+    fs::copy(build.join("windows/beringia.exe"), out.join(&cli_name)).map_err(|e| format!("{cli_name}: {e}"))?;
     let mut sums = String::new();
-    for f in [name.as_str(), "beringia-ui.exe"] {
+    for f in [gui_name.as_str(), cli_name.as_str(), name.as_str()] {
         let p = out.join(f);
         if p.is_file() {
             sums.push_str(&sums_line(&sha256(&p)?, f));

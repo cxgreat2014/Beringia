@@ -74,10 +74,60 @@ pub fn resolve_display_path(
     DisplayPath::Gpu
 }
 
-/// What the snapshot gets: the CPU Metal bundle (when present), the sound card and the console channel's daemon, each
-/// a `beringia image patch` (the experiment appends the mount point to the last command and sets MNT, and BERINGIA_CLI
-/// to itself).
-pub fn image_patch(bundle: &str, sound: &str, chand: &str, agent: &str) -> String {
+/// What the snapshot gets: the CPU Metal bundle (when present), the sound card, the console channel's daemon,
+/// optional Windows SMB share mount, and the displays agent (kept last because `experiment` appends `$MNT` to the
+/// final command).
+/// Detect all Windows `drvfs` mount letters from `/proc/mounts` (matching `crates/fsd/src/drives.rs`).
+pub fn detect_windows_drives_from(mounts: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in mounts.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 4 {
+            continue;
+        }
+        let opts = f[3];
+        let Some(i) = opts.find("path=") else { continue };
+        let p = &opts.as_bytes()[i + 5..];
+        if !opts.contains("aname=drvfs") || p.len() < 2 || p[1] != b':' {
+            continue;
+        }
+        let letter = (p[0] as char).to_ascii_uppercase().to_string();
+        if !out.contains(&letter) {
+            out.push(letter);
+        }
+    }
+    out.sort();
+    out
+}
+
+fn detect_windows_drives() -> Vec<String> {
+    std::fs::read_to_string("/proc/mounts")
+        .map(|s| detect_windows_drives_from(&s))
+        .unwrap_or_default()
+}
+
+fn share_drives_enabled() -> bool {
+    if let Ok(v) = std::env::var("BERINGIA_SHARE_DRIVES") {
+        match v.as_str() {
+            "0" | "false" => return false,
+            "1" | "true" => return true,
+            _ => {}
+        }
+    }
+    beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus())
+        .ok()
+        .and_then(|c| c.get("share.drives").ok().cloned())
+        .is_none_or(|v| matches!(v, beringia_core::config::Value::Bool(true)))
+}
+
+pub fn image_patch_with_fs(
+    bundle: &str,
+    sound: &str,
+    chand: &str,
+    agent: &str,
+    share_conf: Option<&str>,
+    fs_mount: Option<(&str, &[String])>,
+) -> String {
     let mut parts = Vec::new();
     if !bundle.is_empty() {
         parts.push(format!(
@@ -90,8 +140,50 @@ pub fn image_patch(bundle: &str, sound: &str, chand: &str, agent: &str) -> Strin
     parts.push(format!(
         "\"$BERINGIA_CLI\" image patch chan-daemon \"{chand}\" \"$MNT\""
     ));
+    if let Some((prog, drives)) = fs_mount.filter(|(p, d)| !p.is_empty() && !d.is_empty()) {
+        let joined = drives.join(" ");
+        parts.push(format!(
+            "\"$BERINGIA_CLI\" image patch fs-mount --if-account \"{prog}\" {joined} \"$MNT\""
+        ));
+    } else {
+        parts.push("rm -f \"$MNT/Library/LaunchDaemons/org.beringia.fs.plist\"".to_string());
+    }
+    if let Some(conf) = share_conf.filter(|c| !c.is_empty()) {
+        parts.push(format!(
+            "\"$BERINGIA_CLI\" image patch windows-share \"{conf}\" \"$MNT\""
+        ));
+    }
     parts.push(format!("\"$BERINGIA_CLI\" image patch displays-agent \"{agent}\""));
     parts.join(" && ")
+}
+
+#[allow(dead_code)]
+pub fn image_patch_with_share(bundle: &str, sound: &str, chand: &str, agent: &str, share_conf: Option<&str>) -> String {
+    image_patch_with_fs(bundle, sound, chand, agent, share_conf, None)
+}
+
+#[allow(dead_code)]
+pub fn image_patch(bundle: &str, sound: &str, chand: &str, agent: &str) -> String {
+    image_patch_with_fs(bundle, sound, chand, agent, None, None)
+}
+
+/// Convert `share.windows_dir` (e.g. `C:\Users\me\Documents` or `/mnt/c/...`) into a `PATH=NAME` spec accepted by
+/// `tools/net/beringia-share.sh`. Non-ASCII or root folder names fall back to share name `Windows`.
+pub fn share_spec(windows_dir: &str) -> Option<String> {
+    let trimmed = windows_dir.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    let clean = trimmed.trim_end_matches(['\\', '/']);
+    let leaf = clean.rsplit(['\\', '/']).next().unwrap_or("");
+    let ok = !leaf.is_empty()
+        && leaf.len() <= 31
+        && leaf.as_bytes()[0].is_ascii_alphanumeric()
+        && leaf
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    let name = if ok { leaf } else { "Windows" };
+    Some(format!("{trimmed}={name}"))
 }
 
 /// sound.output and sound.input from the caller's configuration (`beringia config`).
@@ -141,13 +233,10 @@ fn display_mode() -> (String, String) {
     )
 }
 
-/// The window's options from the configuration (display.mode, display.menubar): none for macOS's desktop alone;
-/// for the borderless and windows-only modes, the mode, the menu bar and how the window reaches beringia-displays-agent
-/// (this program's `exec` in this distribution, as the tree's owner, whose the console channel's device is).
+/// The window's options from the configuration (display.mode, display.menubar): always passes the agent connection
+/// arguments even in `desktop` mode so the user can live-switch to `borderless` or `windows` without rebooting macOS.
 pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli: &str, instance: u32) -> Vec<String> {
-    if mode.is_empty() || mode == "desktop" {
-        return vec![];
-    }
+    let mode = if mode.is_empty() { "desktop" } else { mode };
     let n = instance.to_string();
     [
         "--mode",
@@ -482,7 +571,78 @@ fn go(
     if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
         exp.args(["--do", "3:\"$BERINGIA_CLI\" net up"]);
     }
-    exp.args(["--image-patch", &image_patch(bundle, sound, chand, agent)]);
+    // Prepare optional Windows folder sharing (`share.windows_dir` -> `BERINGIA_SHARE_WINDOWS_DIR`) when networking is enabled.
+    let share_script = env.root().join("tools/net/beringia-share.sh");
+    let share_conf = if var(env, "BERINGIA_NETWORK_ENABLED") != "0" {
+        if let Some(spec) = share_spec(var(env, "BERINGIA_SHARE_WINDOWS_DIR")) {
+            let ok = share_script.is_file()
+                && Command::new(&share_script)
+                    .arg("prepare")
+                    .env("BERINGIA_INSTANCE", run.bi.to_string())
+                    .env("BERINGIA_SHARES", &spec)
+                    .stdin(Stdio::null())
+                    .stdout(to_file(&log_dir.join("share-prepare.log")))
+                    .stderr(to_file(&log_dir.join("share-prepare.err")))
+                    .status()
+                    .is_ok_and(|s| s.success());
+            if ok {
+                let conf = format!("{}/share/client.conf", var(env, "BERINGIA_STATE"));
+                log(&format!("Windows folder sharing enabled: {spec}"));
+                Some(conf)
+            } else {
+                log(&format!(
+                    "Windows folder sharing skipped (prepare failed for {spec}; see share-prepare.err)"
+                ));
+                None
+            }
+        } else {
+            if share_script.is_file() {
+                let _ = Command::new(&share_script)
+                    .arg("down")
+                    .env("BERINGIA_INSTANCE", run.bi.to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            None
+        }
+    } else {
+        None
+    };
+    // Native BeringiaFS all-drives auto-mount (ADR 0010 & ADR 0020): serves all Windows drvfs mounts as /Volumes/C, /Volumes/D...
+    let fs_script = env.root().join("tools/fs/beringia-fs.sh");
+    let fsmount_bin = format!("{}/fs/beringia-mount", var(env, "BERINGIA_BUILD"));
+    let fsd_bin = var(env, "BERINGIA_FSD");
+    let fs_drives = if share_drives_enabled() {
+        detect_windows_drives()
+    } else {
+        Vec::new()
+    };
+    let use_bfs = !fs_drives.is_empty()
+        && fs_script.is_file()
+        && Path::new(&fsmount_bin).is_file()
+        && Path::new(fsd_bin).is_file();
+    if use_bfs {
+        exp.args(["--do", &format!("3:\"{}\" up", fs_script.display())]);
+        log(&format!(
+            "BeringiaFS auto-mount enabled: /Volumes/{{{}}}",
+            fs_drives.join(",")
+        ));
+    } else if share_drives_enabled() && !fs_drives.is_empty() {
+        log(&format!("BeringiaFS skipped (missing {} or {})", fsmount_bin, fsd_bin));
+    }
+    exp.args([
+        "--image-patch",
+        &image_patch_with_fs(
+            bundle,
+            sound,
+            chand,
+            agent,
+            share_conf.as_deref(),
+            use_bfs.then_some((fsmount_bin.as_str(), fs_drives.as_slice())),
+        ),
+    ]);
     log(&format!(
         "booting the desktop (golden {}); logs in {}",
         var(env, "BERINGIA_GOLDEN"),
@@ -627,6 +787,38 @@ fn go(
                 // the user's own system reached the desktop: macOS's setup is behind it (beringia doctor says so)
                 if disk == Some("file") {
                     crate::run::disk::mark_set_up(var(env, "BERINGIA_WORK"), &run_id);
+                }
+                // On first-ever Setup Assistant boot (`own` mode), TCC.db and the user account did not exist at
+                // pre-boot image-patch time: grant Accessibility for beringia-displays-agent and enable spans-displays
+                // live right now so hot-switching to Hybrid/Coherence works immediately without rebooting.
+                if var(env, "BERINGIA_ACCOUNT_MODE") == "own" {
+                    let script = r#"
+DB="/Library/Application Support/com.apple.TCC/TCC.db"
+CLI="/usr/local/libexec/beringia/beringia-displays-agent"
+if [ -f "$DB" ]; then
+  HAS=$(/usr/bin/sqlite3 "$DB" "SELECT auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client='$CLI' LIMIT 1;" 2>/dev/null || true)
+  if [ "$HAS" != "2" ]; then
+    /usr/bin/sqlite3 "$DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', '$CLI', 1, 2, 4, 1, NULL, 0);" 2>/dev/null || true
+    /usr/bin/killall tccd 2>/dev/null || true
+  fi
+fi
+U=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || true)
+if [ -n "$U" ] && [ "$U" != "root" ] && [ "$U" != "loginwindow" ] && [ -d "/Users/$U" ]; then
+  UID_U=$(/usr/bin/id -u "$U" 2>/dev/null || true)
+  /usr/bin/su - "$U" -c "/usr/bin/defaults write com.apple.spaces spans-displays -bool true" 2>/dev/null || true
+  if [ -n "$UID_U" ]; then
+    /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.displays" 2>/dev/null || true
+  fi
+fi
+"#;
+                    let _ = Command::new("runuser")
+                        .args(["-u", owner, "--"])
+                        .arg(exe())
+                        .args(["-i", &run.bi.to_string(), "exec", "--", "/bin/sh", "-c", script])
+                        .stdin(Stdio::null())
+                        .stdout(to_file(&log_dir.join("live-tcc.log")))
+                        .stderr(Stdio::null())
+                        .spawn();
                 }
                 // the user's disk grew (or is larger than the image): macOS's container takes the space
                 if system_disk {
@@ -870,19 +1062,17 @@ mod tests {
     }
 
     /// Moved from tests/tools/test_desktop_entry.py: nothing of the tests goes into the desktop's run.
-    const TEST_ONLY: [&str; 12] = [
+    const TEST_ONLY: [&str; 10] = [
         "image patch probe-daemon",
         "image patch tcc-grant",
         "image patch remote-login",
         "image patch gui-user",
         "image patch hosted-settings",
-        "image patch windows-share",
-        "image patch fs-mount",
         "redwindow",
         "capture-probe",
         "windowlist",
         "xm2v-read-whole",
-        "org.beringia.",
+        "org.beringia.probe",
     ];
 
     fn code() -> String {
@@ -912,13 +1102,49 @@ mod tests {
 
     #[test]
     fn the_window_takes_the_mode_and_reaches_the_agent_as_the_owner() {
-        assert!(window_options("desktop", "shown", "U", "u", "/b/beringia", 0).is_empty());
-        assert!(window_options("", "shown", "U", "u", "/b/beringia", 0).is_empty());
+        assert_eq!(
+            window_options("desktop", "shown", "U", "u", "/b/beringia", 0).join(" "),
+            "--mode desktop --menubar shown --distro U --agent-user u --agent-cli /b/beringia --agent-instance 0"
+        );
+        assert_eq!(
+            window_options("", "shown", "U", "u", "/b/beringia", 0).join(" "),
+            "--mode desktop --menubar shown --distro U --agent-user u --agent-cli /b/beringia --agent-instance 0"
+        );
         assert_eq!(
             window_options("borderless", "hidden", "Ubuntu-24.04", "u", "/b/beringia", 1).join(" "),
             "--mode borderless --menubar hidden --distro Ubuntu-24.04 --agent-user u --agent-cli /b/beringia \
              --agent-instance 1"
         );
+    }
+
+    #[test]
+    fn detect_windows_drives_parses_drvfs_mounts() {
+        let mounts = r#"
+none /mnt/wsl tmpfs rw 0 0
+C:\ /mnt/c 9p rw,noatime,aname=drvfs;path=C:\;uid=1000 0 0
+D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
+"#;
+        assert_eq!(detect_windows_drives_from(mounts), vec!["C", "D"]);
+    }
+
+    #[test]
+    fn image_patch_with_fs_includes_fs_mount_or_clears_plist() {
+        let drives = vec!["C".to_string(), "D".to_string()];
+        let on = image_patch_with_fs("/b", "/s", "/c", "/a", None, Some(("/m/beringia-mount", &drives)));
+        assert!(on.contains(r#"image patch fs-mount --if-account "/m/beringia-mount" C D "$MNT""#));
+        let off = image_patch_with_fs("/b", "/s", "/c", "/a", None, None);
+        assert!(off.contains(r#"rm -f "$MNT/Library/LaunchDaemons/org.beringia.fs.plist""#));
+    }
+
+    #[test]
+    fn share_spec_sanitizes_folder_names() {
+        assert_eq!(share_spec(""), None);
+        assert_eq!(share_spec("none"), None);
+        assert_eq!(
+            share_spec(r"C:\Users\solar\Documents"),
+            Some(r"C:\Users\solar\Documents=Documents".into())
+        );
+        assert_eq!(share_spec(r"D:\我的文档\"), Some(r"D:\我的文档\=Windows".into()));
     }
 
     /// Under sudo WSL_DISTRO_NAME is gone (env_reset), and a window told no distribution asked the default one for the

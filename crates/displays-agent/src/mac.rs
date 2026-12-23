@@ -175,6 +175,8 @@ pub struct Mac {
     d1: u32,
     vd: *mut AnyObject,
     max: (u32, u32),
+    /// Saved original `com.apple.dock autohide` value when Coherence mode auto-enables Dock auto-hide.
+    dock_saved: Option<bool>,
 }
 
 impl Mac {
@@ -474,6 +476,132 @@ impl Platform for Mac {
             }
         }
     }
+
+    fn release_display(&mut self) {
+        if !self.vd.is_null() {
+            unsafe {
+                objc2::ffi::objc_release(self.vd.cast());
+            }
+            self.vd = std::ptr::null_mut();
+            self.max = (0, 0);
+            let _ = std::fs::remove_file(crate::DISPLAY_FILE);
+        }
+    }
+
+    fn set_dock_autohide(&mut self, enable: bool) {
+        use std::process::Command;
+        let read_autohide = || -> bool {
+            Command::new("/usr/bin/defaults")
+                .args(["read", "com.apple.dock", "autohide"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| {
+                    let s = String::from_utf8_lossy(&o.stdout);
+                    let t = s.trim();
+                    t == "1" || t.eq_ignore_ascii_case("true")
+                })
+                .unwrap_or(false)
+        };
+        let apply = |on: bool| {
+            let val = if on { "true" } else { "false" };
+            let _ = Command::new("/usr/bin/defaults")
+                .args(["write", "com.apple.dock", "autohide", "-bool", val])
+                .status();
+            if on {
+                let _ = Command::new("/usr/bin/defaults")
+                    .args(["write", "com.apple.dock", "autohide-delay", "-float", "0.05"])
+                    .status();
+                let _ = Command::new("/usr/bin/defaults")
+                    .args(["write", "com.apple.dock", "autohide-time-modifier", "-float", "0.25"])
+                    .status();
+            }
+            let _ = Command::new("/usr/bin/killall").arg("Dock").status();
+        };
+        if enable {
+            if self.dock_saved.is_none() {
+                let was = read_autohide();
+                self.dock_saved = Some(was);
+                if !was {
+                    apply(true);
+                }
+            }
+        } else if let Some(was) = self.dock_saved.take() {
+            if !was {
+                apply(false);
+            }
+        }
+    }
+
+    fn dock_bar(&mut self, d1: (i32, i32, u32, u32)) -> Option<RawWin> {
+        let (dx, dy, dw, dh) = (d1.0 as f64, d1.1 as f64, d1.2 as f64, d1.3 as f64);
+        // Find Dock's full-screen layer-20 CGWindow on display 1 to get its locale-independent PID and stable wid.
+        let raws = self.windows();
+        let dock_win = raws.iter().find(|r| {
+            r.layer == 20 && r.alpha > 0.0 && r.x < dx + dw && r.x + r.w > dx && r.y < dy + dh && r.y + r.h > dy
+        })?;
+        unsafe {
+            let app = Owned(AXUIElementCreateApplication(dock_win.pid));
+            let mut children: Ref = std::ptr::null();
+            let k_children = CfStr::new("AXChildren");
+            if AXUIElementCopyAttributeValue(app.0, k_children.0, &mut children) != 0 || children.is_null() {
+                return None;
+            }
+            let children = Owned(children);
+            let k_role = CfStr::new("AXRole");
+            let k_pos = CfStr::new("AXPosition");
+            let k_size = CfStr::new("AXSize");
+            let n = CFArrayGetCount(children.0);
+            for i in 0..n {
+                let el = CFArrayGetValueAtIndex(children.0, i);
+                let mut role_ref: Ref = std::ptr::null();
+                if AXUIElementCopyAttributeValue(el, k_role.0, &mut role_ref) != 0 || role_ref.is_null() {
+                    continue;
+                }
+                let role_owned = Owned(role_ref);
+                if string(role_owned.0) != "AXList" {
+                    continue;
+                }
+                let (mut p, mut s) = (CGPoint::default(), CGSize::default());
+                let (mut pv, mut sv): (Ref, Ref) = (std::ptr::null(), std::ptr::null());
+                let ok_p = AXUIElementCopyAttributeValue(el, k_pos.0, &mut pv) == 0 && !pv.is_null();
+                if ok_p {
+                    AXValueGetValue(pv, AX_POINT, &mut p as *mut CGPoint as *mut c_void);
+                    CFRelease(pv);
+                }
+                let ok_s = AXUIElementCopyAttributeValue(el, k_size.0, &mut sv) == 0 && !sv.is_null();
+                if ok_s {
+                    AXValueGetValue(sv, AX_SIZE, &mut s as *mut CGSize as *mut c_void);
+                    CFRelease(sv);
+                }
+                if !ok_p || !ok_s || s.width < 12.0 || s.height < 12.0 {
+                    continue;
+                }
+                // Include a small margin around the icon list so the macOS Tahoe Dock glass pill bezel isn't clipped.
+                let pad = 8.0;
+                let x0 = (p.x - pad).max(dx);
+                let y0 = (p.y - pad).max(dy);
+                let x1 = (p.x + s.width + pad).min(dx + dw);
+                let y1 = (p.y + s.height + pad).min(dy + dh);
+                if x1 - x0 < 12.0 || y1 - y0 < 12.0 {
+                    return None;
+                }
+                return Some(RawWin {
+                    wid: dock_win.wid,
+                    pid: dock_win.pid,
+                    layer: 20,
+                    x: x0,
+                    y: y0,
+                    w: x1 - x0,
+                    h: y1 - y0,
+                    alpha: 1.0,
+                    owner: dock_win.owner.clone(),
+                    title: "Dock".into(),
+                });
+            }
+        }
+        None
+    }
 }
 
 impl Mac {
@@ -517,10 +645,12 @@ pub fn run() -> ExitCode {
         d1,
         vd: std::ptr::null_mut(),
         max: (0, 0),
+        dock_saved: None,
     });
     server::run(&mut srv, &mut agent, &STOP, Duration::from_millis(100), pump, |l| {
         println!("beringia-displays-agent: {l}")
     });
+    agent.on_idle();
     let _ = std::fs::remove_file(crate::SOCKET);
     let _ = std::fs::remove_file(crate::DISPLAY_FILE);
     println!("beringia-displays-agent: gone");

@@ -974,6 +974,9 @@ enum PatchCommand {
         /// Whose the mounted drives are (default: the image's account)
         #[arg(long)]
         user: Option<String>,
+        /// Skip cleanly when the image has no user account yet (first-boot Setup Assistant)
+        #[arg(long)]
+        if_account: bool,
         /// cargo xtask macos fs-mount's beringia-mount
         program: PathBuf,
         /// The drives, then the mounted volume
@@ -1056,6 +1059,38 @@ enum ManifestCommand {
     },
 }
 
+/// Expand WSL-style `beringia [-i N] -- <cmd> [args...]` into `beringia [-i N] exec -- <cmd> [args...]` (ADR 0020).
+fn expand_exec_shorthand(args: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let mut i = 1; // skip argv[0]
+    while i < args.len() {
+        let s = args[i].to_string_lossy();
+        if s == "--" {
+            if i + 1 < args.len() {
+                let mut out = Vec::with_capacity(args.len() + 1);
+                out.extend_from_slice(&args[..i]);
+                out.push(std::ffi::OsString::from("exec"));
+                out.extend_from_slice(&args[i..]);
+                return out;
+            }
+            return args;
+        }
+        if matches!(s.as_ref(), "-i" | "--instance" | "--chan" | "--wait" | "--idle") {
+            i += 2;
+            continue;
+        }
+        if s.starts_with("--instance=")
+            || s.starts_with("--chan=")
+            || s.starts_with("--wait=")
+            || s.starts_with("--idle=")
+        {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    args
+}
+
 pub fn main() -> ExitCode {
     // `beringia input ARGS`: the arguments are the tool's, read as tools/input/inject.py read them (its -i too, which
     // clap would take for the global one)
@@ -1069,7 +1104,7 @@ pub fn main() -> ExitCode {
             }
         }
     }
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(expand_exec_shorthand(std::env::args_os().collect()));
     #[cfg(unix)]
     let inst_flag = cli.instance;
     #[cfg(unix)]
@@ -1728,13 +1763,23 @@ fn image_patch(command: PatchCommand) -> Result<ExitCode, String> {
             }
         }
         PatchCommand::ProbeDaemon { words } => jobs::probe_daemon(&jobs::Probe::parse(&words)?, patch::ROOT)?.1,
-        PatchCommand::FsMount { user, program, words } => {
+        PatchCommand::FsMount {
+            user,
+            if_account,
+            program,
+            words,
+        } => {
             let (mount, drives) = words.split_last().ok_or("no mount point")?;
-            let user = match user {
-                Some(u) => u,
-                None => patch::folders_user(None, account::find(Path::new(mount))?)?,
-            };
-            jobs::fs_mount(&program, drives, Path::new(mount), &user, patch::ROOT)?
+            let found = account::find(Path::new(mount))?;
+            if if_account && user.is_none() && found.is_none() {
+                "fs-mount: skipped (no account in image yet; will mount after Setup Assistant)".to_string()
+            } else {
+                let user = match user {
+                    Some(u) => u,
+                    None => patch::folders_user(None, found)?,
+                };
+                jobs::fs_mount(&program, drives, Path::new(mount), &user, patch::ROOT)?
+            }
         }
         PatchCommand::WindowsShare {
             user,

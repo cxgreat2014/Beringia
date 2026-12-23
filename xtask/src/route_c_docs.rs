@@ -124,7 +124,14 @@ const NONREPO_PREFIXES: &[&str] = &[
 /// The artifacts each build root receives: `cargo xtask gpud` writes into $BERINGIA_GPUD_OUT, `cargo xtask windows`
 /// into $BERINGIA_BUILD/windows.
 const GPUD_ARTIFACTS: [&str; 2] = ["capture-ring-test", "capture-chain-test"];
-const WINDOWS_ARTIFACTS: [&str; 3] = ["beringia-windows.exe", "poke.exe", "beringia-relay"];
+const WINDOWS_ARTIFACTS: [&str; 6] = [
+    "beringia-ui.exe",
+    "beringia.exe",
+    "beringiad.exe",
+    "beringia-windows.exe",
+    "poke.exe",
+    "beringia-relay",
+];
 
 const FENCE: &str = "```";
 const PATH_TRIM: &[char] = &['.', ',', ';', ':', ')', ']', '}', '"', '\''];

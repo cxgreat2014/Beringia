@@ -30,7 +30,8 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `display.width` | int | `640`–`4096`, multiple of 8 | `1280` | `BERINGIA_FB` (`WxH`) | Boot framebuffer width (`beringia boot:131`, `native/linux/loader/main.c:276` `fb=WIDTHxHEIGHT`) |
 | `display.height` | int | `480`–`4096` | `800` | `BERINGIA_FB` (`WxH`) | Boot framebuffer height (`native/linux/loader/main.c:276`) |
 | `network.enabled` | bool | `true`, `false` | `true` | `BERINGIA_NETWORK_ENABLED` (`1`/`0`) | Controls whether `beringia desktop` brings up `beringia net` |
-| `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Optional Windows folder to share with macOS |
+| `share.drives` | bool | `true`, `false` | `true` | `BERINGIA_SHARE_DRIVES` (`1`/`0`) | Native `BeringiaFS` auto-mount of all Windows drives as `/Volumes/C`, `/Volumes/D`… ([ADR 0010](adr/0010-host-filesystem.md), [ADR 0020](adr/0020-windows-binaries-and-install.md)) |
+| `share.windows_dir` | string | path or `""` | `""` | `BERINGIA_SHARE_WINDOWS_DIR` | Legacy optional SMB single-folder share (CLI only) |
 | `boot.verbose` | bool | `true`, `false` | `false` | `BERINGIA_BOOT_VERBOSE` (`1`/`0`) | When `false`, strips `-v debug=0x8 serial=3 startup_debug=1` in `beringia desktop` |
 | `instance` | int | `0`–`63` | `0` | `BERINGIA_INSTANCE` | Hosted instance index ([ADR 0019](adr/0019-dynamic-multi-instance.md)); only exported when non-zero |
 | `paths.assets` | string | path or `""` | `""` | `BERINGIA_ASSETS` | Directory holding macOS 26.5.1 (25F80) assets and golden image |

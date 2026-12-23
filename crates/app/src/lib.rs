@@ -15,6 +15,7 @@ pub mod manifest;
 pub mod model;
 pub mod prefs_file;
 pub mod preview;
+pub mod program;
 pub mod selfupdate;
 pub mod snapshots;
 pub mod theme;

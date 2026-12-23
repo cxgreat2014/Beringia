@@ -1,20 +1,63 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! 配置 (canvas: Settings): what this Mac uses of the PC and how it looks on Windows, as two columns of grouped
-//! lists. A change is written at once (`beringia config set`); those a running macOS reads at its start are counted in
-//! the head's chip until the next start.
+//! 设置 (unified Configuration + App Preferences, Scheme C macOS System Settings master-detail):
+//! left category rail with Apple-colored rounded icon badges, right pane with category header card
+//! and clean grouped rows. Changes are written at once (`beringia config set`); those a running
+//! macOS reads at its start are counted in the head's chip until the next start.
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use super::form::{self, Row};
-use super::kit::{self, Weight};
-use crate::app::App;
-use crate::i18n::{t, window_modes};
+use super::icons::{self, Icon};
+use super::kit::{self, rich, Weight};
+use crate::app::{App, SettingsCat};
+use crate::i18n::{t, window_mode_descs, window_modes, Lang, Strings};
 use crate::model::machine::Power;
-use crate::model::Action;
-use crate::model::WindowMode;
+use crate::model::settings::Config;
+use crate::model::{Action, WindowMode};
 use crate::theme::Palette;
 
 /// Resolutions offered (the current one is added when it is not among them).
 const RESOLUTIONS: [(u32, u32); 5] = [(1280, 800), (1440, 900), (1920, 1080), (2560, 1440), (2880, 1800)];
+
+fn cat_meta(cat: SettingsCat, s: &Strings) -> (&'static str, &'static str, Icon, Color32) {
+    match cat {
+        SettingsCat::General => (
+            s.cat_general,
+            s.cat_general_sub,
+            Icon::Gear,
+            Color32::from_rgb(0x8E, 0x8E, 0x93),
+        ),
+        SettingsCat::Hardware => (
+            s.cat_hardware,
+            s.cat_hardware_sub,
+            Icon::Cpu,
+            Color32::from_rgb(0x00, 0x71, 0xE3),
+        ),
+        SettingsCat::Display => (
+            s.cat_display,
+            s.cat_display_sub,
+            Icon::Display,
+            Color32::from_rgb(0xAF, 0x52, 0xDE),
+        ),
+        SettingsCat::Share => (
+            s.cat_share,
+            s.cat_share_sub,
+            Icon::Folder,
+            Color32::from_rgb(0x00, 0x7A, 0xFF),
+        ),
+        SettingsCat::Sound => (
+            s.cat_sound,
+            s.cat_sound_sub,
+            Icon::Sound,
+            Color32::from_rgb(0xFF, 0x2D, 0x55),
+        ),
+        SettingsCat::Input => (
+            s.cat_input,
+            s.cat_input_sub,
+            Icon::Keyboard,
+            Color32::from_rgb(0x34, 0xC7, 0x59),
+        ),
+    }
+}
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
@@ -24,163 +67,348 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             form::warn_chip(ui, p, head, &s.pending_chip.replace("{}", &pending.to_string()));
         }
     });
-    // edits are made on a copy; what changed goes to beringia when the frame's rows are done
-    let Some(before) = app.model.config.clone() else {
-        form::list(ui, p, |l| l.row(s.unknown, None, |_| {}));
-        return;
-    };
+
+    // When only installing (before macOS config exists), keep General selected so language/theme remain accessible.
+    let installing = app.installing();
+    if installing {
+        app.state.settings_cat = SettingsCat::General;
+    }
+
+    let before = app.model.config.clone();
     let mut copy = before.clone();
-    let c = &mut copy;
     let outputs = app.model.audio_outputs.clone();
     let inputs = app.model.audio_inputs.clone();
-    let mut cols = form::columns(ui, 0.5);
-    cols.left(ui, |ui| {
-        form::section(ui, p, s.cpu_mem, Some(s.next_boot), |l| {
-            let host_cpus = s.host_cpus.replace("{}", &c.host_cpus.to_string());
-            l.row(s.processor, Some(&host_cpus), |r: &mut Row| {
-                // the hosted CPUs are Linux CPUs 1..: Linux keeps CPU 0 (docs/adr/0009)
-                let max = c.host_cpus.saturating_sub(1).max(1);
-                let shown = format!("{} {}", c.cpus, s.cores);
-                match r.stepper(&shown, (s.increase, c.cpus < max), (s.decrease, c.cpus > 1)) {
-                    1 => c.cpus += 1,
-                    -1 => c.cpus -= 1,
-                    _ => {}
-                }
-            });
-            let host_mem = s.host_mem.replace("{}", &c.host_memory_gb.to_string());
-            l.row(s.memory, Some(&host_mem), |r: &mut Row| {
-                // 4 GB up to the host's less 16 (WSL's VM is 8 GB larger, for Linux; Windows keeps 8), a GB a step;
-                // beyond what is reserved now (`beringia config limits`) the reservation sheet asks first
-                let max = c
-                    .host_memory_gb
-                    .saturating_sub(16)
-                    .max(c.carve_gb)
-                    .max(c.memory_gb)
-                    .max(5);
-                let span = (max - 4) as f32;
-                let mut v = (c.memory_gb.clamp(4, max) - 4) as f32 / span;
-                if r.slider(s.memory, &mut v, max - 4 + 1, &format!("{} GB", c.memory_gb)) {
-                    c.memory_gb = 4 + (v * span).round() as u32;
-                }
-            });
-        });
-        form::section(ui, p, s.display, None, |l| {
-            l.row(s.resolution, None, |r: &mut Row| {
-                let mut res: Vec<(u32, u32)> = RESOLUTIONS.to_vec();
-                if !res.contains(&(c.width, c.height)) {
-                    res.push((c.width, c.height));
-                }
-                let names: Vec<String> = res.iter().map(|(w, h)| format!("{w} × {h}")).collect();
-                let sel = res.iter().position(|x| *x == (c.width, c.height)).unwrap_or(0);
-                if let Some(i) = r.popup(s.resolution, &names, sel) {
-                    (c.width, c.height) = res[i];
-                }
-            });
-            l.row(s.scale, None, |r: &mut Row| {
-                let items = [s.scale_default, s.scale_larger, s.scale_space];
-                let keys = ["default", "larger", "space"];
-                let sel = keys.iter().position(|k| *k == c.scale).unwrap_or(0);
-                if let Some(i) = r.segmented(s.scale, &items, sel) {
-                    c.scale = keys[i].into();
-                }
-            });
-            l.row(s.refresh, None, |r: &mut Row| {
-                let opts: Vec<String> = c.refresh_options.iter().map(|r| format!("{r} Hz")).collect();
-                let refs: Vec<&str> = opts.iter().map(String::as_str).collect();
-                let sel = c.refresh_options.iter().position(|r| *r == c.refresh).unwrap_or(0);
-                if let Some(i) = r.segmented(s.refresh, &refs, sel) {
-                    c.refresh = c.refresh_options[i];
-                }
-            });
-            l.row(s.window_mode, None, |r: &mut Row| {
-                let keys = WindowMode::ALL.map(|m| m.key());
-                let sel = keys.iter().position(|k| *k == c.mode).unwrap_or(0);
-                if let Some(i) = r.segmented(s.window_mode, &window_modes(s), sel) {
-                    c.mode = keys[i].into();
-                }
-            });
-        });
+
+    let total_w = ui.available_width();
+    let rail_w = 192.0_f32.min(total_w * 0.28);
+    let gap = 16.0;
+    let detail_w = (total_w - rail_w - gap).max(280.0);
+    let top = ui.cursor().min;
+
+    let rail_rect = Rect::from_min_size(top, Vec2::new(rail_w, 600.0));
+    let detail_rect = Rect::from_min_size(Pos2::new(top.x + rail_w + gap, top.y), Vec2::new(detail_w, 2_000.0));
+
+    // Left category rail (macOS System Settings master list)
+    let rail_bottom = kit::place(ui, rail_rect, |ui| {
+        let card_top = ui.cursor().min;
+        let bg = kit::slot(ui);
+        let pad = 8.0;
+        let row_h = 36.0;
+        let row_gap = 4.0;
+        let cats: &[SettingsCat] = if installing {
+            &[SettingsCat::General]
+        } else {
+            &SettingsCat::ALL
+        };
+        let mut y = card_top.y + pad;
+        for &cat in cats {
+            let (title, _, icon, color) = cat_meta(cat, s);
+            let r = Rect::from_min_size(Pos2::new(card_top.x + pad, y), Vec2::new(rail_w - 2.0 * pad, row_h));
+            let selected = app.state.settings_cat == cat;
+            let resp = ui.interact(r, ui.scope_id().with(("settings-cat", title)), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, title));
+            if selected {
+                ui.painter().rect_filled(r, CornerRadius::same(10), p.accent);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(r, CornerRadius::same(10), p.fill);
+            }
+            let badge_rect = Rect::from_min_size(Pos2::new(r.left() + 8.0, r.center().y - 12.0), Vec2::splat(24.0));
+            let badge_bg = if selected { Color32::from_white_alpha(58) } else { color };
+            icons::badge(ui, badge_rect, icon, badge_bg, 6.0);
+            let text_color = if selected { Color32::WHITE } else { p.text };
+            let text_w = if selected { Weight::Semibold } else { Weight::Regular };
+            let label = rich(title, 12.5, text_w, text_color);
+            let lh = kit::measure(ui, label.clone()).y;
+            kit::label_clipped(
+                ui,
+                Pos2::new(badge_rect.right() + 9.0, r.center().y - lh / 2.0),
+                (r.right() - 8.0 - (badge_rect.right() + 9.0)).max(20.0),
+                label,
+            );
+            if resp.clicked() {
+                app.state.settings_cat = cat;
+            }
+            y += row_h + row_gap;
+        }
+        let card_rect = Rect::from_min_max(card_top, Pos2::new(card_top.x + rail_w, y - row_gap + pad));
+        kit::fill_slot(ui, bg, card_rect, 16.0, p.card, Some(kit::shadow(2, 14, p.card_shadow)));
+        ui.painter().rect_stroke(
+            card_rect,
+            CornerRadius::same(16),
+            Stroke::new(0.5, p.separator),
+            egui::StrokeKind::Inside,
+        );
+        ui.allocate_rect(card_rect, Sense::hover());
+        card_rect.bottom()
     });
-    cols.right(ui, |ui| {
-        form::section(ui, p, s.sound, None, |l| {
-            l.row(s.output, None, |r: &mut Row| {
-                // Windows' default, then its active devices (and the chosen one when it is not plugged in)
-                let mut out = vec![s.windows_default.to_string()];
-                out.extend(outputs.iter().cloned());
-                if let Some(d) = c.audio_out.as_ref().filter(|d| !out.contains(d)) {
-                    out.push(d.clone());
+
+    // Right detail pane (Category Header Card + focused grouped list)
+    let active = app.state.settings_cat;
+    let detail_bottom = kit::place(ui, detail_rect, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 14.0);
+        let (title, sub, icon, color) = cat_meta(active, s);
+        category_header(ui, p, title, sub, icon, color);
+
+        match active {
+            SettingsCat::General => {
+                let st = &mut app.state;
+                form::list(ui, p, |l| {
+                    l.row(s.language, None, |r: &mut Row| {
+                        let sel = if st.lang == Lang::Zh { 0 } else { 1 };
+                        if let Some(i) = r.segmented(s.language, &["简体中文", "English"], sel) {
+                            st.lang = if i == 0 { Lang::Zh } else { Lang::En };
+                        }
+                    });
+                    l.row(s.appearance, None, |r: &mut Row| {
+                        let sel = match st.theme_pin {
+                            None => 0,
+                            Some(true) => 1,
+                            Some(false) => 2,
+                        };
+                        if let Some(i) = r.segmented(s.appearance, &[s.follow_windows, s.light, s.dark], sel) {
+                            st.theme_pin = [None, Some(true), Some(false)][i];
+                        }
+                    });
+                    l.row(s.status_pill, Some(s.status_pill_hint), |r: &mut Row| {
+                        r.switch(s.status_pill, &mut st.pill);
+                    });
+                    l.row(s.dev_mode, Some(s.dev_mode_hint), |r: &mut Row| {
+                        r.switch(s.dev_mode, &mut st.dev_mode);
+                    });
+                });
+            }
+            other => {
+                let Some(c) = copy.as_mut() else {
+                    form::list(ui, p, |l| l.row(s.unknown, None, |_| {}));
+                    return ui.cursor().min.y;
+                };
+                match other {
+                    SettingsCat::Hardware => hardware_rows(ui, p, s, c),
+                    SettingsCat::Display => display_rows(ui, p, s, c),
+                    SettingsCat::Share => share_rows(ui, p, s, c),
+                    SettingsCat::Sound => sound_rows(ui, p, s, c, &outputs, &inputs),
+                    SettingsCat::Input => input_rows(ui, p, s, c),
+                    SettingsCat::General => {}
                 }
-                let sel = c
-                    .audio_out
-                    .as_ref()
-                    .and_then(|d| out.iter().position(|x| x == d))
-                    .unwrap_or(0);
-                if let Some(i) = r.popup(s.output, &out, sel) {
-                    c.audio_out = (i > 0).then(|| out[i].clone());
-                }
-            });
-            l.row(s.input, None, |r: &mut Row| {
-                // Windows' default, then its active capture devices (and the chosen one when unplugged)
-                let mut inp = vec![s.windows_default.to_string()];
-                inp.extend(inputs.iter().cloned());
-                if let Some(d) = c.audio_in.as_ref().filter(|d| !inp.contains(d)) {
-                    inp.push(d.clone());
-                }
-                let sel = c
-                    .audio_in
-                    .as_ref()
-                    .and_then(|d| inp.iter().position(|x| x == d))
-                    .unwrap_or(0);
-                if let Some(i) = r.popup(s.input, &inp, sel) {
-                    c.audio_in = (i > 0).then(|| inp[i].clone());
-                }
-            });
-            l.row(s.microphone, Some(s.mic_on_demand), |r: &mut Row| {
-                r.switch(s.microphone, &mut c.mic_on_demand);
-            });
-        });
-        form::section(ui, p, s.kbd_mouse, None, |l| {
-            l.row(s.win_as_cmd, None, |r: &mut Row| {
-                r.switch(s.win_as_cmd, &mut c.win_as_cmd);
-            });
-            l.row(s.natural_scroll, None, |r: &mut Row| {
-                r.switch(s.natural_scroll, &mut c.natural_scroll);
-            });
-            l.row(s.scroll_speed, None, |r: &mut Row| {
-                let keys = ["slow", "medium", "fast"];
-                let names = [s.speed_slow, s.speed_medium, s.speed_fast];
-                let sel = keys.iter().position(|k| *k == c.scroll_speed).unwrap_or(1);
-                let mut v = sel as f32 / 2.0;
-                if r.slider(s.scroll_speed, &mut v, 3, names[sel]) {
-                    c.scroll_speed = keys[(v * 2.0).round() as usize].into();
-                }
-            });
-        });
-        form::section(ui, p, s.startup, None, |l| {
-            l.row(s.autostart, None, |r: &mut Row| {
-                r.switch(s.autostart, &mut c.autostart);
-            });
-            l.row(s.on_close, None, |r: &mut Row| {
-                let opts = vec![s.on_close_sleep.to_string(), s.on_close_keep.to_string()];
-                if let Some(i) = r.popup(s.on_close, &opts, if c.on_close_sleep { 0 } else { 1 }) {
-                    c.on_close_sleep = i == 0;
-                }
-            });
-        });
+            }
+        }
+        ui.cursor().min.y
     });
-    cols.end(ui);
-    // other than is reserved: the sheet asks, and the slider stays until then (less too: reserved memory is lost to
-    // Linux and Windows whether macOS uses it or not, so only a smaller reservation gives it back)
-    if copy.carve_gb > 0 && copy.memory_gb != copy.carve_gb && copy.memory_gb != before.memory_gb {
-        app.state.reserve = Some((copy.memory_gb, current_wslconfig()));
-        copy.memory_gb = before.memory_gb;
-    }
-    if copy != before {
-        app.configure(copy);
+
+    let bottom = rail_bottom.max(detail_bottom);
+    ui.allocate_rect(
+        Rect::from_min_max(top, Pos2::new(top.x + total_w, bottom)),
+        Sense::hover(),
+    );
+
+    if let (Some(before), Some(mut copy)) = (before, copy) {
+        // other than is reserved: the sheet asks, and the slider stays until then
+        if copy.carve_gb > 0 && copy.memory_gb != copy.carve_gb && copy.memory_gb != before.memory_gb {
+            app.state.reserve = Some((copy.memory_gb, current_wslconfig()));
+            copy.memory_gb = before.memory_gb;
+        }
+        if copy != before {
+            app.configure(copy);
+        }
     }
     if app.state.reserve.is_some() {
         reserve_sheet(ui, app, p);
     }
+}
+
+/// Apple-style category header card at the top of the right detail pane.
+fn category_header(ui: &mut Ui, p: &Palette, title: &str, sub: &str, icon: Icon, bg_color: Color32) {
+    let w = ui.available_width();
+    let top = ui.cursor().min;
+    let pad = 16.0;
+    let icon_sz = 42.0;
+    let tx = top.x + pad + icon_sz + 14.0;
+    let tw = (w - (tx - top.x) - pad).max(80.0);
+    let tg = kit::galley(ui, rich(title, 15.0, Weight::Semibold, p.text), Some(tw));
+    let sg = kit::galley(ui, rich(sub, 12.0, Weight::Regular, p.text2), Some(tw));
+    let th = tg.size().y + 3.0 + sg.size().y;
+    let h = (th.max(icon_sz) + 2.0 * pad).max(74.0);
+    let card = Rect::from_min_size(top, Vec2::new(w, h));
+    kit::surface(
+        ui,
+        card,
+        16.0,
+        p.card,
+        Some(kit::shadow(2, 14, p.card_shadow)),
+        Some(p.separator),
+    );
+    let badge_rect = Rect::from_min_size(
+        Pos2::new(top.x + pad, card.center().y - icon_sz / 2.0),
+        Vec2::splat(icon_sz),
+    );
+    icons::badge(ui, badge_rect, icon, bg_color, 11.0);
+    let ty = card.center().y - th / 2.0;
+    let t = kit::label_wrapped(ui, Pos2::new(tx, ty), tw, rich(title, 15.0, Weight::Semibold, p.text));
+    kit::label_wrapped(
+        ui,
+        Pos2::new(tx, t.bottom() + 3.0),
+        tw,
+        rich(sub, 12.0, Weight::Regular, p.text2),
+    );
+    ui.allocate_rect(card, Sense::hover());
+}
+
+fn hardware_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+    form::list(ui, p, |l| {
+        let host_cpus = s.host_cpus.replace("{}", &c.host_cpus.to_string());
+        l.row(s.processor, Some(&host_cpus), |r: &mut Row| {
+            let max = c.host_cpus.saturating_sub(1).max(1);
+            let shown = format!("{} {}", c.cpus, s.cores);
+            match r.stepper(&shown, (s.increase, c.cpus < max), (s.decrease, c.cpus > 1)) {
+                1 => c.cpus += 1,
+                -1 => c.cpus -= 1,
+                _ => {}
+            }
+        });
+        let host_mem = s.host_mem.replace("{}", &c.host_memory_gb.to_string());
+        l.row(s.memory, Some(&host_mem), |r: &mut Row| {
+            let max = c
+                .host_memory_gb
+                .saturating_sub(16)
+                .max(c.carve_gb)
+                .max(c.memory_gb)
+                .max(5);
+            let span = (max - 4) as f32;
+            let mut v = (c.memory_gb.clamp(4, max) - 4) as f32 / span;
+            if r.slider(s.memory, &mut v, max - 4 + 1, &format!("{} GB", c.memory_gb)) {
+                c.memory_gb = 4 + (v * span).round() as u32;
+            }
+        });
+    });
+    let top = ui.cursor().min + Vec2::new(8.0, 0.0);
+    let r = kit::label_wrapped(
+        ui,
+        top,
+        ui.available_width() - 16.0,
+        rich(s.next_boot, 11.5, Weight::Regular, p.text2),
+    );
+    ui.allocate_rect(
+        Rect::from_min_max(
+            ui.cursor().min,
+            Pos2::new(ui.cursor().min.x + ui.available_width(), r.bottom()),
+        ),
+        Sense::hover(),
+    );
+}
+
+fn display_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+    form::list(ui, p, |l| {
+        l.row(s.resolution, None, |r: &mut Row| {
+            let mut res: Vec<(u32, u32)> = RESOLUTIONS.to_vec();
+            if !res.contains(&(c.width, c.height)) {
+                res.push((c.width, c.height));
+            }
+            let names: Vec<String> = res.iter().map(|(w, h)| format!("{w} × {h}")).collect();
+            let sel = res.iter().position(|x| *x == (c.width, c.height)).unwrap_or(0);
+            if let Some(i) = r.popup(s.resolution, &names, sel) {
+                (c.width, c.height) = res[i];
+            }
+        });
+        l.row(s.scale, None, |r: &mut Row| {
+            let items = [s.scale_default, s.scale_larger, s.scale_space];
+            let keys = ["default", "larger", "space"];
+            let sel = keys.iter().position(|k| *k == c.scale).unwrap_or(0);
+            if let Some(i) = r.segmented(s.scale, &items, sel) {
+                c.scale = keys[i].into();
+            }
+        });
+        l.row(s.refresh, None, |r: &mut Row| {
+            let opts: Vec<String> = c.refresh_options.iter().map(|r| format!("{r} Hz")).collect();
+            let refs: Vec<&str> = opts.iter().map(String::as_str).collect();
+            let sel = c.refresh_options.iter().position(|r| *r == c.refresh).unwrap_or(0);
+            if let Some(i) = r.segmented(s.refresh, &refs, sel) {
+                c.refresh = c.refresh_options[i];
+            }
+        });
+        let keys = WindowMode::ALL.map(|m| m.key());
+        let sel = keys.iter().position(|k| *k == c.mode).unwrap_or(0);
+        let mode_desc = window_mode_descs(s)[sel];
+        l.row(s.window_mode, Some(mode_desc), |r: &mut Row| {
+            if let Some(i) = r.segmented(s.window_mode, &window_modes(s), sel) {
+                c.mode = keys[i].into();
+            }
+        });
+    });
+}
+
+fn share_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+    form::list(ui, p, |l| {
+        l.row(s.share_enable, Some(s.share_hint), |r: &mut Row| {
+            r.switch(s.share_enable, &mut c.share_drives);
+        });
+    });
+}
+
+fn sound_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config, outputs: &[String], inputs: &[String]) {
+    form::list(ui, p, |l| {
+        l.row(s.output, None, |r: &mut Row| {
+            let mut out = vec![s.windows_default.to_string()];
+            out.extend(outputs.iter().cloned());
+            if let Some(d) = c.audio_out.as_ref().filter(|d| !out.contains(d)) {
+                out.push(d.clone());
+            }
+            let sel = c
+                .audio_out
+                .as_ref()
+                .and_then(|d| out.iter().position(|x| x == d))
+                .unwrap_or(0);
+            if let Some(i) = r.popup(s.output, &out, sel) {
+                c.audio_out = (i > 0).then(|| out[i].clone());
+            }
+        });
+        l.row(s.input, None, |r: &mut Row| {
+            let mut inp = vec![s.windows_default.to_string()];
+            inp.extend(inputs.iter().cloned());
+            if let Some(d) = c.audio_in.as_ref().filter(|d| !inp.contains(d)) {
+                inp.push(d.clone());
+            }
+            let sel = c
+                .audio_in
+                .as_ref()
+                .and_then(|d| inp.iter().position(|x| x == d))
+                .unwrap_or(0);
+            if let Some(i) = r.popup(s.input, &inp, sel) {
+                c.audio_in = (i > 0).then(|| inp[i].clone());
+            }
+        });
+        l.row(s.microphone, Some(s.mic_on_demand), |r: &mut Row| {
+            r.switch(s.microphone, &mut c.mic_on_demand);
+        });
+    });
+}
+
+fn input_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
+    form::list(ui, p, |l| {
+        l.row(s.win_as_cmd, None, |r: &mut Row| {
+            r.switch(s.win_as_cmd, &mut c.win_as_cmd);
+        });
+        l.row(s.natural_scroll, None, |r: &mut Row| {
+            r.switch(s.natural_scroll, &mut c.natural_scroll);
+        });
+        l.row(s.scroll_speed, None, |r: &mut Row| {
+            let keys = ["slow", "medium", "fast"];
+            let names = [s.speed_slow, s.speed_medium, s.speed_fast];
+            let sel = keys.iter().position(|k| *k == c.scroll_speed).unwrap_or(1);
+            let mut v = sel as f32 / 2.0;
+            if r.slider(s.scroll_speed, &mut v, 3, names[sel]) {
+                c.scroll_speed = keys[(v * 2.0).round() as usize].into();
+            }
+        });
+        l.row(s.autostart, None, |r: &mut Row| {
+            r.switch(s.autostart, &mut c.autostart);
+        });
+        l.row(s.on_close, None, |r: &mut Row| {
+            let opts = vec![s.on_close_sleep.to_string(), s.on_close_keep.to_string()];
+            if let Some(i) = r.popup(s.on_close, &opts, if c.on_close_sleep { 0 } else { 1 }) {
+                c.on_close_sleep = i == 0;
+            }
+        });
+    });
 }
 
 /// The user's .wslconfig now ("" where there is none, or off Windows).

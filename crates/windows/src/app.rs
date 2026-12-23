@@ -41,8 +41,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SW_HIDE,
+    GetCursorPos, GetForegroundWindow, GetSystemMetrics, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOW,
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
@@ -82,7 +82,7 @@ enum Mode {
     Windows,
 }
 
-fn options() -> Result<Options, String> {
+fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut o = Options {
         instance: 0,
         vm: None,
@@ -105,11 +105,12 @@ fn options() -> Result<Options, String> {
         distro: String::new(),
         agent_tcp: None,
     };
-    let mut it = std::env::args().skip(1);
+    let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().ok_or(format!("{a} needs a value"));
         let num = |v: String| v.parse::<u64>().map_err(|_| format!("{v}: not a number"));
         match a.as_str() {
+            "--window" => {}
             "--instance" => o.instance = num(val()?)? as u32,
             "--vm" => o.vm = Some(val()?),
             "--view-only" => o.view_only = true,
@@ -309,6 +310,9 @@ struct Side {
     agent: Vec<String>,
     agent_tcp: Option<String>,
     link: Option<Link>,
+    /// true only after the live displays agent has answered on `link`; until then (e.g. macOS Login Screen or Setup
+    /// Assistant) desktop pointer events fall through to the kernel HID mouse instead of being dropped.
+    agent_ready: bool,
     next_link: Instant,
     geom: Option<Geometry>,
     /// the layout last sent (geom is it with display 2 where macOS placed it)
@@ -319,6 +323,12 @@ struct Side {
     /// windows-only: display 1's menus (the agent's windows1) and their Windows windows
     wins1: Vec<Win>,
     pieces1: Pieces,
+    /// windows-only: auto-hiding Dock bar placed centered above the Windows taskbar (`(wid, dst, (d1_x, d1_y, d1_w, d1_h))`)
+    #[allow(clippy::type_complexity)]
+    dock_piece: Option<(u32, Rect, (f64, f64, f64, f64))>,
+    /// whether the cursor recently triggered the bottom work-area edge to reveal macOS's auto-hidden Dock
+    dock_edge: bool,
+    dock_poll: Instant,
     /// the figures' last line: when, and display 2's frames then
     stat: (Instant, u64, u64),
     /// BERINGIA_PAIR_LOG: every list and every frame of display 2 with its time, for measuring how they pair
@@ -432,6 +442,49 @@ impl Side {
         self.mode != Mode::Desktop
     }
 
+    /// True only when Borderless/Windows mode is active AND the guest displays agent is actually alive and answering.
+    fn agent_ready(&self) -> bool {
+        self.on() && self.agent_ready && self.geom.is_some() && self.link.as_ref().is_some_and(|l| l.alive())
+    }
+
+    /// Hot-switch between Desktop / Borderless / Windows without restarting macOS.
+    fn set_mode(&mut self, mode: Mode, desktop: &mut Desktop) {
+        if self.mode == mode {
+            return;
+        }
+        println!("beringia-windows: live mode switch {:?} -> {:?}", self.mode, mode);
+        self.mode = mode;
+        self.agent_ready = false;
+        self.asked = None;
+        self.geom = None;
+        match mode {
+            Mode::Desktop => {
+                // Dropping the link ends beringia-displays-agent; macOS destroys virtual display 2 and returns
+                // every window back onto display 1 automatically.
+                self.link = None;
+                self.gone();
+                // SAFETY: show the desktop window if hidden (coming from Windows mode)
+                let _ = unsafe { ShowWindow(desktop.hwnd, SW_SHOW) };
+                desktop.invalidate();
+            }
+            Mode::Borderless => {
+                self.wins1.clear();
+                self.pieces1.clear();
+                self.dock_piece = None;
+                self.dock_edge = false;
+                // SAFETY: ensure the desktop window is visible
+                let _ = unsafe { ShowWindow(desktop.hwnd, SW_SHOW) };
+                desktop.invalidate();
+                self.next_link = Instant::now();
+            }
+            Mode::Windows => {
+                // SAFETY: hide the desktop window; display 1 menus stay via pieces1
+                let _ = unsafe { ShowWindow(desktop.hwnd, SW_HIDE) };
+                self.next_link = Instant::now();
+            }
+        }
+    }
+
     /// The agent's link, started again two seconds after it ended.
     fn connect(&mut self) {
         if !self.on() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
@@ -449,6 +502,7 @@ impl Side {
             Ok(l) => {
                 println!("beringia-windows: displays agent: linked");
                 self.link = Some(l);
+                self.agent_ready = false;
                 self.geom = None;
                 self.asked = None;
             }
@@ -458,10 +512,13 @@ impl Side {
     }
 
     fn gone(&mut self) {
+        self.agent_ready = false;
         self.wins.clear();
         self.pieces.clear();
         self.wins1.clear();
         self.pieces1.clear();
+        self.dock_piece = None;
+        self.dock_edge = false;
         // or the next frame of display 2 brings the windows back from a list of before
         self.pairing.gone();
         self.pointer = Pointer::default();
@@ -546,6 +603,9 @@ impl Side {
     fn take(&mut self) {
         let Some(l) = self.link.as_ref() else { return };
         for m in l.take() {
+            if !matches!(m, Msg::Gone) {
+                self.agent_ready = true;
+            }
             match m {
                 Msg::Clock { hz } => {
                     println!("beringia-windows: the time-stamp counter runs at {hz} a second");
@@ -610,6 +670,17 @@ impl Side {
         } else if let Some(w) = self.pieces.by_hwnd(hwnd) {
             Over::Piece(w)
         } else if let Some(w) = self.pieces1.by_hwnd(hwnd) {
+            // Coherence mode Dock bar is anchored centered above the Windows taskbar; map client points linearly
+            // into its display 1 bounds so every icon hover/click hits accurately at any monitor resolution.
+            if let Some((dwid, dst, (dx, dy, dw, dh))) = self.dock_piece {
+                if dwid == w && dst.w > 0 && dst.h > 0 {
+                    let mx = g.arr.d1_x as f64 + dx + (x as f64 / dst.w as f64) * dw;
+                    let my = g.arr.d1_y as f64 + dy + (y as f64 / dst.h as f64) * dh;
+                    self.dock_edge = true;
+                    self.send(&Msg::Pointer { x: mx, y: my, buttons });
+                    return;
+                }
+            }
             Over::Piece1(w)
         } else {
             Over::Nothing
@@ -682,13 +753,67 @@ impl Side {
         self.pieces.show(gpu, view, s, &list)
     }
 
-    /// The windows-only mode's display 1 frame cut into its menus: true when presented (the caller ACKs it; with no
-    /// menus nothing is drawn and the frame is taken all the same).
+    /// Coherence (Windows) mode: watch the bottom edge of the primary work area (just above the Windows taskbar)
+    /// to summon and auto-hide macOS's Dock just like Windows' own auto-hidden taskbar.
+    fn poll_dock_edge(&mut self, view_only: bool) {
+        if self.mode != Mode::Windows || view_only || self.link.is_none() {
+            self.dock_edge = false;
+            return;
+        }
+        if self.dock_poll.elapsed() < Duration::from_millis(25) {
+            return;
+        }
+        self.dock_poll = Instant::now();
+        let Some(g) = self.geom else { return };
+        let mut pt = POINT::default();
+        // SAFETY: read global Windows cursor position
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return;
+        }
+        let (work, _) = primary();
+        let bottom = work.y + work.h as i32;
+        let in_edge = pt.x >= work.x && pt.x < work.x + work.w as i32 && pt.y >= bottom - 6 && pt.y <= bottom + 2;
+        let in_dock = self.dock_piece.is_some_and(|(_, r, _)| {
+            pt.x >= r.x - 8 && pt.x < r.x + r.w as i32 + 8 && pt.y >= r.y - 8 && pt.y <= r.y + r.h as i32 + 8
+        });
+        if in_edge {
+            let ratio = ((pt.x - work.x) as f64 / work.w.max(1) as f64).clamp(0.0, 1.0);
+            self.send(&Msg::Pointer {
+                x: g.arr.d1_x as f64 + ratio * g.inputs.d1_w as f64,
+                y: g.arr.d1_y as f64 + g.inputs.d1_h as f64 - 1.0,
+                buttons: 0,
+            });
+            self.dock_edge = true;
+        } else if self.dock_edge && !in_dock {
+            // Move virtual pointer away from display 1's bottom edge so macOS smoothly slides the Dock back down.
+            self.send(&Msg::Pointer {
+                x: g.arr.d1_x as f64 + g.inputs.d1_w as f64 * 0.5,
+                y: g.arr.d1_y as f64 + g.inputs.d1_h as f64 * 0.5,
+                buttons: 0,
+            });
+            self.dock_edge = false;
+        }
+    }
+
+    /// The windows-only mode's display 1 frame cut into its menus (and auto-hiding Dock bar): true when presented
+    /// (the caller ACKs it; with no menus nothing is drawn and the frame is taken all the same).
     fn show1(&mut self, gpu: &Gpu, view: &vail::View, s: &vail::Snapshot) -> Result<bool, String> {
         let Some(g) = self.geom else {
             return Ok(true);
         };
-        let list = pieces1(&g, &self.wins1, (s.width, s.height), self.menubar);
+        let mut list = pieces1(&g, &self.wins1, (s.width, s.height), self.menubar);
+        let (work, _) = primary();
+        self.dock_piece = None;
+        for p in &mut list {
+            if p.layer == 20 {
+                // Anchor the auto-hiding Dock bar centered at the bottom of the primary work area (above Windows taskbar).
+                p.dst.x = work.x + (work.w as i32 - p.dst.w as i32) / 2;
+                p.dst.y = work.y + work.h as i32 - p.dst.h as i32;
+                if let Some(w) = self.wins1.iter().find(|w| w.wid == p.wid) {
+                    self.dock_piece = Some((p.wid, p.dst, (w.x as f64, w.y as f64, w.w as f64, w.h as f64)));
+                }
+            }
+        }
         self.pieces1.show(gpu, view, s, &list)
     }
 
@@ -702,8 +827,49 @@ fn now_s(t0: Instant) -> f64 {
     t0.elapsed().as_secs_f64()
 }
 
+/// Close the running `BeringiaDesktop` window for `instance` (`WM_CLOSE`, or `TerminateProcess` on that window's PID
+/// when `force` is true), without affecting the control panel `beringia-ui.exe` process.
+pub fn close_window(instance: u32, force: bool) -> i32 {
+    use windows::core::w;
+    use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetPropW, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    };
+    // SAFETY: enumerate top-level BeringiaDesktop windows and target only the matching instance's HWND/PID.
+    unsafe {
+        let mut prev = None;
+        while let Ok(h) = FindWindowExW(None, prev, w!("BeringiaDesktop"), None) {
+            if h.0.is_null() {
+                break;
+            }
+            let prop = GetPropW(h, w!("BeringiaInstance")).0 as usize;
+            if prop == instance as usize + 1 {
+                if force {
+                    let mut pid: u32 = 0;
+                    GetWindowThreadProcessId(h, Some(&mut pid));
+                    if pid != 0 && pid != std::process::id() {
+                        if let Ok(proc_h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                            let _ = TerminateProcess(proc_h, 1);
+                            let _ = CloseHandle(proc_h);
+                        }
+                    }
+                } else {
+                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            prev = Some(h);
+        }
+    }
+    0
+}
+
 pub fn main() -> i32 {
-    let o = match options() {
+    main_with_args(std::env::args().skip(1))
+}
+
+pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
+    let o = match options(args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("beringia-windows: {e}\n{USAGE}");
@@ -796,6 +962,7 @@ pub fn main() -> i32 {
         agent: wsl_command(&o.distro, &o.agent_user, &o.agent_cli, o.agent_instance),
         agent_tcp: o.agent_tcp.clone(),
         link: None,
+        agent_ready: false,
         next_link: Instant::now(),
         geom: None,
         asked: None,
@@ -804,6 +971,9 @@ pub fn main() -> i32 {
         pieces: Pieces::new(instance, 2),
         wins1: Vec::new(),
         pieces1: Pieces::new(instance, 1),
+        dock_piece: None,
+        dock_edge: false,
+        dock_poll: Instant::now(),
         stat: (Instant::now(), 0, 0),
         pair_log: pair
             .0
@@ -857,7 +1027,7 @@ pub fn main() -> i32 {
             }
         }
         for e in events::take() {
-            if let (true, Ev::Poke { hwnd, kind, x, y }) = (side.on(), e) {
+            if let (true, Ev::Poke { hwnd, kind, x, y }) = (side.agent_ready(), e) {
                 // poke's pointer (a test's, taken even with --view-only) goes the mouse's way in these modes
                 let b = match kind {
                     1 => inp.held.button(1, true),
@@ -867,7 +1037,7 @@ pub fn main() -> i32 {
                 side.pointer(hwnd, x, y, b, desktop.hwnd);
                 continue;
             }
-            if side.on() && !inp.off {
+            if side.agent_ready() && !inp.off {
                 // the pointer goes to the agent (display 1 or 2, global points); the keys stay the HID keyboard's
                 match e {
                     Ev::Pointer { hwnd, x, y } => {
@@ -929,6 +1099,14 @@ pub fn main() -> i32 {
                 }
                 Ev::Close { hwnd } => surfaces.close(hwnd),
                 Ev::Size { hwnd } if hwnd == desktop.hwnd => desktop.resized(&gpu),
+                Ev::SetMode(code) => {
+                    let next = match code {
+                        1 => Mode::Borderless,
+                        2 => Mode::Windows,
+                        _ => Mode::Desktop,
+                    };
+                    side.set_mode(next, &mut desktop);
+                }
                 _ => {
                     for (s, r) in inp.event(&e, &desktop, &mut surfaces) {
                         control.input(s, r);
@@ -970,7 +1148,7 @@ pub fn main() -> i32 {
             let live = view.live();
             for &(i, id) in &live {
                 let Some(s) = view.latest(i) else { continue };
-                let shown = if id == vail::DESKTOP && o.mode == Mode::Windows {
+                let shown = if id == vail::DESKTOP && side.mode == Mode::Windows {
                     // no desktop window: display 1's frame is cut into its menus
                     desktop.note_guest(&s);
                     side.show1(&gpu, view, &s)
@@ -980,8 +1158,10 @@ pub fn main() -> i32 {
                             d.shown(view.pixels(&s), s.width, s.height, s.stride);
                         }
                     })
-                } else if id == VAIL2_DISPLAY2 {
+                } else if id == VAIL2_DISPLAY2 && side.on() {
                     side.show(&gpu, view, &s)
+                } else if id == VAIL2_DISPLAY2 {
+                    Ok(false)
                 } else {
                     match surfaces.ensure(&gpu, &s) {
                         Ok(Some(k)) => surfaces.show(&gpu, k, view, &s),
@@ -1015,6 +1195,7 @@ pub fn main() -> i32 {
         side.connect();
         side.take();
         side.layout(&desktop);
+        side.poll_dock_edge(inp.off);
         side.figures(desktop.meter.frames);
         if let Some(l) = crate::fps::minimized_line(&mut was_minimized, desktop.minimized()) {
             println!("{l}");
@@ -1063,7 +1244,7 @@ pub fn main() -> i32 {
             side.pieces.frames,
             side.link.as_ref().map_or(0, |l| l.sent)
         );
-        if o.mode == Mode::Windows {
+        if side.mode == Mode::Windows {
             println!(
                 "beringia-windows: display 1 menus created={} drawn={}",
                 side.pieces1.created, side.pieces1.drawn

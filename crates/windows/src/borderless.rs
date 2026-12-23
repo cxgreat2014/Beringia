@@ -142,6 +142,10 @@ pub struct Pointer {
     origin: Over,
     carried: bool,
     last_d1: Option<(f64, f64)>,
+    /// `(wid, x, y, w, h)` of the display 2 window at left-button press, so release inside the
+    /// desktop window only docks it back when the window itself actually moved (not on a click,
+    /// in-window text/scrollbar drag, or edge resize).
+    press_win: Option<(u32, i32, i32, u32, u32)>,
 }
 
 impl Default for Pointer {
@@ -151,6 +155,7 @@ impl Default for Pointer {
             origin: Over::Nothing,
             carried: false,
             last_d1: None,
+            press_win: None,
         }
     }
 }
@@ -169,6 +174,14 @@ impl Pointer {
         if self.held == 0 && buttons != 0 {
             self.origin = over;
             self.carried = false;
+            self.press_win = if buttons & LEFT != 0 {
+                match over {
+                    Over::Piece(w) => wins.iter().find(|x| x.wid == w).map(|x| (x.wid, x.x, x.y, x.w, x.h)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             if let Over::Piece(w) = over {
                 out.push(Msg::Raise(w));
             }
@@ -217,27 +230,37 @@ impl Pointer {
                 _ => wins.iter().filter(|w| w.layer == 0).find(under),
             };
             if let Some(w) = w {
-                let to = d2_to_d1(
-                    &g.inputs,
-                    &g.arr,
-                    g.arr.d2_x as f64 + w.x as f64,
-                    g.arr.d2_y as f64 + w.y as f64,
-                );
-                // dropped into the desktop window: wholly on display 1, else a part would stay a window of its own
-                let (left, top) = (g.arr.d1_x as f64, g.arr.d1_y as f64);
-                let right = left + g.inputs.d1_w as f64 - w.w as f64;
-                let bottom = top + g.inputs.d1_h as f64 - w.h as f64;
-                out.push(Msg::Move {
-                    wid: w.wid,
-                    x: to.0.min(right).max(left),
-                    y: to.1.min(bottom).max(top),
-                });
+                let moved = match self.origin {
+                    Over::Desktop if self.carried => true,
+                    Over::Piece(_) => self.press_win.is_some_and(|(wid, ox, oy, ow, oh)| {
+                        wid == w.wid && (w.x, w.y) != (ox, oy) && (w.w, w.h) == (ow, oh)
+                    }),
+                    _ => false,
+                };
+                if moved {
+                    let to = d2_to_d1(
+                        &g.inputs,
+                        &g.arr,
+                        g.arr.d2_x as f64 + w.x as f64,
+                        g.arr.d2_y as f64 + w.y as f64,
+                    );
+                    // dropped into the desktop window: wholly on display 1, else a part would stay a window of its own
+                    let (left, top) = (g.arr.d1_x as f64, g.arr.d1_y as f64);
+                    let right = left + g.inputs.d1_w as f64 - w.w as f64;
+                    let bottom = top + g.inputs.d1_h as f64 - w.h as f64;
+                    out.push(Msg::Move {
+                        wid: w.wid,
+                        x: to.0.min(right).max(left),
+                        y: to.1.min(bottom).max(top),
+                    });
+                }
             }
         }
         self.held = buttons;
         if buttons == 0 {
             self.origin = Over::Nothing;
             self.carried = false;
+            self.press_win = None;
         }
         out
     }
@@ -428,11 +451,12 @@ mod tests {
     #[test]
     fn a_display_2_window_dropped_into_the_desktop_window_goes_back_to_display_1() {
         let g = geometry(desktop());
-        let wins = vec![win(37, 0, 1150, 200, 603, 505, 0)];
+        let start = vec![win(37, 0, 1450, 200, 603, 505, 0)];
+        let moved = vec![win(37, 0, 1150, 200, 603, 505, 0)];
         let mut p = Pointer::default();
-        p.event(&g, (1500, 210), LEFT, Over::Piece(37), &wins);
-        p.event(&g, (1200, 210), LEFT, Over::Piece(37), &wins);
-        let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &wins);
+        p.event(&g, (1500, 210), LEFT, Over::Piece(37), &start);
+        p.event(&g, (1200, 210), LEFT, Over::Piece(37), &moved);
+        let m = p.event(&g, (1200, 210), 0, Over::Piece(37), &moved);
         // Windows (1150, 200) is display 1 (1050, 100): the desktop window's client area starts at (100, 100); 603
         // wide it would end past display 1's 1280, so it lands at 1280 - 603: wholly in the desktop window it was
         // dropped into (run 20261215-010802: dropped across the edge, it stayed half a window of its own)
@@ -444,10 +468,12 @@ mod tests {
                 y: 100.0
             })
         );
-        let small = vec![win(38, 0, 300, 200, 200, 100, 0)];
+        let small_start = vec![win(38, 0, 500, 200, 200, 100, 0)];
+        let small_moved = vec![win(38, 0, 300, 200, 200, 100, 0)];
         let mut p = Pointer::default();
-        p.event(&g, (350, 210), LEFT, Over::Piece(38), &small);
-        let m = p.event(&g, (350, 210), 0, Over::Piece(38), &small);
+        p.event(&g, (550, 210), LEFT, Over::Piece(38), &small_start);
+        p.event(&g, (350, 210), LEFT, Over::Piece(38), &small_moved);
+        let m = p.event(&g, (350, 210), 0, Over::Piece(38), &small_moved);
         assert_eq!(
             m.last(),
             Some(&Msg::Move {
@@ -455,7 +481,39 @@ mod tests {
                 x: 200.0,
                 y: 100.0
             }),
-            "inside already: the same screen place"
+            "moved inside the desktop window: lands at the same screen place"
+        );
+    }
+
+    #[test]
+    fn clicking_dragging_content_or_resizing_an_overlapping_display_2_window_does_not_dock_it_back() {
+        let g = geometry(desktop());
+        // Display 2 window overlapping the desktop window (100..1380, 100..900)
+        let wins = vec![win(42, 0, 800, 200, 900, 600, 0)];
+        let mut p = Pointer::default();
+        // 1. Plain click inside the overlap region
+        p.event(&g, (900, 300), LEFT, Over::Piece(42), &wins);
+        let m = p.event(&g, (900, 300), 0, Over::Piece(42), &wins);
+        assert!(
+            !m.iter().any(|x| matches!(x, Msg::Move { .. })),
+            "clicking inside overlap must not send the window back to display 1"
+        );
+        // 2. Selecting text / dragging scrollbar inside the overlap region (pointer moves, window does not)
+        p.event(&g, (900, 300), LEFT, Over::Piece(42), &wins);
+        p.event(&g, (1100, 420), LEFT, Over::Piece(42), &wins);
+        let m = p.event(&g, (1100, 420), 0, Over::Piece(42), &wins);
+        assert!(
+            !m.iter().any(|x| matches!(x, Msg::Move { .. })),
+            "in-window content drag inside overlap must not dock the window back"
+        );
+        // 3. Resizing from the left edge inside the overlap region (both origin and size change)
+        let resized = vec![win(42, 0, 850, 200, 850, 600, 0)];
+        p.event(&g, (802, 400), LEFT, Over::Piece(42), &wins);
+        p.event(&g, (852, 400), LEFT, Over::Piece(42), &resized);
+        let m = p.event(&g, (852, 400), 0, Over::Piece(42), &resized);
+        assert!(
+            !m.iter().any(|x| matches!(x, Msg::Move { .. })),
+            "resizing an overlapping window must not dock it back"
         );
     }
 

@@ -22,32 +22,54 @@ pub fn latest_url() -> String {
         .unwrap_or_else(|| format!("https://api.github.com/repos/{REPO}/releases/latest"))
 }
 
+/// Short kernel version used in v0.2.0+ runtime package names (strips `-microsoft-standard-WSL2`).
+pub fn short_kernel(kernel: &str) -> &str {
+    kernel.strip_suffix("-microsoft-standard-WSL2").unwrap_or(kernel)
+}
+
+/// The Windows GUI executable's file name in a v0.2.0+ release.
+pub fn gui_exe_name(version: &str) -> String {
+    format!("Beringia-{version}-windows-x64.exe")
+}
+
+/// The Windows CLI executable's file name in a v0.2.0+ release.
+pub fn cli_exe_name(version: &str) -> String {
+    format!("beringia-cli-{version}-windows-x64.exe")
+}
+
 /// The runtime package's name in a release (xtask::release::package_name).
 pub fn runtime_name(version: &str, kernel: &str) -> String {
+    format!("beringia-wsl-runtime-{version}-{}.tar.zst", short_kernel(kernel))
+}
+
+/// Legacy v0.1.0 runtime package name.
+pub fn legacy_runtime_name(version: &str, kernel: &str) -> String {
     format!("beringia-runtime-{version}-wsl{kernel}.tar.zst")
 }
 
 /// The release's runtime package for this WSL kernel: (name, URL, size), or None when it has none for it.
+/// Accepts both v0.2.0+ (`beringia-wsl-runtime-<ver>-<kver_short>.tar.zst`) and v0.1.0 legacy names.
 pub fn runtime_asset(json: &str, version: &str, kernel: &str) -> Option<(String, String, u64)> {
     let r: Release = serde_json::from_str(json).ok()?;
-    let name = runtime_name(version, kernel);
-    let a = r.assets.into_iter().find(|a| a.name == name)?;
-    Some((name, a.browser_download_url, a.size))
+    let modern = runtime_name(version, kernel);
+    let legacy = legacy_runtime_name(version, kernel);
+    let a = r.assets.into_iter().find(|a| a.name == modern || a.name == legacy)?;
+    Some((a.name, a.browser_download_url, a.size))
 }
 
-/// The release's runtime package for this WSL kernel, or if none matches the kernel exactly, any
-/// `beringia-runtime-<version>-wsl*.tar.zst` package in the same release (`exact = false`; `beringia setup` builds
-/// the kernel headers and `apfs.ko` for the running WSL2 kernel in `runtime.link`).
+/// The release's runtime package for this WSL kernel, or if none matches the kernel exactly, any runtime package in
+/// the same release (`exact = false`; `beringia setup` builds the kernel headers and `apfs.ko` for the running WSL2
+/// kernel in `runtime.link`).
 pub fn runtime_asset_or_fallback(json: &str, version: &str, kernel: &str) -> Option<(String, String, u64, bool)> {
     if let Some((n, u, s)) = runtime_asset(json, version, kernel) {
         return Some((n, u, s, true));
     }
     let r: Release = serde_json::from_str(json).ok()?;
-    let prefix = format!("beringia-runtime-{version}-wsl");
-    let a = r
-        .assets
-        .into_iter()
-        .find(|a| a.name.starts_with(&prefix) && a.name.ends_with(".tar.zst"))?;
+    let modern_prefix = format!("beringia-wsl-runtime-{version}-");
+    let legacy_prefix = format!("beringia-runtime-{version}-wsl");
+    let a = r.assets.into_iter().find(|a| {
+        a.name.ends_with(".tar.zst") && (a.name.starts_with(&modern_prefix) || a.name.starts_with(&legacy_prefix))
+    })?;
     Some((a.name, a.browser_download_url, a.size, false))
 }
 
@@ -113,7 +135,7 @@ pub fn runtime_script(pkg: &str, root: &str, class_dir: &str) -> String {
     )
 }
 
-/// The program's file name in a release, and the digests' file.
+/// Legacy v0.1.0 GUI executable name (v0.2.0+ uses `Beringia-<ver>-windows-x64.exe`), and the digests' file.
 pub const EXE: &str = "beringia-ui.exe";
 pub const SUMS: &str = "SHA256SUMS";
 
@@ -122,8 +144,12 @@ pub const SUMS: &str = "SHA256SUMS";
 pub struct Offer {
     /// X.Y.Z, without the tag's v
     pub version: String,
+    /// Actual asset name in the release (`Beringia-<ver>-windows-x64.exe` or legacy `beringia-ui.exe`)
+    pub exe_name: String,
     pub exe_url: String,
     pub exe_size: u64,
+    /// Optional Windows CLI asset (`beringia-cli-<ver>-windows-x64.exe`) if carried by the release
+    pub cli: Option<(String, String)>,
     pub sums_url: String,
     /// the release's page (更新内容)
     pub page: String,
@@ -182,14 +208,21 @@ pub fn offer(current: &str, json: &str) -> Result<Option<Offer>, String> {
     if r.draft || r.prerelease || !is_newer(current, &r.tag_name) {
         return Ok(None);
     }
+    let version = r.tag_name.trim_start_matches('v').to_string();
     let find = |n: &str| r.assets.iter().find(|a| a.name == n);
-    let (Some(exe), Some(sums)) = (find(EXE), find(SUMS)) else {
+    let modern_gui = gui_exe_name(&version);
+    let modern_cli = cli_exe_name(&version);
+    let exe = find(&modern_gui).or_else(|| find(EXE));
+    let (Some(exe), Some(sums)) = (exe, find(SUMS)) else {
         return Ok(None);
     };
+    let cli = find(&modern_cli).map(|a| (a.name.clone(), a.browser_download_url.clone()));
     Ok(Some(Offer {
-        version: r.tag_name.trim_start_matches('v').to_string(),
+        version,
+        exe_name: exe.name.clone(),
         exe_url: exe.browser_download_url.clone(),
         exe_size: exe.size,
+        cli,
         sums_url: sums.browser_download_url.clone(),
         page: r.html_url,
     }))

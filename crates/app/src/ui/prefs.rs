@@ -13,8 +13,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
     form::head(ui, p, s.prefs_sub, s.nav_prefs, |_, _| {});
     let st = &mut app.state;
-    let mut cols = form::columns(ui, 0.5);
-    cols.left(ui, |ui| {
+    form::single_column(ui, 760.0, |ui| {
         form::section(ui, p, s.nav_prefs, None, |l| {
             l.row(s.language, None, |r: &mut Row| {
                 let sel = if st.lang == Lang::Zh { 0 } else { 1 };
@@ -40,5 +39,4 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             });
         });
     });
-    cols.end(ui);
 }

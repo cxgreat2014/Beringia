@@ -92,9 +92,33 @@ impl std::fmt::Debug for Key {
     }
 }
 
-/// The WSL kernel a runtime package is for, from its file name (`beringia-runtime-<version>-wsl<kernel>.tar.zst`,
-/// selfupdate::runtime_name).
+/// The WSL kernel a runtime package is for, from its file name (supports both v0.2.0+
+/// `beringia-wsl-runtime-<ver>-<kver_short>.tar.zst` and legacy v0.1.0 `beringia-runtime-<ver>-wsl<kernel>.tar.zst`).
 pub fn package_kernel(file_name: &str) -> Option<String> {
+    if let Some(rest) = file_name
+        .strip_prefix("beringia-wsl-runtime-")
+        .and_then(|s| s.strip_suffix(".tar.zst"))
+    {
+        for (idx, _) in rest.match_indices('-') {
+            let ver = &rest[..idx];
+            let k = &rest[idx + 1..];
+            if !ver.is_empty() && !k.is_empty() && k.as_bytes()[0].is_ascii_digit() && k.contains('.') {
+                let first_part = k.split('-').next().unwrap_or("");
+                if first_part.split('.').count() >= 3
+                    && first_part
+                        .split('.')
+                        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    return Some(if k.contains('-') {
+                        k.to_string()
+                    } else {
+                        format!("{k}-microsoft-standard-WSL2")
+                    });
+                }
+            }
+        }
+        return None;
+    }
     let rest = file_name.strip_prefix("beringia-runtime-")?.strip_suffix(".tar.zst")?;
     let (_, kernel) = rest.split_once("-wsl")?;
     (!kernel.is_empty()).then(|| kernel.to_string())

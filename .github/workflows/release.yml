@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # A release (docs/release.md): the maintainer builds the runtime package on the machine where the display path's
 # acceptance passed (`cargo xtask release`: it refuses without that gate) and puts it with its SHA256SUMS on a draft
-# release named after the tag; pushing the tag runs this. Here beringia-ui.exe (the control panel) is built from the tag's source, the runtime
-# package is checked as a user's machine gets it (its digest, the scan for Apple's files, its RELEASE, the CLI in a
-# chroot), and the program and a SHA256SUMS over both are attached. The maintainer publishes the draft; a running
-# control panel offers only published releases (crates/app/src/selfupdate.rs).
+# release named after the tag; pushing the tag runs this. Here Beringia-<ver>-windows-x64.exe (GUI control panel) and
+# beringia-cli-<ver>-windows-x64.exe (Windows CLI) are built from the tag's source, the runtime package is checked as
+# a user's machine gets it (its digest, the scan for Apple's files, its RELEASE, the CLI in a chroot), and all
+# executables plus a unified SHA256SUMS are attached.
 name: Release Beringia
 
 on:
@@ -18,23 +18,30 @@ permissions:
 jobs:
   program:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v5
-      - name: the tag is the control panel's version
+      - id: ver
+        name: the tag is the control panel's version
         run: |
           v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "beringia-app"))')
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "the tag $GITHUB_REF_NAME is not crates/app's version $v"; exit 1; }
-      - name: beringia-ui.exe (MinGW-w64, as cargo xtask windows builds it)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Windows GUI & CLI (MinGW-w64, as cargo xtask windows builds them)
         run: |
           sudo apt-get update && sudo apt-get install -y gcc-mingw-w64-x86-64
           rustup target add x86_64-pc-windows-gnu
-          cargo build --release --locked -p beringia-app --target x86_64-pc-windows-gnu \
+          cargo build --release --locked -p beringia-app -p beringia --target x86_64-pc-windows-gnu \
             --config 'target.x86_64-pc-windows-gnu.linker="x86_64-w64-mingw32-gcc"'
-          mkdir -p dist && cp target/x86_64-pc-windows-gnu/release/beringia-ui.exe dist/beringia-ui.exe
+          v="${{ steps.ver.outputs.version }}"
+          mkdir -p dist
+          cp target/x86_64-pc-windows-gnu/release/beringia-ui.exe "dist/Beringia-${v}-windows-x64.exe"
+          cp target/x86_64-pc-windows-gnu/release/beringia.exe "dist/beringia-cli-${v}-windows-x64.exe"
       - uses: actions/upload-artifact@v4
         with:
-          name: beringia-exe
-          path: dist/beringia-ui.exe
+          name: beringia-windows-bins
+          path: dist/*.exe
 
   runtime:
     needs: program
@@ -42,25 +49,29 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
+      VER: ${{ needs.program.outputs.version }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
         with:
-          name: beringia-exe
+          name: beringia-windows-bins
           path: dist
       - name: the runtime package of the draft release
         run: |
           gh release view "$TAG" --json isDraft,assets --jq '.isDraft, (.assets[].name)'
-          gh release download "$TAG" --dir rel --pattern 'beringia-runtime-*.tar.zst' --pattern SHA256SUMS
-          ls rel/beringia-runtime-*.tar.zst
-          (cd rel && grep ' beringia-runtime-.*\.tar\.zst$' SHA256SUMS | sha256sum -c -)
+          gh release download "$TAG" --dir rel --pattern 'beringia-wsl-runtime-*.tar.zst' --pattern SHA256SUMS
+          ls rel/beringia-wsl-runtime-*.tar.zst
+          (cd rel && grep ' beringia-wsl-runtime-.*\.tar\.zst$' SHA256SUMS | sha256sum -c -)
       - name: checked as a user's machine gets it
         run: |
           sudo apt-get update && sudo apt-get install -y zstd
           cargo build --locked -p xtask
-          for p in rel/beringia-runtime-*.tar.zst; do sudo target/debug/xtask release --check "$p"; done
-      - name: beringia-ui.exe and SHA256SUMS on the release
+          for p in rel/beringia-wsl-runtime-*.tar.zst; do sudo target/debug/xtask release --check "$p"; done
+      - name: upload GUI, CLI and unified SHA256SUMS
         run: |
-          (cd rel && grep ' beringia-runtime-.*\.tar\.zst$' SHA256SUMS) > dist/SHA256SUMS
-          (cd dist && sha256sum beringia-ui.exe >> SHA256SUMS && cat SHA256SUMS)
-          gh release upload "$TAG" dist/beringia-ui.exe dist/SHA256SUMS --clobber
+          gui="Beringia-${VER}-windows-x64.exe"
+          cli="beringia-cli-${VER}-windows-x64.exe"
+          (cd dist && sha256sum "$gui" "$cli" > SHA256SUMS)
+          (cd rel && grep ' beringia-wsl-runtime-.*\.tar\.zst$' SHA256SUMS) >> dist/SHA256SUMS
+          cat dist/SHA256SUMS
+          gh release upload "$TAG" "dist/$gui" "dist/$cli" dist/SHA256SUMS --clobber

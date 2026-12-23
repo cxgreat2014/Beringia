@@ -132,3 +132,55 @@ fn the_frame_dump_writes_frames_tsv() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn borderless_without_agent_still_sends_hid_pointer_input() {
+    // Regression guard: when display.mode is borderless and beringia-displays-agent is not running yet (e.g. macOS
+    // Login Screen or Setup Assistant), mouse events on the desktop window must still reach the kernel HID mouse.
+    let p = Producer::new("borderless_hid", 16 << 20);
+    let e = Endpoint::new();
+    let app = App::start(&p, e.port, &["--mode", "borderless", "--agent-tcp", "127.0.0.1:1"]);
+    p.publish(0, 0x1000, &surface(0, 1, 640, 360, (0, 0)), 1);
+    wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
+    let h = desktop_window(app.pid()).unwrap().hwnd;
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+            Some(h),
+            windows::Win32::UI::WindowsAndMessaging::WM_MOUSEMOVE,
+            Default::default(),
+            windows::Win32::Foundation::LPARAM(120 << 16 | 160),
+        )
+        .unwrap();
+    }
+    wait("HID pointer event without displays agent", 5, || !e.inputs().is_empty());
+    assert!(
+        matches!(
+            e.inputs()[0],
+            Rec::Input {
+                surface: 0,
+                kind: 2,
+                ..
+            }
+        ),
+        "expected HID pointer move on surface 0, got {:?}",
+        e.inputs()[0]
+    );
+    drop(app);
+}
+
+#[test]
+fn close_window_flag_closes_target_instance() {
+    // ADR 0020: `beringia-ui.exe --close-window <inst>` must cleanly close only the matching --window instance.
+    let p = Producer::new("close_flag", 16 << 20);
+    let e = Endpoint::new();
+    let mut app = App::start(&p, e.port, &["--instance", "7"]);
+    wait("the desktop window", 10, || desktop_window(app.pid()).is_some());
+    let ui = std::env::current_exe().unwrap().with_file_name("beringia-ui.exe");
+    let st = std::process::Command::new(&ui)
+        .args(["--close-window", "7"])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    let status = app.child.wait().unwrap();
+    assert_eq!(status.code(), Some(0));
+}

@@ -23,10 +23,10 @@ fn head_inner(ui: &mut Ui, p: &Palette, sub: &str, title: &str, right: impl FnOn
     let a = kit::label_at(ui, top, rich(sub, 12.0, Weight::Regular, p.text2));
     let b = kit::label_at(
         ui,
-        Pos2::new(top.x, a.bottom() + 1.0),
+        Pos2::new(top.x, a.bottom() + 2.0),
         rich(title, 26.0, Weight::Bold, p.text),
     );
-    let rect = Rect::from_min_max(top, Pos2::new(top.x + w, b.bottom()));
+    let rect = Rect::from_min_max(top, Pos2::new(top.x + w, b.bottom() + 4.0));
     right(ui, rect);
     ui.allocate_rect(rect, Sense::hover());
 }
@@ -126,7 +126,7 @@ fn sense(enabled: bool) -> Sense {
 /// A section: its title (13/600 secondary, padding-left 6), gap 6, then the grouped list (radius 16, the card's
 /// ground and shadow, rows split by hairlines), and an optional footnote (11, padding 0 6).
 pub fn section(ui: &mut Ui, p: &Palette, title: &str, foot: Option<&str>, rows: impl FnOnce(&mut List)) {
-    ui.scope(|ui| {
+    ui.push_id(("section", title), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         section_inner(ui, p, title, foot, rows)
     });
@@ -137,19 +137,19 @@ fn section_inner(ui: &mut Ui, p: &Palette, title: &str, foot: Option<&str>, rows
     let w = ui.available_width();
     let t = kit::label_at(
         ui,
-        ui.cursor().min + Vec2::new(6.0, 0.0),
+        ui.cursor().min + Vec2::new(8.0, 0.0),
         rich(title, 13.0, Weight::Semibold, p.text2),
     );
     ui.allocate_rect(
-        Rect::from_min_max(Pos2::new(x, t.top()), Pos2::new(x + w, t.bottom() + 6.0)),
+        Rect::from_min_max(Pos2::new(x, t.top()), Pos2::new(x + w, t.bottom() + 9.0)),
         Sense::hover(),
     );
     list(ui, p, rows);
     if let Some(f) = foot {
-        let top = ui.cursor().min + Vec2::new(6.0, 6.0);
-        let r = kit::label_wrapped(ui, top, w - 12.0, rich(f, 11.0, Weight::Regular, p.text2));
+        let top = ui.cursor().min + Vec2::new(8.0, 8.0);
+        let r = kit::label_wrapped(ui, top, w - 16.0, rich(f, 11.5, Weight::Regular, p.text2));
         ui.allocate_rect(
-            Rect::from_min_max(Pos2::new(x, top.y - 6.0), Pos2::new(x + w, r.bottom())),
+            Rect::from_min_max(Pos2::new(x, top.y - 8.0), Pos2::new(x + w, r.bottom())),
             Sense::hover(),
         );
     }
@@ -172,11 +172,18 @@ pub fn list(ui: &mut Ui, p: &Palette, rows: impl FnOnce(&mut List)) {
     rows(&mut l);
     let List { y, rules, ui, .. } = l;
     let rect = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + w, y));
-    kit::fill_slot(ui, bg, rect, 16.0, p.card, Some(kit::shadow(2, 16, p.card_shadow)));
-    // the hairline between rows (not after the last)
+    kit::fill_slot(ui, bg, rect, 16.0, p.card, Some(kit::shadow(2, 14, p.card_shadow)));
+    ui.painter().rect_stroke(
+        rect,
+        CornerRadius::same(16),
+        Stroke::new(0.5, p.separator),
+        egui::StrokeKind::Inside,
+    );
+    // Apple HIG inset hairline between rows (not after the last)
+    let inset = 16.0_f32.min(w * 0.2);
     for ry in rules.iter().take(rules.len().saturating_sub(1)) {
         ui.painter().line_segment(
-            [Pos2::new(x, *ry), Pos2::new(x + w, *ry)],
+            [Pos2::new(x + inset, *ry), Pos2::new(x + w - inset, *ry)],
             Stroke::new(0.5, p.separator),
         );
     }
@@ -210,49 +217,48 @@ impl List<'_> {
         let p = self.p;
         // measure the controls
         // the controls' ids: the title and its line (two snapshots of a kind share a title)
+        let pad_x = 16.0;
         let key = format!("{title}\u{1}{}", sub.unwrap_or(""));
         let mut dry = Row {
             ui: self.ui,
             key: key.clone(),
             p,
-            right: self.x + self.w - 16.0,
+            right: self.x + self.w - pad_x,
             cy: 0.0,
             measure: true,
         };
         controls(&mut dry);
-        let ctrl_w = self.x + self.w - 16.0 - dry.right;
-        let tw = (self.w - 32.0 - if ctrl_w > 0.0 { ctrl_w + 12.0 } else { 0.0 }).max(40.0);
+        let ctrl_w = self.x + self.w - pad_x - dry.right;
+        let tw = (self.w - 2.0 * pad_x - if ctrl_w > 0.0 { ctrl_w + 16.0 } else { 0.0 }).max(40.0);
         let tg = kit::galley(self.ui, rich(title, 13.0, tweight, p.text), Some(tw));
-        let sg = sub.map(|s| kit::galley(self.ui, rich(s, 11.0, Weight::Regular, p.text2), Some(tw)));
-        let text_h = tg.size().y + sg.as_ref().map(|g| g.size().y + 1.0).unwrap_or(0.0);
-        // the canvas's row: min-height 46 with box-sizing border-box, so its 0.5 hairline is inside those 46 and on
-        // top of a taller row's padding
-        let h = (text_h + 12.0 + 0.5).max(46.0);
+        let sg = sub.map(|s| kit::galley(self.ui, rich(s, 11.5, Weight::Regular, p.text2), Some(tw)));
+        let text_h = tg.size().y + sg.as_ref().map(|g| g.size().y + 2.0).unwrap_or(0.0);
+        // Apple HIG breathable row: min-height 48 px, 8 px top/bottom padding
+        let h = (text_h + 16.0 + 0.5).max(48.0);
         let rect = Rect::from_min_size(Pos2::new(self.x, self.y), Vec2::new(self.w, h));
         let ty = rect.center().y - text_h / 2.0;
         let t = kit::label_wrapped(
             self.ui,
-            Pos2::new(self.x + 16.0, ty),
+            Pos2::new(self.x + pad_x, ty),
             tw,
             rich(title, 13.0, tweight, p.text),
         );
         if let Some(s) = sub {
             kit::label_wrapped(
                 self.ui,
-                Pos2::new(self.x + 16.0, t.bottom() + 1.0),
+                Pos2::new(self.x + pad_x, t.bottom() + 3.0),
                 tw,
-                rich(s, 11.0, Weight::Regular, p.text2),
+                rich(s, 11.5, Weight::Regular, p.text2),
             );
         }
-        // before the controls, so that they are on top of it; its id has the list's x too: the two columns of a page
-        // can have rows of the same title (Updates: 当前版本 for Beringia and for macOS)
+        // before the controls, so that they are on top of it
         let id = self.ui.make_persistent_id(("form-row", &key, self.x as i32));
         let resp = self.ui.interact(rect, id, egui::Sense::click());
         let mut row = Row {
             ui: self.ui,
             key,
             p,
-            right: self.x + self.w - 16.0,
+            right: self.x + self.w - pad_x,
             cy: rect.center().y,
             measure: false,
         };
@@ -486,7 +492,10 @@ impl Row<'_> {
         let mut chosen = None;
         egui::Popup::menu(&resp).show(|ui| {
             for (i, o) in options.iter().enumerate() {
-                if ui.selectable_label(i == selected, o).clicked() {
+                if ui
+                    .selectable_label(i == selected, rich(o.as_str(), 13.0, Weight::Regular, self.p.text))
+                    .clicked()
+                {
                     chosen = Some(i);
                 }
             }
@@ -587,7 +596,25 @@ impl Row<'_> {
     }
 }
 
-/// Two columns of a page (gap 18), each laid out top-down with 18 between its blocks; `ratio` is the first's share
+/// macOS System Settings style single-column container: capped to `max_w` (centered when wider) with 22 px section spacing.
+pub fn single_column(ui: &mut Ui, max_w: f32, add: impl FnOnce(&mut Ui)) {
+    let avail = ui.available_width();
+    let w = avail.min(max_w);
+    let left_pad = ((avail - w) * 0.5).max(0.0);
+    let top = ui.cursor().min;
+    let r = Rect::from_min_size(Pos2::new(top.x + left_pad, top.y), Vec2::new(w, 10_000.0));
+    let bottom = kit::place(ui, r, |ui| {
+        ui.spacing_mut().item_spacing.y = 20.0;
+        add(ui);
+        ui.min_rect().bottom()
+    });
+    ui.allocate_rect(
+        Rect::from_min_max(top, Pos2::new(top.x + avail, bottom)),
+        Sense::hover(),
+    );
+}
+
+/// Two columns of a page (gap 22), each laid out top-down with 22 between its blocks; `ratio` is the first's share
 /// (the storage page's 1.15 : 1 is 0.535). Fill with `left` and `right`, then `end`.
 pub struct Columns {
     top: Pos2,
@@ -601,7 +628,7 @@ pub fn columns(ui: &Ui, ratio: f32) -> Columns {
     Columns {
         top: ui.cursor().min,
         w,
-        lw: (w - 18.0) * ratio,
+        lw: (w - 22.0) * ratio,
         bottom: ui.cursor().min.y,
     }
 }
@@ -614,15 +641,15 @@ impl Columns {
 
     pub fn right(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
         let r = Rect::from_min_size(
-            self.top + Vec2::new(self.lw + 18.0, 0.0),
-            Vec2::new(self.w - 18.0 - self.lw, 10_000.0),
+            self.top + Vec2::new(self.lw + 22.0, 0.0),
+            Vec2::new(self.w - 22.0 - self.lw, 10_000.0),
         );
         self.fill(ui, r, add);
     }
 
     fn fill(&mut self, ui: &mut Ui, r: Rect, add: impl FnOnce(&mut Ui)) {
         let b = kit::place(ui, r, |ui| {
-            ui.spacing_mut().item_spacing.y = 18.0;
+            ui.spacing_mut().item_spacing.y = 22.0;
             add(ui);
             ui.min_rect().bottom()
         });

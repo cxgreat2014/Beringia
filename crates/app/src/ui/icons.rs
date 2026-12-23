@@ -21,6 +21,14 @@ pub enum Icon {
     Updown,
     Drive,
     Wave,
+    Cpu,
+    Display,
+    Folder,
+    Sound,
+    Keyboard,
+    Key,
+    Globe,
+    Sun,
 }
 
 impl Icon {
@@ -58,6 +66,38 @@ impl Icon {
                 false,
             ),
             Icon::Wave => (r#"<path d="M3 17c3-6 6-9 9-9s6 3 9 9"/>"#, false),
+            Icon::Cpu => (
+                r#"<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>"#,
+                false,
+            ),
+            Icon::Display => (
+                r#"<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>"#,
+                false,
+            ),
+            Icon::Folder => (
+                r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
+                false,
+            ),
+            Icon::Sound => (
+                r#"<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a9 9 0 0 1 0 14"/>"#,
+                false,
+            ),
+            Icon::Keyboard => (
+                r#"<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h2M10 9h2M14 9h2M18 9h0M6 13h12"/>"#,
+                false,
+            ),
+            Icon::Key => (
+                r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3"/>"#,
+                false,
+            ),
+            Icon::Globe => (
+                r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>"#,
+                false,
+            ),
+            Icon::Sun => (
+                r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>"#,
+                false,
+            ),
         }
     }
 
@@ -79,6 +119,14 @@ impl Icon {
             Icon::Updown => "updown",
             Icon::Drive => "drive",
             Icon::Wave => "wave",
+            Icon::Cpu => "cpu",
+            Icon::Display => "display",
+            Icon::Folder => "folder",
+            Icon::Sound => "sound",
+            Icon::Keyboard => "keyboard",
+            Icon::Key => "key",
+            Icon::Globe => "globe",
+            Icon::Sun => "sun",
         }
     }
 
@@ -117,4 +165,12 @@ pub fn paint_at(ui: &Ui, icon: Icon, stroke: f32, center: egui::Pos2, size: f32,
         Rect::from_center_size(center, Vec2::splat(size)),
         color,
     );
+}
+
+/// Paint an Apple-style colored rounded icon badge (white vector glyph inside a colored squircle).
+pub fn badge(ui: &Ui, rect: Rect, icon: Icon, bg: Color32, radius: f32) {
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(radius.round() as u8), bg);
+    let glyph = (rect.width().min(rect.height()) * 0.56).round();
+    paint_at(ui, icon, 2.1, rect.center(), glyph, Color32::WHITE);
 }

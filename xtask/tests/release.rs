@@ -6,9 +6,11 @@ use xtask::release::*;
 #[test]
 fn the_package_is_named_by_version_and_kernel() {
     assert_eq!(
-        package_name("1.0.0", "6.18.58.1-microsoft-standard-WSL2"),
-        "beringia-runtime-1.0.0-wsl6.18.58.1-microsoft-standard-WSL2.tar.zst"
+        package_name("0.2.0", "6.18.58.1-microsoft-standard-WSL2"),
+        "beringia-wsl-runtime-0.2.0-6.18.58.1.tar.zst"
     );
+    assert_eq!(gui_exe_name("0.2.0"), "Beringia-0.2.0-windows-x64.exe");
+    assert_eq!(cli_exe_name("0.2.0"), "beringia-cli-0.2.0-windows-x64.exe");
 }
 
 #[test]
@@ -159,8 +161,13 @@ fn the_packages_name_gives_back_its_version_and_kernel() {
     let k = "6.18.58.1-microsoft-standard-WSL2";
     let n = package_name("1.2.0-rc1", k);
     assert_eq!(parse_package_name(&n), Some(("1.2.0-rc1".to_string(), k.to_string())));
-    assert_eq!(parse_package_name("beringia-ui.exe"), None);
-    assert_eq!(parse_package_name("beringia-runtime-1.0.0.tar.zst"), None);
+    // Legacy v0.1.0 format remains parseable
+    assert_eq!(
+        parse_package_name("beringia-runtime-0.1.0-wsl6.18.58.1-microsoft-standard-WSL2.tar.zst"),
+        Some(("0.1.0".to_string(), k.to_string()))
+    );
+    assert_eq!(parse_package_name("Beringia-0.2.0-windows-x64.exe"), None);
+    assert_eq!(parse_package_name("beringia-wsl-runtime-1.0.0.tar.zst"), None);
     assert_eq!(parse_package_name("beringia-runtime--wsl6.1.tar.zst"), None);
 }
 

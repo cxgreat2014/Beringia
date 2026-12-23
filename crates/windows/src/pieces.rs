@@ -10,11 +10,28 @@ use crate::render::{Gpu, Target};
 use crate::vail::{Snapshot, View};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, SetWindowPos, SetWindowTextW, ShowWindow, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    SWP_NOSIZE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
+
+/// Native macOS Tahoe corner radius in physical pixels for a detached piece window based on its WindowServer layer.
+fn corner_radius_px(hwnd: HWND, layer: i32) -> f32 {
+    let pt = match layer {
+        24 | 25 => 0.0, // top menu bar & status items: flush
+        20 => 18.0,     // Dock pill
+        0 => 14.0,      // standard macOS Tahoe app window
+        _ => 10.0,      // open menus & popups
+    };
+    if pt == 0.0 {
+        return 0.0;
+    }
+    // SAFETY: query window's monitor DPI
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+    (pt * dpi / 96.0).round()
+}
 
 struct PieceWin {
     wid: u32,
@@ -80,9 +97,9 @@ impl Pieces {
     /// desktop window, whose focus loss lets go of the held buttons (run 20261215-005822: the drag ended there).
     fn window(&self, p: &Piece) -> Result<HWND, String> {
         let ex: WINDOW_EX_STYLE = if self.display == 1 {
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP
         } else {
-            WS_EX_APPWINDOW
+            WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP
         };
         // SAFETY: a window of the registered class, then shown
         let hwnd = unsafe {
@@ -117,7 +134,8 @@ impl Pieces {
                 Some(i) => i,
                 None => {
                     let hwnd = self.window(p)?;
-                    let target = Target::new(gpu, hwnd, p.dst.w, p.dst.h).inspect_err(|_| {
+                    let r = corner_radius_px(hwnd, p.layer);
+                    let target = Target::new_rounded(gpu, hwnd, p.dst.w, p.dst.h, r).inspect_err(|_| {
                         // SAFETY: the window just made
                         let _ = unsafe { DestroyWindow(hwnd) };
                     })?;
@@ -155,6 +173,7 @@ impl Pieces {
                 }
             }
             w.target.resize(gpu, p.dst.w, p.dst.h)?;
+            w.target.set_corner_radius(gpu, corner_radius_px(w.hwnd, p.layer));
             w.shown = Some(p.clone());
         }
         // macOS's order: the back one first to the top, the front one last

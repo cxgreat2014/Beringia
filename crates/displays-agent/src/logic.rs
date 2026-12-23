@@ -17,18 +17,49 @@ pub struct RawWin {
     pub title: String,
 }
 
-/// The Dock's and Notification Center's layers: their windows cover a whole display and are not windows of their own.
-const OVERLAY_LAYERS: [i32; 2] = [20, 21];
+/// System overlay layers that cover whole displays and are not application windows:
+/// 18 (Dock Show-Desktop / Click-wallpaper-to-reveal-desktop border overlay),
+/// 19 (Mission Control / Exposé), 20 (Dock), 21 (Notification Center).
+/// The Dock pill bar itself (layer 20, non-fullscreen) is exposed selectively by [`menus_on`] in Coherence mode.
+const DOCK_LAYER: i32 = 20;
+const OVERLAY_LAYERS: [i32; 4] = [18, 19, 20, 21];
+/// Menu bar (24) and its status items (25).
+const MENUBAR_LAYERS: [i32; 2] = [24, 25];
 /// Above this are the cursor and other WindowServer furniture (the cursor is at 2147483630).
 const MAX_LAYER: i32 = 1000;
 
+/// Whether `r` is the visible macOS Dock pill bar (not a full-screen Dock backdrop/overlay and not tucked off-screen
+/// while auto-hidden). Locale-independent (does not match English "Dock" since macOS localizes owner names).
+pub fn is_dock_bar(r: &RawWin, d: (i32, i32, u32, u32)) -> bool {
+    if r.layer != DOCK_LAYER || r.alpha <= 0.0 || r.w < 12.0 || r.h < 12.0 {
+        return false;
+    }
+    let (dx, dy, dw, dh) = (d.0 as f64, d.1 as f64, d.2 as f64, d.3 as f64);
+    // Exclude full-screen Dock backdrop / wallpaper / Mission Control overlays.
+    if r.w >= dw * 0.9 && r.h >= dh * 0.9 {
+        return false;
+    }
+    let ix0 = r.x.max(dx);
+    let iy0 = r.y.max(dy);
+    let ix1 = (r.x + r.w).min(dx + dw);
+    let iy1 = (r.y + r.h).min(dy + dh);
+    // Require at least 12 pt visible inside the display so an auto-hidden Dock tucked off the edge stays hidden.
+    (ix1 - ix0) >= 12.0 && (iy1 - iy0) >= 12.0
+}
+
 /// The windows on a display (its rectangle in global points), front to back, in the display's points: layer 0 and
-/// the menus, popups and the menu bar above it; not the desktop's own layers, the Dock's and Notification Center's
-/// overlays, the cursor, invisible or empty windows. The title is the window's, else its owner's.
+/// the menus, popups and the menu bar above it; not the desktop's own layers, the Dock's / Show Desktop's /
+/// Notification Center's overlays, full-screen system scrims, the cursor, invisible or empty windows.
+/// The title is the window's, else its owner's.
 pub fn on_display(raws: &[RawWin], d: (i32, i32, u32, u32)) -> Vec<Win> {
     let (dx, dy, dw, dh) = (d.0 as f64, d.1 as f64, d.2 as f64, d.3 as f64);
     raws.iter()
         .filter(|r| r.layer >= 0 && r.layer <= MAX_LAYER && !OVERLAY_LAYERS.contains(&r.layer))
+        .filter(|r| {
+            // Exclude any full-screen non-menubar overlay/scrim above layer 0 (e.g. WindowManager/Mission Control
+            // backdrops that would otherwise cut the entire virtual display wallpaper onto the Windows screen).
+            !(r.layer > 0 && !MENUBAR_LAYERS.contains(&r.layer) && r.w >= dw * 0.95 && r.h >= dh * 0.95)
+        })
         .filter(|r| r.alpha > 0.0 && r.w >= 1.0 && r.h >= 1.0)
         .filter(|r| r.x < dx + dw && r.x + r.w > dx && r.y < dy + dh && r.y + r.h > dy)
         .enumerate()
@@ -64,10 +95,30 @@ pub fn to_carry(raws: &[RawWin], d1: (i32, i32, u32, u32)) -> Vec<(u32, f64, f64
         .collect()
 }
 
-/// Display 1's menus (windows-only mode): what [`on_display`] reports on it above layer 0 — the menu bar (24), its
-/// status items (25), the menus and popups opened from them.
+/// Display 1's menus and auto-hiding Dock bar (windows-only / Coherence mode): what [`on_display`] reports on it
+/// above layer 0 — the menu bar (24), its status items (25), open menus/popups — plus the Dock bar (layer 20) when
+/// visibly popped out from auto-hide.
 pub fn menus_on(raws: &[RawWin], d1: (i32, i32, u32, u32)) -> Vec<Win> {
-    on_display(raws, d1).into_iter().filter(|w| w.layer > 0).collect()
+    let mut out: Vec<Win> = on_display(raws, d1).into_iter().filter(|w| w.layer > 0).collect();
+    let (dx, dy) = (d1.0 as f64, d1.1 as f64);
+    for r in raws.iter().filter(|r| is_dock_bar(r, d1)) {
+        out.push(Win {
+            wid: r.wid,
+            pid: r.pid,
+            layer: r.layer,
+            x: (r.x - dx).round() as i32,
+            y: (r.y - dy).round() as i32,
+            w: r.w.round() as u32,
+            h: r.h.round() as u32,
+            order: out.len() as u32,
+            title: if r.title.is_empty() {
+                r.owner.clone()
+            } else {
+                r.title.clone()
+            },
+        });
+    }
+    out
 }
 
 /// A mouse event to post (CGEventType's names).
@@ -267,6 +318,33 @@ mod tests {
         assert_eq!(pointer_events(0, RIGHT), vec![MouseEv::RightDown]);
         assert_eq!(pointer_events(RIGHT, RIGHT), vec![MouseEv::RightDragged]);
         assert_eq!(pointer_events(LEFT, RIGHT), vec![MouseEv::LeftUp, MouseEv::RightDown]);
+    }
+
+    #[test]
+    fn show_desktop_layer_18_and_fullscreen_overlays_are_excluded() {
+        let d2 = (1280, 0, 2048, 1152);
+        let raws = vec![
+            // Clicking the macOS desktop (Click wallpaper to reveal desktop) spawns a layer 18 overlay on every display
+            raw(96, 18, 1280.0, 0.0, 2048.0, 1152.0, "程序坞", ""),
+            // Fullscreen scrim at another overlay layer
+            raw(97, 100, 1280.0, 0.0, 2048.0, 1152.0, "WindowManager", ""),
+            // Real application window on display 2 must still be reported
+            raw(37, 0, 1400.0, 100.0, 800.0, 600.0, "Safari", "Apple"),
+        ];
+        let w = on_display(&raws, d2);
+        let ids: Vec<u32> = w.iter().map(|w| w.wid).collect();
+        assert_eq!(ids, vec![37]);
+    }
+
+    #[test]
+    fn dock_bar_detection_is_locale_independent_and_respects_autohide() {
+        let d1 = (0, 0, 1280, 800);
+        // Fullscreen layer-20 Dock container is excluded
+        assert!(!is_dock_bar(&raw(13, 20, 0.0, 0.0, 1280.0, 800.0, "程序坞", ""), d1));
+        // Auto-hidden Dock tucked below bottom edge (only 4 pt visible) is excluded
+        assert!(!is_dock_bar(&raw(13, 20, 320.0, 796.0, 640.0, 70.0, "程序坞", ""), d1));
+        // Revealed Dock pill bar (localized Chinese owner) is included
+        assert!(is_dock_bar(&raw(13, 20, 320.0, 722.0, 640.0, 72.0, "程序坞", ""), d1));
     }
 
     #[test]

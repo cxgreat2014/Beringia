@@ -50,7 +50,7 @@ How the files were made (fontTools 4.69, opentype-feature-freezer 1.32), from
 ```sh
 cat src/i18n/zh.rs src/i18n/en.rs > ui-text.txt
 U='U+0020-007E,U+00A0-00FF,U+2000-206F,U+2190-21FF,U+2212,U+2260-2265,U+3000-303F,U+FF00-FFEF'
-for w in 400:Regular 500:Medium 600:SemiBold 700:Bold 800:ExtraBold; do
+for w in 320:Regular 450:Medium 560:SemiBold 680:Bold 780:ExtraBold; do
   fonttools varLib.instancer 'NotoSansSC[wght].ttf' wght=${w%%:*} -o NotoSansSC-${w#*:}-full.ttf
 done
 mv NotoSansSC-Regular-full.ttf NotoSansSC-Regular.ttf

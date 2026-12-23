@@ -108,15 +108,27 @@ pub struct Palette {
 }
 
 /// The share of what is behind it that Windows' Acrylic (the window's system backdrop) lets through; its tint is
-/// the rest. Measured 2026-12-15 with red, then blue, behind the window (r0 fidelity-plan.md task 1): about half.
-pub const ACRYLIC_PASSES: f32 = 0.5;
+/// the rest. Lowered to 0.34 (from 0.50) so the window's own fill stays lighter and lets more of the frosted desktop
+/// show through clearly over Windows Acrylic.
+pub const ACRYLIC_PASSES: f32 = 0.34;
 
 /// The canvas's translucent `c`, which lies over the desktop only blurred, for a window over Acrylic, whose tint
-/// already hides part of the desktop: the alpha that lets the same share of the desktop through in the end.
+/// already hides part of the desktop: the alpha that lets the desktop shine through cleanly.
 pub fn over_acrylic(c: Color32) -> Color32 {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
     let through = ((1.0 - a as f32 / 255.0) / ACRYLIC_PASSES).min(1.0);
     Color32::from_rgba_unmultiplied(r, g, b, ((1.0 - through) * 255.0).round() as u8)
+}
+
+/// Adjust a palette when Windows Acrylic backdrop is active: keeps cards and the sidebar visibly translucent
+/// (macOS frosted-glass depth) instead of stacking heavy white fills on top of Acrylic's own tint.
+pub fn with_acrylic(mut p: Palette, light: bool) -> Palette {
+    if light {
+        p.sidebar = white(42);
+        p.card = white(74);
+        p.sidebar_box = white(56);
+    }
+    p
 }
 
 const fn rgb(hex: u32) -> Color32 {

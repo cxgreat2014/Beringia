@@ -1141,7 +1141,7 @@ mod tests {
         for f in [
             "work/gpu/dzn/install/lib/libvulkan_dzn.so",
             "work/gpu/dzn/remote-client/manifest.json",
-            "build/windows/beringia-windows.exe",
+            "build/windows/beringia-ui.exe",
             "build/tools/beringia/beringia-chand",
         ] {
             std::fs::create_dir_all(pre.join(f).parent().unwrap()).unwrap();

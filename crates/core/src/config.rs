@@ -169,6 +169,7 @@ const KEYS: &[Key] = &[
         Default::Str("keep"),
     ),
     key("network.enabled", Check::Bool, Default::Bool(true)),
+    key("share.drives", Check::Bool, Default::Bool(true)),
     key("share.windows_dir", Check::Str, Default::Str("")),
     key("boot.verbose", Check::Bool, Default::Bool(false)),
     key("paths.assets", Check::Str, Default::Str("")),

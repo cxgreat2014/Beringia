@@ -38,6 +38,16 @@ pub trait Platform {
     fn tick_hz(&mut self) -> u64 {
         0
     }
+    /// Release virtual display 2 when no presenter client is attached (e.g. live switch back to Desktop mode),
+    /// letting macOS automatically return every window back onto display 1.
+    fn release_display(&mut self) {}
+    /// Enable/restore macOS Dock auto-hide (enabled automatically while in Coherence / Windows mode).
+    fn set_dock_autohide(&mut self, _enable: bool) {}
+    /// Visible Dock pill bar bounds on display 1 (queried via Dock's AXList on macOS Tahoe, where the Dock's
+    /// CGWindow covers the entire display). Returns `None` when auto-hidden or unavailable.
+    fn dock_bar(&mut self, _d1: (i32, i32, u32, u32)) -> Option<RawWin> {
+        None
+    }
 }
 
 /// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
@@ -205,7 +215,25 @@ impl<P: Platform> Agent<P> {
                 self.errors.push(format!("window {wid} to display 2: {e}"));
             }
         }
-        let list = menus_on(&raws, d1);
+        let mut list = menus_on(&raws, d1);
+        if !list.iter().any(|w| w.layer == 20) {
+            if let Some(dock) = self.p.dock_bar(d1) {
+                if crate::logic::is_dock_bar(&dock, d1) {
+                    let (dx, dy) = (d1.0 as f64, d1.1 as f64);
+                    list.push(Win {
+                        wid: dock.wid,
+                        pid: dock.pid,
+                        layer: dock.layer,
+                        x: (dock.x - dx).round() as i32,
+                        y: (dock.y - dy).round() as i32,
+                        w: dock.w.round() as u32,
+                        h: dock.h.round() as u32,
+                        order: list.len() as u32,
+                        title: if dock.title.is_empty() { dock.owner } else { dock.title },
+                    });
+                }
+            }
+        }
         if self.last1.as_ref() == Some(&list) {
             return None;
         }
@@ -227,6 +255,22 @@ impl<P: Platform> Agent<P> {
             time: self.read,
             list,
         })
+    }
+
+    /// Called when the last presenter client disconnects (e.g. live switch back to Desktop mode): release virtual
+    /// display 2 so macOS returns all windows to display 1, and restore Dock auto-hide if we enabled it for Coherence.
+    pub fn on_idle(&mut self) {
+        self.p.set_dock_autohide(false);
+        self.p.release_display();
+        self.display = None;
+        self.asked = None;
+        self.inputs = None;
+        self.last = None;
+        self.last1 = None;
+        self.carried.clear();
+        self.buttons = 0;
+        self.drag1 = None;
+        self.edge = None;
     }
 
     /// A message from the presenter; the replies for every client.
@@ -265,6 +309,7 @@ impl<P: Platform> Agent<P> {
                         vec![]
                     }
                     Ok((id, x, y)) => {
+                        self.p.set_dock_autohide(mode == Mode::Windows);
                         self.asked = Some(a);
                         self.display = Some((Arrangement { d2_x: x, d2_y: y, ..a }, id));
                         self.inputs = Some(inputs);

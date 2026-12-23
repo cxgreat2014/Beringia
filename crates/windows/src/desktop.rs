@@ -11,12 +11,14 @@ use crate::input::letterbox;
 use crate::render::{Gpu, Target};
 use crate::vail::{Snapshot, View};
 use windows::core::{HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, RECT};
+use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, GetClientRect, GetWindowRect, IsIconic, IsZoomed, SetPropW, SetWindowPos, SetWindowTextW,
-    ShowWindow, CW_USEDEFAULT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-    SW_SHOWMAXIMIZED, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_MAXIMIZE,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    ShowWindow, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_MAXIMIZE, WS_OVERLAPPEDWINDOW,
+    WS_VISIBLE,
 };
 
 /// The window property that holds the guest's size (width << 16 | height), for examples/poke.rs.
@@ -32,23 +34,59 @@ pub struct Desktop {
     title: String,
     pub meter: Meter,
     pub rate: Option<f64>,
+    fitted_guest: bool,
+}
+
+/// Compute a crisp initial window size (client area below the bar) and centered position on the primary work area:
+/// prefers exact 1:1 or DPI-scaled aspect-matched dimensions capped at 88% of the work area so Desktop mode opens
+/// sharp and without black letterbox bars.
+fn initial_rect(guest: (u32, u32), dpi: u32, bar: i32) -> (i32, i32, i32, i32) {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: primary monitor work area
+    unsafe {
+        let m = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(m, &mut mi);
+    }
+    let work = mi.rcWork;
+    let ww = (work.right - work.left).max(640);
+    let wh = (work.bottom - work.top).max(480);
+    let max_w = ((ww as f64) * 0.88).round() as i32;
+    let max_h = ((wh as f64) * 0.88).round() as i32 - bar;
+    let scale = (dpi.max(96) as f64 / 96.0).max(1.0);
+    // Start from natural guest pixels (or DPI-scaled if monitor is high-DPI), preserving exact aspect ratio.
+    let mut cw = (guest.0 as f64 * scale).round() as i32;
+    let mut ch = (guest.1 as f64 * scale).round() as i32;
+    if cw > max_w || ch > max_h {
+        let s = (max_w as f64 / cw.max(1) as f64).min(max_h as f64 / ch.max(1) as f64);
+        cw = ((cw as f64 * s).round() as i32).max(320);
+        ch = ((ch as f64 * s).round() as i32).max(200);
+    }
+    let ow = cw;
+    let oh = ch + bar;
+    let x = work.left + ((ww - ow) / 2).max(0);
+    let y = work.top + ((wh - oh) / 2).max(0);
+    (x, y, ow, oh)
 }
 
 impl Desktop {
-    /// `activate`: take the focus when it opens (a desktop to use); a view-only window opens maximized behind the
-    /// one that has the focus, so that nothing typed elsewhere goes to it.
+    /// `activate`: take the focus when it opens (a desktop to use); a view-only window opens behind the one that has
+    /// the focus, so that nothing typed elsewhere goes to it.
     pub fn create(instance: HINSTANCE, title: &str, n: u32, activate: bool) -> Result<Desktop, String> {
-        // SAFETY: a window of the registered class, shown maximized
+        let (x, y, w, h) = initial_rect((1280, 800), 96, 28);
+        // SAFETY: a window of the registered class
         let hwnd = unsafe {
             let h = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 DESKTOP_CLASS,
                 &HSTRING::from(title),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | if activate { WINDOW_STYLE(0) } else { WS_MAXIMIZE },
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                1280,
-                800,
+                x,
+                y,
+                w,
+                h,
                 None,
                 None,
                 Some(instance),
@@ -64,7 +102,7 @@ impl Desktop {
                 WS_CHILD | WS_VISIBLE,
                 0,
                 0,
-                1280,
+                w,
                 28,
                 Some(h),
                 None,
@@ -82,7 +120,7 @@ impl Desktop {
                 0,
                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            let _ = ShowWindow(h, if activate { SW_SHOWMAXIMIZED } else { SW_SHOWNOACTIVATE });
+            let _ = ShowWindow(h, if activate { SW_SHOW } else { SW_SHOWNOACTIVATE });
             h
         };
         Ok(Desktop {
@@ -93,7 +131,13 @@ impl Desktop {
             title: title.to_string(),
             meter: Meter::default(),
             rate: None,
+            fitted_guest: !activate,
         })
+    }
+
+    /// Clear last presented frame marker (e.g. after switching back from hidden Windows mode) so next frame repaints.
+    pub fn invalidate(&mut self) {
+        self.last = None;
     }
 
     /// The whole client area: the bar and the picture's place below it.
@@ -144,6 +188,31 @@ impl Desktop {
             return Ok(false);
         }
         self.note_guest(s);
+        if !self.fitted_guest {
+            self.fitted_guest = true;
+            // SAFETY: query window DPI and fit initial un-maximized desktop window cleanly to guest aspect ratio
+            unsafe {
+                if !IsZoomed(self.hwnd).as_bool() {
+                    let dpi = GetDpiForWindow(self.hwnd).max(96);
+                    let bar = events::bar_of(self.hwnd);
+                    let c = self.client();
+                    let mut r = RECT::default();
+                    let _ = GetWindowRect(self.hwnd, &mut r);
+                    let frame_w = (r.right - r.left) - c.0 as i32;
+                    let frame_h = (r.bottom - r.top) - c.1 as i32 - bar;
+                    let (x, y, cw, ch_with_bar) = initial_rect((s.width, s.height), dpi, bar);
+                    let _ = SetWindowPos(
+                        self.hwnd,
+                        None,
+                        x,
+                        y,
+                        cw + frame_w,
+                        ch_with_bar + frame_h,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
         let client = self.full();
         let dst = self.place((s.width, s.height));
         if self.target.is_none() {

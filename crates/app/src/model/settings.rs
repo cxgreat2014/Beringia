@@ -2,6 +2,10 @@
 //! The machine's configuration (`beringia config show --json`) and what this PC has to give.
 use serde::Deserialize;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Config {
     pub cpus: u32,
@@ -33,6 +37,9 @@ pub struct Config {
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
+    /// Native BeringiaFS all-drives mount (`share.drives`; /Volumes/C, /Volumes/D... per ADR 0010 & 0020)
+    #[serde(default = "default_true")]
+    pub share_drives: bool,
     /// changes that take effect at the next start (a demo script's; the model counts its own, Model::pending_restart)
     #[serde(default)]
     pub pending_restart: u32,
@@ -86,6 +93,7 @@ impl Config {
             scroll_speed: st(&v["input"]["scroll_speed"], "medium"),
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
+            share_drives: v["share"]["drives"].as_bool().unwrap_or(true),
             pending_restart: 0,
             carve_gb: carve,
         })
@@ -150,6 +158,11 @@ impl Config {
             "startup.on_close",
             if new.on_close_sleep { "sleep" } else { "keep" }.into(),
         );
+        put(
+            self.share_drives != new.share_drives,
+            "share.drives",
+            new.share_drives.to_string(),
+        );
         out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
     }
 
@@ -177,6 +190,7 @@ impl Config {
     }
 
     /// How many of the settings a running macOS booted with differ from these: they wait for the next start.
+    /// (display.mode is live hot-switched without restarting macOS.)
     pub fn restart_changes(&self, booted: &Config) -> u32 {
         [
             self.cpus != booted.cpus,
@@ -184,8 +198,7 @@ impl Config {
             (self.width, self.height) != (booted.width, booted.height),
             self.scale != booted.scale,
             self.refresh != booted.refresh,
-            // the window's mode and display 2 are made when macOS starts
-            self.mode != booted.mode,
+            self.share_drives != booted.share_drives,
         ]
         .iter()
         .filter(|x| **x)

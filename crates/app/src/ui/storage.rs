@@ -14,25 +14,38 @@ use crate::theme::Palette;
 
 pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     let s = t(app.state.lang);
-    let has_disk = app.model.storage.disk.is_some();
+    let win_disk_path = app
+        .model
+        .storage
+        .disk
+        .as_ref()
+        .filter(|d| !d.path.ends_with("(WSL)"))
+        .map(|d| d.path.clone());
+    let has_win_disk = win_disk_path.is_some();
     form::head(ui, p, s.storage_sub, s.nav_storage, |ui, head| {
         let (r, rect) = form::head_button(ui, p, head.right(), head.center().y, s.new_disk, true, true);
         if r.clicked() {
             app.state.new_disk = true;
         }
-        form::head_button(
+        let (exp, _) = form::head_button(
             ui,
             p,
             rect.left() - 8.0,
             head.center().y,
             s.show_in_explorer,
             false,
-            has_disk,
+            has_win_disk,
         );
+        if exp.clicked() {
+            if let Some(path) = win_disk_path.as_deref() {
+                reveal_in_explorer(path);
+            }
+        }
     });
     disk_card(ui, app, p, s);
     let m = &app.model;
     let d = m.storage.disk.as_ref();
+    let is_vhdx = d.is_some_and(|d| !d.path.ends_with("(WSL)"));
     let mut auto = m.snapshots.as_ref().map(|x| x.0).unwrap_or(false);
     let off = matches!(m.machine.power, crate::model::machine::Power::Off { .. });
     let mut act: Option<Action> = None;
@@ -42,7 +55,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         form::section(ui, p, s.disk_file, None, |l| {
             let dir = d.map(|d| d.path.rsplit_once('\\').map(|x| x.0).unwrap_or(&d.path).to_string());
             l.row(s.location, Some(s.move_hint), |r: &mut Row| {
-                if r.tinted(s.move_, d.is_some() && off) {
+                if r.tinted(s.move_, is_vhdx && off) {
                     if let Some(dir) = pick_folder() {
                         act = Some(Action::MoveDisk(dir));
                     }
@@ -63,14 +76,14 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
                 r.value(&v, 13.0, Weight::Semibold, p.text);
             });
             l.row(s.max_size, None, |r: &mut Row| {
-                if r.tinted(s.grow, d.is_some() && off) {
+                if r.tinted(s.grow, is_vhdx && off) {
                     grow = true;
                 }
                 let v = d.map(|d| bytes(d.size_bytes)).unwrap_or_else(|| s.unknown.into());
                 r.value(&v, 13.0, Weight::Semibold, p.text);
             });
             l.row(s.reclaim, Some(s.reclaim_hint), |r: &mut Row| {
-                if r.tinted(s.compact, off && d.map(|d| d.sparse).unwrap_or(false)) {
+                if r.tinted(s.compact, is_vhdx && off && d.map(|d| d.sparse).unwrap_or(false)) {
                     act = Some(Action::CompactDisk);
                 }
             });
@@ -117,7 +130,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             // a snapshot is taken with macOS off: the row is there only then (the canvas's running storage has none)
             if off {
                 l.row(s.take_snapshot, Some(s.snapshot_note_short), |r: &mut Row| {
-                    if r.tinted(s.take, d.is_some()) {
+                    if r.tinted(s.take, is_vhdx) {
                         act = Some(Action::TakeSnapshot);
                     }
                 });
@@ -855,6 +868,16 @@ pub(crate) fn pick_file() -> Option<String> {
         s
     }
 }
+
+#[cfg(windows)]
+fn reveal_in_explorer(path: &str) {
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{path}"))
+        .spawn();
+}
+
+#[cfg(not(windows))]
+fn reveal_in_explorer(_path: &str) {}
 
 #[cfg(not(windows))]
 pub(crate) fn pick_file() -> Option<String> {

@@ -55,8 +55,13 @@ fn key_is_not_in_its_debug_text() {
 
 #[test]
 fn package_kernel_reads_the_name() {
-    let n = "beringia-runtime-0.1.0-wsl6.18.58.1-microsoft-standard-WSL2.tar.zst";
+    let n = "beringia-wsl-runtime-0.2.0-6.18.58.1.tar.zst";
     assert_eq!(package_kernel(n).as_deref(), Some("6.18.58.1-microsoft-standard-WSL2"));
+    let legacy = "beringia-runtime-0.1.0-wsl6.18.58.1-microsoft-standard-WSL2.tar.zst";
+    assert_eq!(
+        package_kernel(legacy).as_deref(),
+        Some("6.18.58.1-microsoft-standard-WSL2")
+    );
     assert_eq!(package_kernel("ubuntu.tar.gz"), None);
 }
 
@@ -159,6 +164,8 @@ impl Host for Scripted {
 
 fn request(key: bool) -> Request {
     Request {
+        program_dir: None,
+        add_to_path: false,
         dir: PathBuf::from("/x/Beringia 测试"),
         distro: "Beringia".into(),
         key: key.then(|| Key::parse(&"k".repeat(64)).unwrap()),

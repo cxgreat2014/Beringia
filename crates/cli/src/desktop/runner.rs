@@ -338,6 +338,22 @@ pub fn cmd_stop(instance: u32, as_json: bool) -> i32 {
         }
         return 1;
     }
+    // Wait for `beringia desktop` (`desktop.pid`) to finish post-shutdown cleanup (log harvest, net down, removing
+    // desktop.pid) before reporting "stopped", otherwise an immediate Restart -> `beringia start` sees the old
+    // desktop.pid still alive and aborts with "already starting".
+    if let Some(p) = pid {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while pid_alive(p) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if pid_alive(p) {
+            term();
+            let grace = Instant::now() + Duration::from_secs(5);
+            while pid_alive(p) && Instant::now() < grace {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
     write_status(&sdir, "stopped", "");
     if as_json {
         println!("{}", status_line("stopped", "", instance));

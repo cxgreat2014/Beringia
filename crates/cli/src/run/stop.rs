@@ -185,6 +185,10 @@ pub fn stop(env: &Env, sys: &Sys, unload: bool) -> Result<(), String> {
         }
     }
 
+    let fs_script = env.root().join("tools/fs/beringia-fs.sh");
+    if fs_script.is_file() {
+        let _ = sys.quiet(&fs_script.to_string_lossy(), ["down"]);
+    }
     let share = env.root().join("tools/net/beringia-share.sh");
     if !sys.quiet(&share.to_string_lossy(), ["down"]) {
         eprintln!("tools/net/beringia-share.sh down failed");
