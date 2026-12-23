@@ -8,12 +8,12 @@ For milestones and priorities see [../ROADMAP.md](../ROADMAP.md); for closed iss
 ---
 
 ## 1. Display smoothness beyond 60 fps (target: 144 Hz at 1920x1080)
-- **State**: Route C's >= 55 fps display acceptance gate is **passed** (`7dbde5ae`, 3 consecutive PASS runs: Phase A 61.4–67.6 fps, Phase B 65.3–71.0 fps, `metaltest --iosurface` 5/5 ok, `unknown=0 dropped=0 ack_fail=0`; [2026-12-09-display-frame-rate.md](research/2026-12-09-display-frame-rate.md) §8).
-- **Remaining gap to 144 Hz at 1080p**: Host zero-copy (`ShareWithHost` / `vail_supported`) is `0` on the current WSLg host ([2026-12-06-vail-recheck.md](research/2026-12-06-vail-recheck.md)), so pixel copies remain on the display path.
+- **State**: Route C's >= 55 fps display acceptance gate is **passed** (`7dbde5ae`, 3 consecutive PASS runs: Phase A 61.4–67.6 fps, Phase B 65.3–71.0 fps, `metaltest --iosurface` 5/5 ok, `unknown=0 dropped=0 ack_fail=0`; [2026-12-09-display-frame-rate.md](research/2026-12-09-display-frame-rate.md) §8). In `v1.0.0`, the Windows presenter (`beringia-windows.exe`) and `beringia desktop` wire `--refresh 60|120|144`, `IDXGIFactory5` `ALLOW_TEARING`, triple-buffered DComp/HWND swap chains, adaptive high-refresh pacing, and a 4 ms `gpud` pending deadline across Window / Hybrid / Coherence modes.
+- **Remaining platform limit**: Host zero-copy (`ShareWithHost` / `vail_supported`) is `0` on the current WSLg host ([2026-12-06-vail-recheck.md](research/2026-12-06-vail-recheck.md)), so CPU readback copies remain on the display path until WSLg exposes cross-VM GPU surface sharing.
 
-## 2. Integrated GPU hardware validation & multi-instance Windows UI
-- **Integrated GPUs**: Systems without `/dev/dxg`, `dzn_icd.json`, or `beringia-gpud` now automatically fall back to the software display path (`beringia_metal=0 beringia_present=0` + `beringia-viewer`) in `beringia desktop` (`78887382`). Intel/AMD integrated D3D12 GPUs remain untested on physical hardware.
-- **Control panel multi-instance UI**: Dynamic multi-instance kernel/CLI support (up to 64 instances, [ADR 0019](adr/0019-dynamic-multi-instance.md)) is complete (`855405bb`); adding multi-instance UI & watchdog support to `beringia-ui.exe` / `beringiad.exe` is deferred.
+## 2. Integrated GPU hardware validation
+- **Integrated GPUs**: Systems without `/dev/dxg`, `dzn_icd.json`, or `beringia-gpud` automatically fall back to the software display path (`beringia_metal=0 beringia_present=0` + `beringia-viewer`) in `beringia desktop` (`78887382`), and multi-GPU systems can explicitly pick an adapter via `beringia gpus` / `display.gpu`. Physical Intel/AMD integrated D3D12 GPUs remain untested on hardware.
+- **Control panel multi-instance UI**: Shipped in `v0.6.0` (`beringia-ui.exe --instance <0..63>` + per-instance locks, VAIL2 section/window targeting, and multi-instance `beringiad.exe` watchdog support across all 64 [ADR 0019](adr/0019-dynamic-multi-instance.md) slots).
 
 ## 3. System image & security posture (accepted design posture)
 - **Unsealed System volume, SIP `0x6f` & AMFI off (pragmatic decision, 2026-12-22)**: Keeping `csrActiveConfig = 0x6f` (`CSR_ALLOW_UNRESTRICTED_FS`), `amfi_get_out_of_my_way=1`, and an unsealed read-only System volume (`Sealed: No`) is an **accepted design posture** for personal and developer installs — including self-setup (`own` mode, [ADR 0018](adr/0018-the-user-sets-macos-up.md)) — rather than a release blocker:

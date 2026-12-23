@@ -1,9 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Shared macOS C/ObjC definitions for `beringia-guest-probes` binaries.
 
+/// Platform-independent IOKit status codes and geometry helpers shared with probe binaries and unit tests.
+pub mod common {
+    pub const fn iokit_common_err(code: u32) -> i32 {
+        (0xe000_0000u32 | code) as i32
+    }
+
+    pub const KERN_SUCCESS: i32 = 0;
+    pub const KERN_FAILURE: i32 = 5;
+    pub const KIO_RETURN_BAD_ARGUMENT: i32 = iokit_common_err(0x2c2);
+    pub const KIO_RETURN_EXCLUSIVE_ACCESS: i32 = iokit_common_err(0x2c5);
+    pub const KIO_RETURN_UNSUPPORTED: i32 = iokit_common_err(0x2c7);
+    pub const KIO_RETURN_NOT_OPEN: i32 = iokit_common_err(0x2cd);
+    pub const KIO_RETURN_TIMEOUT: i32 = iokit_common_err(0x2d6);
+    pub const KIO_MAP_ANYWHERE: u32 = 1;
+
+    /// Validate BGRX pixel buffer stride and size for `metaltest --iosurface` and framebuffer probes.
+    pub fn valid_bgrx_surface(width: u32, height: u32, stride: u32) -> bool {
+        width > 0
+            && height > 0
+            && stride >= width.saturating_mul(4)
+            && (stride as u64).saturating_mul(height as u64) <= (256u64 << 20)
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[allow(non_upper_case_globals, dead_code)]
 pub mod mac {
+    pub use crate::common::{
+        iokit_common_err, KERN_FAILURE, KERN_SUCCESS, KIO_MAP_ANYWHERE, KIO_RETURN_BAD_ARGUMENT,
+        KIO_RETURN_EXCLUSIVE_ACCESS, KIO_RETURN_NOT_OPEN, KIO_RETURN_TIMEOUT, KIO_RETURN_UNSUPPORTED,
+    };
     use objc2::encode::{Encode, Encoding};
     use std::ffi::{c_char, c_void, CStr};
 
@@ -43,19 +71,6 @@ pub mod mac {
     pub const KCF_NUMBER_SINT32_TYPE: isize = 3;
     pub const KCF_NUMBER_LONG_TYPE: isize = 10;
     pub const KCF_NUMBER_DOUBLE_TYPE: isize = 13;
-
-    pub const fn iokit_common_err(code: u32) -> i32 {
-        (0xe000_0000u32 | code) as i32
-    }
-
-    pub const KERN_SUCCESS: i32 = 0;
-    pub const KERN_FAILURE: i32 = 5;
-    pub const KIO_RETURN_BAD_ARGUMENT: i32 = iokit_common_err(0x2c2);
-    pub const KIO_RETURN_EXCLUSIVE_ACCESS: i32 = iokit_common_err(0x2c5);
-    pub const KIO_RETURN_UNSUPPORTED: i32 = iokit_common_err(0x2c7);
-    pub const KIO_RETURN_NOT_OPEN: i32 = iokit_common_err(0x2cd);
-    pub const KIO_RETURN_TIMEOUT: i32 = iokit_common_err(0x2d6);
-    pub const KIO_MAP_ANYWHERE: u32 = 1;
 
     /// # Safety
     /// `s` must be a valid `CFStringRef` or null.
@@ -167,5 +182,30 @@ pub mod mac {
 
     extern "C" {
         pub static mach_task_self_: u32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::common::*;
+
+    #[test]
+    fn iokit_error_codes_match_darwin_constants() {
+        assert_eq!(KERN_SUCCESS, 0);
+        assert_eq!(KERN_FAILURE, 5);
+        assert_eq!(KIO_RETURN_BAD_ARGUMENT as u32, 0xe000_02c2);
+        assert_eq!(KIO_RETURN_EXCLUSIVE_ACCESS as u32, 0xe000_02c5);
+        assert_eq!(KIO_RETURN_UNSUPPORTED as u32, 0xe000_02c7);
+        assert_eq!(KIO_RETURN_NOT_OPEN as u32, 0xe000_02cd);
+        assert_eq!(KIO_RETURN_TIMEOUT as u32, 0xe000_02d6);
+    }
+
+    #[test]
+    fn bgrx_surface_validation_covers_1080p_and_rejects_bad_geometry() {
+        assert!(valid_bgrx_surface(1920, 1080, 1920 * 4));
+        assert!(valid_bgrx_surface(1280, 800, 5120));
+        assert!(!valid_bgrx_surface(0, 1080, 7680));
+        assert!(!valid_bgrx_surface(1920, 1080, 1920 * 3));
+        assert!(!valid_bgrx_surface(16384, 16384, 16384 * 4));
     }
 }

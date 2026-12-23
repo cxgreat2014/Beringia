@@ -2989,3 +2989,51 @@ pub extern "C" fn xm2v_texture_display_readback(
         0,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_and_guard_capture_errors_and_panics() {
+        assert_eq!(guard(-1, || Ok(42)), 42);
+        assert_eq!(guard(-1, || Err("boom".to_string())), -1);
+        LAST_ERR.with(|cell| {
+            let s = CStr::from_bytes_with_nul(&cell.borrow()).unwrap().to_str().unwrap().to_string();
+            assert_eq!(s, "boom");
+        });
+        assert_eq!(guard(-2, || -> Result<i32, String> { panic!("kaboom") }), -2);
+        LAST_ERR.with(|cell| {
+            let s = CStr::from_bytes_with_nul(&cell.borrow()).unwrap().to_str().unwrap().to_string();
+            assert_eq!(s, "panic: kaboom");
+        });
+    }
+
+    #[test]
+    fn copy_str_and_raw_helpers_validate_bounds() {
+        let mut buf = [0 as c_char; 5];
+        assert_eq!(copy_str("beringia", buf.as_mut_ptr(), buf.len()), 8);
+        let got = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_str().unwrap();
+        assert_eq!(got, "beri");
+        assert_eq!(copy_str("abc", std::ptr::null_mut(), 10), 3);
+        assert!(cstr_opt(std::ptr::null()).is_none());
+
+        assert!(matches!(raw_load(0), Ok(LoadAction::DontCare)));
+        assert!(matches!(raw_load(2), Ok(LoadAction::Clear)));
+        assert!(raw_load(99).is_err());
+        assert!(matches!(raw_store(1), Ok(StoreAction::Store)));
+        assert!(raw_store(99).is_err());
+
+        // Null pointers and invalid pixel formats are rejected cleanly before touching Vulkan.
+        assert!(!xm2v_texture_display_readback(
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            1,
+            1,
+            1920,
+            1080,
+            0x42475241,
+            1920 * 4
+        ));
+    }
+}

@@ -270,6 +270,10 @@ impl Config {
                 .flat_map(|d| ["--sound-output".to_string(), d.clone()]),
         )
         .collect();
+        if matches!(self.refresh, 120 | 144) {
+            out.push("--refresh".into());
+            out.push(self.refresh.to_string());
+        }
         if !self.clipboard {
             out.push("--no-clipboard".into());
         }

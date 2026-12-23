@@ -366,3 +366,57 @@ pub fn apfs_golden() -> Vec<u8> {
         },
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn der_and_im4p_encode_short_and_long_lengths() {
+        assert_eq!(der(0x04, b"hi"), vec![0x04, 2, b'h', b'i']);
+        let big = vec![0x5a; 300];
+        let encoded = der(0x04, &big);
+        assert_eq!(&encoded[..4], &[0x04, 0x82, 0x01, 0x2c]);
+        assert_eq!(encoded.len(), 4 + 300);
+
+        let wrapped = im4p(b"krnl", "test", b"payload");
+        assert_eq!(wrapped[0], 0x30);
+        assert!(wrapped.windows(4).any(|w| w == b"IM4P"));
+        assert!(wrapped.windows(4).any(|w| w == b"krnl"));
+    }
+
+    #[test]
+    fn pbze_pbzx_cpio_aar_manifest_and_apfs_golden_are_well_formed() {
+        let n1 = noise(1024, 42);
+        let n2 = noise(1024, 42);
+        assert_eq!(n1, n2);
+        assert_ne!(n1, noise(1024, 43));
+
+        let z = pbze(b"hello world hello world hello world", 16);
+        assert_eq!(&z[..4], b"pbze");
+
+        let x = pbzx(&[(b"raw", false), (b"compressed-payload-data", true)]);
+        assert_eq!(&x[..4], b"pbzx");
+
+        let cpio = cpio_odc(&[("usr/bin/hello", 0o100755, b"hi")]);
+        assert!(cpio.starts_with(b"070707"));
+        assert!(cpio.windows(10).any(|w| w == b"TRAILER!!!"));
+
+        let mut aar = Aar::new();
+        aar.dir("Library");
+        aar.file("Library/a.txt", b"abc", &[("com.apple.quarantine", b"0081")]);
+        aar.symlink("Library/link", "a.txt");
+        let aar_bytes = aar.finish();
+        assert!(aar_bytes.starts_with(b"AA01"));
+
+        let man = manifest(b"./etc/hosts type=file\n");
+        assert!(man.windows(4).any(|w| w == b"xmtr"));
+
+        let apfs = apfs_golden();
+        assert_eq!(apfs.len(), 4096 * 8);
+        assert_eq!(&apfs[32..36], b"NXSB");
+        assert_eq!(&apfs[4096 + 32..4096 + 36], b"NXSB");
+        assert_eq!(&apfs[4 * 4096 + 32..4 * 4096 + 36], b"APSB");
+        assert_eq!(&apfs[4 * 4096 + 704..4 * 4096 + 718], b"BeringiaSystem");
+    }
+}

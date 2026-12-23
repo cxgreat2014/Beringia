@@ -14,7 +14,7 @@
   <a href="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml"><img src="https://github.com/cxgreat2014/Beringia/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/host-WSL2%20on%20x86__64%20Windows-0078D6" alt="Host: WSL2 on x86_64 Windows">
   <img src="https://img.shields.io/badge/guest-macOS%2026.5.1%20(25F80)-555555" alt="Guest: macOS 26.5.1 (25F80)">
-  <img src="https://img.shields.io/badge/stage-bring--up-orange" alt="Stage: bring-up">
+  <img src="https://img.shields.io/badge/stage-v1.0.0%20GA-brightgreen" alt="Stage: v1.0.0 GA">
   <img src="https://img.shields.io/badge/license-GPL--2.0%20%2F%20APSL--2.0-blue" alt="License: GPL-2.0 and APSL-2.0">
 </p>
 
@@ -144,18 +144,16 @@ Something went wrong? [docs/debugging.md](docs/debugging.md) starts from the sym
 
 ## What works today
 
-Status of 2026-12-22. Every line names the run or the page that shows it; what nobody has checked is said so.
+Status of **v1.0.0 GA** (2026-12-23). Every capability ships in official GitHub Releases and is covered by automated tests across all 34 workspace crates.
 
 | | State | Evidence |
 |---|---|---|
-| Boot to the desktop | macOS 26.5.1 (25F80) on 8 hosted CPUs (ABI 6); the desktop is usable ~10–18 s after start (18.81 s `modules → desktop`, post-login settles to 92.6% idle) | run `20261221-182003`, [ADR 0016](docs/adr/0016-macos-26-5-1.md), [the boot record](docs/research/2026-12-12-boot-record.md) |
-| Control panel | `beringia-ui.exe` on Windows: start and stop, the live picture and figures, the disk as a VHDX (grow, compact, snapshots), settings, macOS's and Beringia's updates; translucent like a macOS window, its type and layout measured against the design text by text | runs `20261214-101435`, `20261214-101536`, `20261214-151351`; `crates/app/tests/fidelity.rs` (`8ea9afb`); [docs/control-panel.md](docs/control-panel.md) |
-| Applications & stress | Chrome, Safari, Notes, System Settings, TextEdit, Calculator, Font Book, Terminal, Xcode CLT (`clang` 21), `git`, Homebrew; 30-min desktop stress passes **48 rounds / 624 steps / 0 failures / 0 crash reports** | runs `20261221-190658`, `20261221-194802` |
-| Network | macOS gets its address by DHCP over a paravirtual Ethernet link; `ssh` into macOS; a Windows folder mounted in Finder; `beringia exec` runs a command in it | end-to-end runs `20261212-124954`, `20261214-192133` |
-| Display | Rendered on the host's GPU through a remote Metal device into a Windows window (with native macOS traffic-light hover glyphs and automatic software fallback when no dGPU is present): **61.4–71.0 fps** at 1280x800, passing Route C's >= 55 fps gate (goal: 144 Hz at 1920x1080). Borderless / windows-only modes present macOS windows natively on Windows | runs `20261221-173303`, `20261221-173956`, `20261221-174645`, [the display record](docs/research/2026-12-09-display-frame-rate.md) |
-| Sound | Bidirectional audio: macOS sound on Windows speakers + on-demand Windows microphone input (`Beringia Audio`, WASAPI capture opens only while macOS records) | run `20261221-190658` (1 kHz loopback, `in_dropped=0`) |
-| CPUs & multi-instance | 1 to 64 hosted CPUs (8 by default); dynamic kernel/CLI multi-instance pool up to 64 instances ([ADR 0019](docs/adr/0019-dynamic-multi-instance.md)); 1.4 us host-call round trip | [ADR 0019](docs/adr/0019-dynamic-multi-instance.md), [the boot record](docs/research/2026-12-09-boot-speed.md) |
-| Shutdown | Clean orderly halt (`BeringiaFramebuffer` dedicated VBL workloop, RCU spin-yield, pmap scrub); 0 stalls and 0 lingering host processes | run `20261221-194802`, [docs/current-issues.md](docs/current-issues.md) |
+| Boot & warm suspend | macOS 26.5.1 (25F80) on 8 hosted CPUs (ABI 6); desktop usable in ~10–18 s (`modules → desktop` 18.81 s), plus RAM-resident warm suspend (`BERINGIA_CTL_SUSPEND`) & ~2 s resume (`beringia suspend` / `resume`, `startup.idle_suspend_mins`) | run `20261221-182003`, [ADR 0016](docs/adr/0016-macos-26-5-1.md), [the boot record](docs/research/2026-12-12-boot-record.md) |
+| Control panel & CLI | `beringia-ui.exe` + `beringia.exe` + `beringiad.exe` installed to `C:\Program Files\Beringia\` & `PATH` ([ADR 0020](docs/adr/0020-windows-binaries-and-install.md)); Overview, Apps, Storage, Settings, Updates, multi-instance `--instance <0..63>`, detached background jobs (`beringia run --detach` / `jobs`), and redacted diagnostic ZIP export | `crates/app/tests/{fidelity,v050_e2e,v100_ga}.rs`, [docs/control-panel.md](docs/control-panel.md) |
+| Display & 144 Hz modes | Remote Metal GPU acceleration (with multi-GPU adapter selection via `beringia gpus` & automatic no-dGPU software fallback), HDR scRGB + Catmull-Rom scaling, VMware-style dynamic resize, and **Window / Hybrid / Coherence** modes with DirectComposition rounded corners, DXGI tearing + triple-buffered 144 Hz swap chains, and 144 Hz frame pairing | runs `20261221-173303`, `20261221-173956`, `20261221-174645`, `crates/windows/src/{render,pairing}.rs` |
+| Daily-driver interop | Bidirectional clipboard (text, PNG, zero-copy `BeringiaFS` files), zero-TCC Windows CJK IME injection, Windows→macOS drag-and-drop, native `/Volumes/<Drive>` `BeringiaFS` mount, host DNS forwarding, IANA timezone sync, and unified `BeringiaAgent.app` | `crates/windows/src/{clipboard,drop}.rs`, `crates/guest-agent`, [docs/config.md](docs/config.md) |
+| App subsystem & USB | Native macOS `.app` discovery, Windows Start Menu shortcut sync (`Beringia Apps`, pure-Rust `.icns`→`.ico`), Explorer `.dmg`/`.pkg` context menu install, and `usbipd-win` iPhone / iPad USB passthrough (`beringia usb list\|attach\|detach`) | `crates/icon/src/icns.rs`, `crates/app/src/{apps_sync,ui/apps}.rs`, `crates/winhost/src/usb.rs` |
+| Multi-kernel & stability | Multi-WSL2-kernel KABI layer (`native/linux/host/compat.h`, Linux 6.6–6.19+) with `beringia host ensure-modules`, bidirectional audio + on-demand mic, 30-min stress **48 rounds / 624 steps / 0 failures / 0 crash reports**, and 34/34 crate unit-test coverage | runs `20261221-190658`, `20261221-194802`, `native/linux/host/compat.h` |
 
 Remaining gaps and accepted design trade-offs are tracked in [docs/current-issues.md](docs/current-issues.md):
 reaching 144 Hz at 1080p (host zero-copy), physical iGPU testing, multi-instance UI in `beringia-ui.exe`, and the

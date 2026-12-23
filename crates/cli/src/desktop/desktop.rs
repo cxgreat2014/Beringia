@@ -315,6 +315,32 @@ pub fn redock_window_options(redock: &str) -> Vec<String> {
     vec!["--redock".into(), val.into()]
 }
 
+/// Target display refresh rate from `BERINGIA_DISPLAY_REFRESH` or `display.refresh` (`60`, `120`, or `144` Hz).
+fn display_refresh() -> u32 {
+    let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
+    let raw = std::env::var("BERINGIA_DISPLAY_REFRESH")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            c.as_ref()
+                .and_then(|c| c.get("display.refresh").ok().map(|v| v.to_string()))
+        })
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(60);
+    match raw {
+        120 | 144 => raw,
+        _ => 60,
+    }
+}
+
+/// Extra window options for high-refresh targets (`120` or `144` Hz); omitted at default `60` Hz.
+pub fn refresh_window_options(refresh: u32) -> Vec<String> {
+    match refresh {
+        120 | 144 => vec!["--refresh".into(), refresh.to_string()],
+        _ => Vec::new(),
+    }
+}
+
 /// Read `v0.4.0` interop flags (`share.clipboard`, `share.clipboard_files`, `input.ime_passthrough`) from config.
 fn interop_settings() -> (bool, bool, bool) {
     let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
@@ -387,6 +413,7 @@ pub fn window_options(mode: &str, menubar: &str, distro: &str, owner: &str, cli:
 /// a line: what `beringia desktop` gives the window, for the control panel's reopened window. None in the desktop mode.
 pub fn window_args(env: &Env) -> Result<i32, String> {
     let (mode, menubar, redock) = display_mode();
+    let refresh = display_refresh();
     let (sound_out, sound_in) = sound_devices();
     let (clip, clip_files, ime) = interop_settings();
     let (_, _, owner) = owner(env);
@@ -394,6 +421,7 @@ pub fn window_args(env: &Env) -> Result<i32, String> {
     let distro = machine::wsl_distro(&Sys::from_env());
     let mut args = window_options(&mode, &menubar, &distro, &owner, &exe().display().to_string(), bi);
     args.extend(redock_window_options(&redock));
+    args.extend(refresh_window_options(refresh));
     args.extend(sound_window_options(&sound_out, &sound_in));
     args.extend(interop_window_options(clip, clip_files, ime));
     for a in args {
@@ -796,6 +824,11 @@ fn go(
         log_dir.display()
     ));
     let (mode, menubar, redock) = display_mode();
+    let refresh = display_refresh();
+    if refresh >= 120 && std::env::var_os("BERINGIA_DISPLAY_PENDING_MS").is_none() {
+        // Keep gpud pending-frame hold strictly inside the 144 Hz (6.944 ms) frame budget.
+        std::env::set_var("BERINGIA_DISPLAY_PENDING_MS", "4");
+    }
     let (sound_out, sound_in) = sound_devices();
     let (clip, clip_files, ime) = interop_settings();
     let mut options = window_options(
@@ -807,6 +840,7 @@ fn go(
         run.bi,
     );
     options.extend(redock_window_options(&redock));
+    options.extend(refresh_window_options(refresh));
     options.extend(sound_window_options(&sound_out, &sound_in));
     options.extend(interop_window_options(clip, clip_files, ime));
     run.side = Some(if software {

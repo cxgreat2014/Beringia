@@ -7,7 +7,7 @@ members = ["crates/*", "xtask"]
 exclude = ["crates/m2v-bridge"]
 
 [workspace.package]
-version = "0.6.0"
+version = "1.0.0"
 edition = "2021"
 license = "GPL-2.0-only"
 publish = false

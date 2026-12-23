@@ -12,6 +12,15 @@ use beringia_displays::proto::Win;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Maximum frame interval in microseconds for a 144 Hz display target (`1_000_000 / 144 = 6944 us`).
+pub const MAX_144HZ_BUDGET_US: u64 = 6_944;
+
+/// Target frame period for a configured refresh rate (`60`, `120`, or `144` Hz).
+pub fn target_frame_period(refresh_hz: u32) -> Duration {
+    let hz = refresh_hz.clamp(30, 240) as u64;
+    Duration::from_micros(1_000_000 / hz)
+}
+
 /// What a frame is cut with.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Choice<'a> {
@@ -601,5 +610,38 @@ mod tests {
             p.reads.len(),
             p.lists.len()
         );
+    }
+
+    /// 144 Hz frame pacing across Hybrid & Coherence modes: 144 consecutive frames at 6.944 ms cadence paired against
+    /// 3 ms active drag reads must pair 100% of frames with zero late frames and monotonic window positions.
+    #[test]
+    fn pairing_sustains_144hz_without_dropping_frames() {
+        assert_eq!(target_frame_period(144), Duration::from_micros(MAX_144HZ_BUDGET_US));
+        assert_eq!(target_frame_period(120), Duration::from_micros(8_333));
+        assert_eq!(target_frame_period(60), Duration::from_micros(16_666));
+
+        let mut p = Pairing::new(Duration::ZERO, Duration::from_millis(100));
+        p.clock(1_000_000); // 1 tick = 1 us
+        let t0 = Instant::now();
+        // Pre-feed 3 ms drag reads across 1.1 seconds (moving 1 px per ms)
+        for step in 0..=370u64 {
+            let us = 10_000 + step * 3_000;
+            p.list(us, &at((step * 3) as i32));
+            p.heard(t0 + Duration::from_micros(step * 3_000));
+        }
+        let mut prev_x = -1;
+        for frame_idx in 0..144u64 {
+            let frame_us = 10_000 + frame_idx * MAX_144HZ_BUDGET_US;
+            let now = t0 + Duration::from_micros(frame_idx * MAX_144HZ_BUDGET_US);
+            let cur_x = x(p.frame(frame_us, now));
+            assert!(
+                cur_x >= prev_x,
+                "144 Hz interpolated x regressed at frame {frame_idx}: {cur_x} < {prev_x}"
+            );
+            prev_x = cur_x;
+        }
+        assert_eq!(p.paired, 144);
+        assert_eq!(p.late, 0);
+        assert_eq!(p.held_frames, 0);
     }
 }

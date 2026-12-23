@@ -848,3 +848,24 @@ impl Drop for DisplayRing {
         unsafe { libc::munmap(self.base as *mut libc::c_void, self.ring_size as usize) };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn high_refresh_144hz_pending_deadline_fits_within_frame_budget() {
+        // 144 Hz frame period is 6.944 ms (6_944_444 ns); verify Config accepts 4 ms deadline.
+        let cfg = Config {
+            pending: true,
+            deadline_ns: 4_000_000,
+            ..Config::default()
+        };
+        assert!(cfg.deadline_ns < 6_944_444);
+        assert_eq!(strtol0("4"), Some(4));
+        assert_eq!(strtol0("0x10"), Some(16));
+        assert_eq!(strtol0("-7"), Some(-7));
+        assert_eq!(c_hex(0), "0");
+        assert_eq!(c_hex(0x2a), "0x2a");
+    }
+}

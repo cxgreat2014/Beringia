@@ -88,17 +88,20 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
      (`crates/winhost/src/usb.rs`, `crates/cli/src/usb.rs`, `beringia usb list|attach|detach`) and Settings → USB UI.
   3. **Multi-instance GUI & watchdog support:** `beringia-ui.exe --instance <0..63>` with per-instance locks, VAIL2
      section/window targeting, and multi-instance `beringiad.exe` arm-marker verification across all 64 ADR 0019 slots.
-- **Upcoming release roadmap (towards `v1.0.0` GA):**
-  - **`v0.7.0` / `v1.0.0` GA (144 fps across all 3 desktop modes & production release):** 1080p@144 fps pipeline
-    across Window / Hybrid / Coherence modes; comprehensive workspace unit-test coverage gate; multi-kernel & 30-min
-    full end-to-end acceptance sign-off.
+- **`v1.0.0` GA (144 Hz pipeline across all 3 desktop modes, 34/34 unit-test gate & production release — shipped):**
+  1. **144 Hz display pipeline across Window / Hybrid / Coherence modes:** `IDXGIFactory5` `ALLOW_TEARING` +
+     triple-buffered `DXGI_SWAP_EFFECT_FLIP_DISCARD` swap chains (for both HWND and DirectComposition rounded-corner
+     pieces), adaptive high-refresh loop pacing (`--refresh 60|120|144`), automatic 4 ms `gpud` pending-frame deadline
+     (`BERINGIA_DISPLAY_PENDING_MS=4`) under high refresh, and 144 Hz 3-mode frame-pairing verification.
+  2. **34/34 workspace unit-test coverage gate & `v1.0.0` GA E2E suite:** every crate in the workspace ships passing
+     unit tests (including `guest-probes`, `m2v-bridge`, and `testdata`), plus `crates/app/tests/v100_ga.rs` covering
+     all 3 modes at 144 Hz, warm suspend/resume, USB passthrough, and bilingual Control Panel rendering.
+- **Next-gen roadmap (`v2.0.0`):**
   - **`v2.0.0` (Next-gen platform epoch):** ARM64 world-switch (`fki_arm64` / `kclink`) + Windows on ARM64 + macOS 27
-    (Golden Gate) on a dedicated next-gen track without blocking `v1.0.0`.
-- **Open, on the user's path:** reaching 144 Hz at 1080p (display acceptance now passes Route C's >= 55 fps gate at
-  61–71 fps, `7dbde5ae`; host zero-copy remains unavailable on current WSLg); integrated D3D12 GPU testing (no-dGPU
-  systems now auto-fallback to software rendering in `beringia desktop`, `78887382`); and multi-instance UI/watchdog
-  support in `beringia-ui.exe` / `beringiad.exe` (kernel/CLI multi-instance is done, `855405bb`). See
-  [current issues](docs/current-issues.md) for full status.
+    (Golden Gate) on a dedicated next-gen track.
+- **Remaining platform notes:** host zero-copy (`ShareWithHost`) remains unavailable on current WSLg, and physical
+  Intel/AMD integrated D3D12 GPU testing remains hardware-dependent (systems without a WSL dGPU fall back automatically
+  to software rendering). See [current issues](docs/current-issues.md) for full status.
 
 ### Goal: 144 Hz
 

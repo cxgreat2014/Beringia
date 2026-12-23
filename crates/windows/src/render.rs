@@ -40,9 +40,10 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIAdapter, IDXGIDevice1, IDXGIFactory2, IDXGIOutput6, IDXGISwapChain1, IDXGISwapChain3, DXGI_MWA_NO_ALT_ENTER,
-    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
-    DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIAdapter, IDXGIDevice1, IDXGIFactory2, IDXGIFactory5, IDXGIOutput6, IDXGISwapChain1, IDXGISwapChain3,
+    DXGI_FEATURE_PRESENT_ALLOW_TEARING, DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING,
+    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
@@ -241,6 +242,7 @@ pub struct Gpu {
     context: ID3D11DeviceContext,
     adapter: IDXGIAdapter,
     factory: IDXGIFactory2,
+    allow_tearing: bool,
     dcomp: Option<IDCompositionDevice>,
     cbuf: ID3D11Buffer,
     _vs: ID3D11VertexShader,
@@ -284,6 +286,21 @@ impl Gpu {
             let dcomp: Option<IDCompositionDevice> = DCompositionCreateDevice(&dxgi).ok();
             let adapter = dxgi.GetAdapter().map_err(e("GetAdapter"))?;
             let factory: IDXGIFactory2 = adapter.GetParent().map_err(e("IDXGIFactory2"))?;
+            let allow_tearing = factory
+                .cast::<IDXGIFactory5>()
+                .ok()
+                .map(|f5| {
+                    let mut supported: i32 = 0;
+                    let ok = f5
+                        .CheckFeatureSupport(
+                            DXGI_FEATURE_PRESENT_ALLOW_TEARING,
+                            &mut supported as *mut i32 as *mut _,
+                            std::mem::size_of::<i32>() as u32,
+                        )
+                        .is_ok();
+                    ok && supported != 0
+                })
+                .unwrap_or(false);
             let (vsb, psb) = (compile(VS, s!("vs_4_0"))?, compile(PS, s!("ps_4_0"))?);
             let mut vs = None;
             device
@@ -326,6 +343,7 @@ impl Gpu {
                 context,
                 adapter,
                 factory,
+                allow_tearing,
                 dcomp,
                 cbuf,
                 _vs: vs,
@@ -349,6 +367,7 @@ pub struct Target {
     hwnd: HWND,
     swap: IDXGISwapChain1,
     comp: Option<Comp>,
+    tearing: bool,
     format: DXGI_FORMAT,
     hdr: bool,
     sdr_scale: f32,
@@ -366,7 +385,15 @@ impl Target {
         h: u32,
         want_hdr: bool,
         for_comp: bool,
-    ) -> Result<(IDXGISwapChain1, DXGI_FORMAT, bool), String> {
+    ) -> Result<(IDXGISwapChain1, DXGI_FORMAT, bool, bool), String> {
+        // DXGI forbids ALLOW_TEARING on CreateSwapChainForComposition; use triple-buffering on both paths so 120/144 Hz
+        // monitors sustain full frame rate without back-buffer stalls across Window, Hybrid, and Coherence modes.
+        let tearing = !for_comp && gpu.allow_tearing;
+        let flags = if tearing {
+            DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32
+        } else {
+            0
+        };
         let make = |format: DXGI_FORMAT| -> Result<IDXGISwapChain1, windows::core::Error> {
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: w.max(1),
@@ -374,7 +401,7 @@ impl Target {
                 Format: format,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                BufferCount: 3,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 AlphaMode: if for_comp {
@@ -382,6 +409,7 @@ impl Target {
                 } else {
                     Default::default()
                 },
+                Flags: flags,
                 ..Default::default()
             };
             // SAFETY: a swap chain for the window or DirectComposition visual
@@ -406,21 +434,22 @@ impl Target {
                         .is_ok()
                 };
                 if ok {
-                    return Ok((swap, DXGI_FORMAT_R16G16B16A16_FLOAT, true));
+                    return Ok((swap, DXGI_FORMAT_R16G16B16A16_FLOAT, true, tearing));
                 }
             }
         }
         let swap = make(DXGI_FORMAT_B8G8R8A8_UNORM).map_err(|e| format!("CreateSwapChain: {e}"))?;
-        Ok((swap, DXGI_FORMAT_B8G8R8A8_UNORM, false))
+        Ok((swap, DXGI_FORMAT_B8G8R8A8_UNORM, false, tearing))
     }
 
     pub fn new(gpu: &Gpu, hwnd: HWND, w: u32, h: u32) -> Result<Target, String> {
         let (want_hdr, sdr_scale) = monitor_hdr(&gpu.adapter, hwnd);
-        let (swap, format, hdr) = Self::create_swap(gpu, hwnd, w, h, want_hdr, false)?;
+        let (swap, format, hdr, tearing) = Self::create_swap(gpu, hwnd, w, h, want_hdr, false)?;
         let mut t = Target {
             hwnd,
             swap,
             comp: None,
+            tearing,
             format,
             hdr,
             sdr_scale: if hdr { sdr_scale } else { 0.0 },
@@ -441,7 +470,7 @@ impl Target {
             return Self::new(gpu, hwnd, w, h);
         };
         let (want_hdr, sdr_scale) = monitor_hdr(&gpu.adapter, hwnd);
-        let (swap, format, hdr) = match Self::create_swap(gpu, hwnd, w, h, want_hdr, true) {
+        let (swap, format, hdr, tearing) = match Self::create_swap(gpu, hwnd, w, h, want_hdr, true) {
             Ok(v) => v,
             Err(_) => return Self::new(gpu, hwnd, w, h),
         };
@@ -472,6 +501,7 @@ impl Target {
             hwnd,
             swap,
             comp: Some(comp),
+            tearing,
             format,
             hdr,
             sdr_scale: if hdr { sdr_scale } else { 0.0 },
@@ -551,9 +581,11 @@ impl Target {
         // SAFETY: unbind RTV before dropping old swap chain
         unsafe { gpu.context.OMSetRenderTargets(None, None) };
         let for_comp = self.comp.is_some();
-        if let Ok((swap, format, hdr)) = Self::create_swap(gpu, self.hwnd, self.size.0, self.size.1, want_hdr, for_comp)
+        if let Ok((swap, format, hdr, tearing)) =
+            Self::create_swap(gpu, self.hwnd, self.size.0, self.size.1, want_hdr, for_comp)
         {
             self.swap = swap;
+            self.tearing = tearing;
             self.format = format;
             self.hdr = hdr;
             self.sdr_scale = if hdr { scale } else { 0.0 };
@@ -582,10 +614,15 @@ impl Target {
         }
         self.rtv = None;
         // SAFETY: no view of the buffers is left (unbound below, dropped above)
+        let flags = if self.tearing {
+            DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
+        } else {
+            DXGI_SWAP_CHAIN_FLAG(0)
+        };
         unsafe {
             gpu.context.OMSetRenderTargets(None, None);
             self.swap
-                .ResizeBuffers(0, w, h, self.format, DXGI_SWAP_CHAIN_FLAG(0))
+                .ResizeBuffers(0, w, h, self.format, flags)
                 .map_err(|e| format!("ResizeBuffers: {e}"))?;
         }
         self.size = (w, h);
@@ -693,7 +730,12 @@ impl Target {
                 gpu.context.PSSetShaderResources(0, Some(&[Some(srv.clone())]));
                 gpu.context.Draw(3, 0);
             }
-            self.swap.Present(0, DXGI_PRESENT(0)).is_ok()
+            let present_flags = if self.tearing {
+                DXGI_PRESENT_ALLOW_TEARING
+            } else {
+                DXGI_PRESENT(0)
+            };
+            self.swap.Present(0, present_flags).is_ok()
         }
     }
 }

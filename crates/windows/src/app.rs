@@ -50,7 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
 [--title TEXT] [--no-sound] [--mode desktop|borderless|windows] [--menubar shown|hidden] [--redock full|explicit] \
-[--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME]
+[--refresh 60|120|144] [--agent-cli PATH] [--agent-user NAME] [--agent-instance N] [--distro NAME] [--win-key command|windows] [--scroll natural|reverse] [--scroll-speed slow|medium|fast] [--sound-output NAME] [--sound-input NAME]
   tests: [--control-tcp HOST:PORT] [--section NAME] [--window-cap N] [--agent-tcp HOST:PORT]";
 
 struct Options {
@@ -70,6 +70,7 @@ struct Options {
     mode: Mode,
     menubar: bool,
     redock: RedockPolicy,
+    refresh: u32,
     clipboard: bool,
     clipboard_files: bool,
     ime_passthrough: bool,
@@ -107,6 +108,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         mode: Mode::Desktop,
         menubar: true,
         redock: RedockPolicy::FullBounds,
+        refresh: 60,
         clipboard: true,
         clipboard_files: true,
         ime_passthrough: true,
@@ -157,6 +159,14 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
                     "full" => RedockPolicy::FullBounds,
                     "explicit" => RedockPolicy::Explicit,
                     v => return Err(format!("--redock {v}: full or explicit")),
+                }
+            }
+            "--refresh" => {
+                o.refresh = match val()?.as_str() {
+                    "60" => 60,
+                    "120" => 120,
+                    "144" => 144,
+                    v => return Err(format!("--refresh {v}: 60, 120 or 144")),
                 }
             }
             "--agent-cli" => o.agent_cli = val()?,
@@ -1081,7 +1091,8 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     // SAFETY: Alt+F11 for this thread (the window surfaces are hidden then; it must still reach the program)
     let hotkey = unsafe { RegisterHotKey(None, 1, MOD_ALT | MOD_NOREPEAT, VK_F11.0 as u32) }.is_ok();
     println!(
-        "beringia-windows: section {name}, instance {n}, {}",
+        "beringia-windows: section {name}, instance {n}, target {}Hz, {}",
+        o.refresh,
         if o.view_only { "view only" } else { "input on" }
     );
 
@@ -1153,6 +1164,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     let t0 = Instant::now();
     let mut result = 0;
     let mut was_minimized = None;
+    let mut last_presented = Instant::now();
     'run: loop {
         // SAFETY: this thread's messages
         unsafe {
@@ -1354,6 +1366,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                 };
                 match shown {
                     Ok(true) => {
+                        last_presented = Instant::now();
                         // ACK only what was presented, once
                         control.ack(id, s.frame, s.epoch);
                     }
@@ -1396,8 +1409,18 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         if o.seconds > 0 && t0.elapsed() >= Duration::from_secs(o.seconds) {
             break;
         }
-        // SAFETY: wait for a message or 1 ms (the section has no doorbell: it is looked at every millisecond)
-        unsafe { MsgWaitForMultipleObjectsEx(None, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        // Adaptive wait for 60 / 120 / 144 Hz across Window, Hybrid, and Coherence modes:
+        // when targeting high refresh (>= 120 Hz) and actively presenting frames, avoid 1 ms sleep overshoot by
+        // draining messages with a 0 ms probe + short CPU yield, falling back to 1 ms wait once idle.
+        let high_refresh_active = o.refresh >= 120 && last_presented.elapsed() < Duration::from_millis(50);
+        if high_refresh_active {
+            // SAFETY: non-blocking check for pending window messages, then yield
+            unsafe { MsgWaitForMultipleObjectsEx(None, 0, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            std::thread::yield_now();
+        } else {
+            // SAFETY: wait for a message or 1 ms (the section has no doorbell: it is looked at every millisecond)
+            unsafe { MsgWaitForMultipleObjectsEx(None, 1, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+        }
     }
     let now = now_s(t0);
     println!("{}", end_line(desktop.meter.frames, desktop.meter.seconds(now)));
