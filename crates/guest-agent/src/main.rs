@@ -409,12 +409,98 @@ fn run_list_apps() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Export 64x64 PNG icons for all discovered macOS `.app` bundles as `<bundle_id> <base64_png>` lines.
+/// Extract the best-sized embedded PNG (preferring 64..=128 px) from an Apple `.icns` file.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn extract_best_icns_png(icns: &[u8]) -> Option<Vec<u8>> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if icns.len() < 8 || &icns[..4] != b"icns" {
+        return None;
+    }
+    let declared = u32::from_be_bytes(icns[4..8].try_into().ok()?) as usize;
+    let end = declared.min(icns.len());
+    let mut pos = 8usize;
+    let mut pngs: Vec<(u32, &[u8])> = Vec::new();
+    while pos + 8 <= end {
+        let len = u32::from_be_bytes(icns[pos + 4..pos + 8].try_into().ok()?) as usize;
+        if len < 8 || pos + len > end {
+            break;
+        }
+        let payload = &icns[pos + 8..pos + len];
+        if payload.len() >= 24 && &payload[..8] == PNG_SIG && &payload[12..16] == b"IHDR" {
+            let w = u32::from_be_bytes(payload[16..20].try_into().ok()?);
+            if w > 0 {
+                pngs.push((w, payload));
+            }
+        }
+        pos += len;
+    }
+    if pngs.is_empty() {
+        return None;
+    }
+    pngs.sort_by_key(|(w, _)| *w);
+    // Prefer 64..=128 px (crisp at 32px@2x without bloating transfer), else smallest >= 64, else largest available.
+    let chosen = pngs
+        .iter()
+        .find(|(w, _)| (64..=128).contains(w))
+        .or_else(|| pngs.iter().find(|(w, _)| *w >= 64))
+        .or_else(|| pngs.last())?;
+    Some(chosen.1.to_vec())
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn b64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Export real PNG icons for all discovered macOS `.app` bundles as `<bundle_id> <base64_png>` lines.
+/// Reads embedded PNG chunks directly from each app's `.icns` (fast, works as root without Aqua LaunchServices),
+/// falling back to `sips` for legacy non-PNG `.icns` files and `NSWorkspace` for bundles without `.icns`.
 #[cfg(target_os = "macos")]
 fn run_app_icons() -> ExitCode {
     let items = discover_apps();
-    for (_name, bid, _ver, path, _icon) in items {
-        if let Some(b64) = beringia_displays_agent::mac::app_icon_png_b64(&path, 64) {
+    for (_name, bid, _ver, path, icon_path) in items {
+        let png = if !icon_path.is_empty() {
+            std::fs::read(&icon_path)
+                .ok()
+                .and_then(|raw| extract_best_icns_png(&raw))
+                .or_else(|| {
+                    let tmp = format!("/tmp/beringia-icon-{}.png", std::process::id());
+                    let ok = Command::new("/usr/bin/sips")
+                        .args(["-s", "format", "png", "-z", "64", "64", &icon_path, "--out", &tmp])
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    let data = if ok { std::fs::read(&tmp).ok() } else { None };
+                    let _ = std::fs::remove_file(&tmp);
+                    data
+                })
+        } else {
+            None
+        };
+        if let Some(bytes) = png {
+            println!("{bid} {}", b64_encode(&bytes));
+        } else if let Some(b64) = beringia_displays_agent::mac::app_icon_png_b64(&path, 64) {
             println!("{bid} {b64}");
         }
     }
@@ -701,5 +787,36 @@ mod tests {
             Some("18.5")
         );
         assert_eq!(xml_plist_string(xml, "Missing"), None);
+    }
+
+    #[test]
+    fn extracts_64_to_128_png_chunk_from_icns() {
+        let mk_png = |w: u32| -> Vec<u8> {
+            let mut p = Vec::new();
+            p.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+            p.extend_from_slice(&13u32.to_be_bytes());
+            p.extend_from_slice(b"IHDR");
+            p.extend_from_slice(&w.to_be_bytes());
+            p.extend_from_slice(&w.to_be_bytes());
+            p.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+            p
+        };
+        let p32 = mk_png(32);
+        let p128 = mk_png(128);
+        let p512 = mk_png(512);
+        let mut body = Vec::new();
+        for (tag, data) in [(b"icp5", &p32), (b"ic09", &p512), (b"ic07", &p128)] {
+            body.extend_from_slice(tag);
+            body.extend_from_slice(&((8 + data.len()) as u32).to_be_bytes());
+            body.extend_from_slice(data);
+        }
+        let mut icns = Vec::new();
+        icns.extend_from_slice(b"icns");
+        icns.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+        icns.extend_from_slice(&body);
+
+        let chosen = extract_best_icns_png(&icns).unwrap();
+        assert_eq!(chosen, p128);
+        assert!(!b64_encode(&chosen).is_empty());
     }
 }

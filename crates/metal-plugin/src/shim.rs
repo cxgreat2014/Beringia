@@ -108,7 +108,10 @@ unsafe fn reference_class(cls: *const AnyClass) -> *const AnyClass {
         (b"XcmSharedEvent", Some(c"IOGPUMetalSharedEvent")),
         (b"XcmHeap", Some(c"IOGPUMetalHeap")),
         (b"XcmLibrary", Some(c"_MTLLibrary")),
-        (b"XcmFunction", Some(c"_MTLFunction")),
+        // `_MTLFunctionInternal` is Metal's concrete subclass of `_MTLFunction` carrying reflection SPI selectors
+        // (`returnType`, `arguments`, `functionInputs`, `precompiledOutput`, `bitCodeOffset`) called by CoreImage's
+        // `CIKernelReflection::reflect` (Contacts / PortraitFilters).
+        (b"XcmFunction", Some(c"_MTLFunctionInternal")),
         (b"XcmArgumentEncoder", Some(c"_MTLArgumentEncoder")),
         (b"XcmComputePipeline", Some(c"_MTLComputePipelineState")),
         (b"XcmRenderPipeline", Some(c"_MTLRenderPipelineState")),

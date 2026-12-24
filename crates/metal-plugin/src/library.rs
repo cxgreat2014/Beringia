@@ -130,6 +130,9 @@ unsafe extern "C" fn fn_empty_array(_this: *mut AnyObject, _cmd: Sel) -> *mut An
 unsafe extern "C" fn fn_empty_dict(_this: *mut AnyObject, _cmd: Sel) -> *mut AnyObject {
     msg_send![class!(NSDictionary), dictionary]
 }
+unsafe extern "C" fn fn_null(_this: *mut AnyObject, _cmd: Sel) -> *mut AnyObject {
+    ptr::null_mut()
+}
 unsafe extern "C" fn fn_new_arg_encoder(this: *mut AnyObject, _cmd: Sel, buffer_index: usize) -> *mut AnyObject {
     let Some(st) = xcm_function_state(this) else {
         return ptr::null_mut();
@@ -182,6 +185,8 @@ fn register_xcm_function() -> *const AnyClass {
             fn_empty_dict as *const c_void,
             c"@16@0:8",
         );
+        add_method(cls, c"returnType", fn_null as *const c_void, c"@16@0:8");
+        add_method(cls, c"arguments", fn_null as *const c_void, c"@16@0:8");
         add_method(
             cls,
             c"newArgumentEncoderWithBufferIndex:",
@@ -538,9 +543,11 @@ unsafe extern "C" fn lib_new_function_name(
     let Some(name_str) = ns_utf8(function_name) else {
         return ptr::null_mut();
     };
-    if let Some(ci_fn) = lookup_ci_kernel_function(this, function_name, &name_str) {
-        return ci_fn.into_raw_owned();
-    }
+    // Note: intentionally do NOT synthesize handle-less CI extern stubs here (`lookup_ci_kernel_function`).
+    // CoreImage's `+[CIKernel kernelWithString:fromMetalLibraryData:]` calls `newFunctionWithName:` solely to
+    // run `CIKernelReflection::reflect` (`returnType`/`arguments`) and crashes inside `CIKernelReflection::consolidate`
+    // if a stub function lacks reflection metadata; returning `nil` lets CoreImage cleanly compile the CIKL fallback
+    // while `newFunctionWithDescriptor:error:` still serves handle-less CI bitcode for stitched libraries.
     let Some(st) = xcm_library_state(this) else {
         return ptr::null_mut();
     };
@@ -550,15 +557,49 @@ unsafe extern "C" fn lib_new_function_name(
     let Ok(cname) = CString::new(name_str.clone()) else {
         return ptr::null_mut();
     };
-    let mut fn_h = xm2v_library_new_function(st.handle, cname.as_ptr());
-    if fn_h.is_null() {
-        fn_h = xm2v_library_new_extern_function(st.handle, cname.as_ptr());
-    }
+    let fn_h = xm2v_library_new_function(st.handle, cname.as_ptr());
     if fn_h.is_null() {
         library_remember_missing(this, &name_str);
         return ptr::null_mut();
     }
+    // `MTLFunctionTypeVisible` (5) functions in CoreImage metallibs (e.g. PortraitFilters) are queried via
+    // `newFunctionWithName:` by `CIKernelReflection::reflect` for `returnType`/`arguments`; since XnuCpuMetal
+    // does not yet synthesize `_MTLFunctionInternal` reflection metadata for visible functions, returning a
+    // reflection-less `XcmFunction` crashes `CIKernelReflection::consolidate`. Returning `nil` lets CoreImage
+    // fall back cleanly to compiling the CIKL kernel source (or return NSError), while `newFunctionWithDescriptor:`
+    // continues to expose visible/stitched functions.
+    if xm2v_function_type(fn_h) == 5 {
+        xm2v_function_release(fn_h);
+        return ptr::null_mut();
+    }
     new_xcm_function(fn_h, st.device.as_ptr(), this, function_name, MTL_FUNCTION_TYPE_KERNEL).into_raw_owned()
+}
+
+unsafe extern "C" fn lib_new_extern_function_name(
+    this: *mut AnyObject,
+    _cmd: Sel,
+    function_name: *mut AnyObject,
+) -> *mut AnyObject {
+    let Some(name_str) = ns_utf8(function_name) else {
+        return ptr::null_mut();
+    };
+    if let Some(ci_fn) = lookup_ci_kernel_function(this, function_name, &name_str) {
+        return ci_fn.into_raw_owned();
+    }
+    let Some(st) = xcm_library_state(this) else {
+        return ptr::null_mut();
+    };
+    if st.handle.is_null() {
+        return ptr::null_mut();
+    }
+    let Ok(cname) = CString::new(name_str) else {
+        return ptr::null_mut();
+    };
+    let fn_h = xm2v_library_new_extern_function(st.handle, cname.as_ptr());
+    if fn_h.is_null() {
+        return ptr::null_mut();
+    }
+    new_xcm_function(fn_h, st.device.as_ptr(), this, function_name, 4).into_raw_owned()
 }
 
 unsafe extern "C" fn lib_new_function_constants(
@@ -820,6 +861,12 @@ fn register_xcm_library() -> *const AnyClass {
             cls,
             c"newFunctionWithName:",
             lib_new_function_name as *const c_void,
+            c"@24@0:8@16",
+        );
+        add_method(
+            cls,
+            c"newExternFunctionWithName:",
+            lib_new_extern_function_name as *const c_void,
             c"@24@0:8@16",
         );
         add_method(
