@@ -46,6 +46,13 @@ struct CGRect {
     size: CGSize,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CFRange {
+    location: isize,
+    length: isize,
+}
+
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     static kCFRunLoopDefaultMode: Ref;
@@ -56,7 +63,18 @@ extern "C" {
     fn CFDictionaryGetValue(d: Ref, k: Ref) -> Ref;
     fn CFNumberGetValue(n: Ref, t: isize, out: *mut c_void) -> bool;
     fn CFStringCreateWithCString(alloc: Ref, s: *const c_char, enc: u32) -> Ref;
-    fn CFStringGetCString(s: Ref, buf: *mut c_char, len: isize, enc: u32) -> bool;
+    fn CFStringGetLength(s: Ref) -> isize;
+    fn CFStringGetCStringPtr(s: Ref, enc: u32) -> *const c_char;
+    fn CFStringGetBytes(
+        s: Ref,
+        range: CFRange,
+        enc: u32,
+        loss_byte: u8,
+        external: bool,
+        buf: *mut u8,
+        max_len: isize,
+        used_len: *mut isize,
+    ) -> isize;
     fn CFRunLoopRunInMode(mode: Ref, seconds: f64, return_after_source: bool) -> i32;
 }
 
@@ -168,16 +186,36 @@ impl Drop for Owned {
     }
 }
 
+/// Maximum UTF-8 byte length converted from a `CFString` (24 MiB: comfortably covers 4 MiB clipboard text and
+/// base64-encoded 12 MiB PNG images without allowing unbounded allocations).
+const MAX_CFSTRING_UTF8: isize = 24 * 1024 * 1024;
+
 unsafe fn string(s: Ref) -> String {
     if s.is_null() {
         return String::new();
     }
-    let mut buf = [0 as c_char; 1024];
-    if CFStringGetCString(s, buf.as_mut_ptr(), buf.len() as isize, UTF8) {
-        CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
-    } else {
-        String::new()
+    let len = CFStringGetLength(s);
+    if len <= 0 || len > MAX_CFSTRING_UTF8 {
+        return String::new();
     }
+    let fast = CFStringGetCStringPtr(s, UTF8);
+    if !fast.is_null() {
+        return CStr::from_ptr(fast).to_string_lossy().into_owned();
+    }
+    let range = CFRange {
+        location: 0,
+        length: len,
+    };
+    let mut used: isize = 0;
+    let n = CFStringGetBytes(s, range, UTF8, 0, false, std::ptr::null_mut(), 0, &mut used);
+    if n == 0 || used <= 0 || used > MAX_CFSTRING_UTF8 {
+        return String::new();
+    }
+    let mut buf = vec![0u8; used as usize];
+    let mut actual: isize = 0;
+    CFStringGetBytes(s, range, UTF8, 0, false, buf.as_mut_ptr(), used, &mut actual);
+    buf.truncate(actual.clamp(0, used) as usize);
+    String::from_utf8_lossy(&buf).into_owned()
 }
 
 unsafe fn int(n: Ref) -> i64 {
@@ -692,7 +730,7 @@ impl Platform for Mac {
 
     fn poll_clipboard(&mut self) -> Option<beringia_displays::proto::Msg> {
         use beringia_displays::proto::Msg;
-        unsafe {
+        objc2::rc::autoreleasepool(|_| unsafe {
             let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
             if pb.is_null() {
                 return None;
@@ -730,9 +768,24 @@ impl Platform for Mac {
                 }
             }
 
-            // 2. PNG image (capped at 12 MiB raw to keep line protocol responsive)
+            // 2. PNG image (or TIFF converted to PNG; capped at 12 MiB raw to keep line protocol responsive)
             let png_type = CfStr::new("public.png");
-            let png_data: *mut AnyObject = msg_send![pb, dataForType: png_type.0];
+            let mut png_data: *mut AnyObject = msg_send![pb, dataForType: png_type.0];
+            if png_data.is_null() {
+                let tiff_type = CfStr::new("public.tiff");
+                let tiff_data: *mut AnyObject = msg_send![pb, dataForType: tiff_type.0];
+                if !tiff_data.is_null() {
+                    let tlen: usize = msg_send![tiff_data, length];
+                    if tlen > 0 && tlen <= 32 * 1024 * 1024 {
+                        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff_data];
+                        if !rep.is_null() {
+                            let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+                            // NSBitmapImageFileTypePNG = 4
+                            png_data = msg_send![rep, representationUsingType: 4usize, properties: empty];
+                        }
+                    }
+                }
+            }
             if !png_data.is_null() {
                 let len: usize = msg_send![png_data, length];
                 if len > 0 && len <= 12 * 1024 * 1024 {
@@ -755,13 +808,13 @@ impl Platform for Mac {
                     return Some(Msg::ClipText(text));
                 }
             }
-        }
-        None
+            None
+        })
     }
 
     fn set_clipboard(&mut self, msg: &beringia_displays::proto::Msg) -> Result<(), String> {
         use beringia_displays::proto::Msg;
-        unsafe {
+        objc2::rc::autoreleasepool(|_| unsafe {
             let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
             if pb.is_null() {
                 return Err("NSPasteboard.generalPasteboard is nil".into());
@@ -801,8 +854,8 @@ impl Platform for Mac {
             }
             // Record our own write so poll_clipboard does not echo it back to Windows.
             self.pb_change_count = msg_send![pb, changeCount];
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn inject_text(&mut self, text: &str) -> Result<(), String> {

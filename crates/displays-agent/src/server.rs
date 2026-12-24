@@ -448,4 +448,72 @@ mod tests {
         t.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn large_clipboard_payload_survives_server_and_ctl_relay() {
+        // Guardrail: multi-kilobyte UTF-8 clipboard text (>1 KiB, e.g. crash reports) must survive
+        // Server::broadcast -> Unix socket -> ctl::run -> proto::Reader intact.
+        let big_text = "WindowServer 报告 100%\nline with spaces\tand tabs\n".repeat(1200);
+        assert!(big_text.len() > 50 * 1024);
+        let expected = big_text.clone();
+
+        let dir = std::env::temp_dir().join(format!("beringia-displays-clip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sock");
+        let mut srv = listen(&path).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let st = stop.clone();
+        let srv_thread = thread::spawn(move || {
+            let mut a = Agent::new(Fake {
+                pending_clip: Some(Msg::ClipText(big_text)),
+                ..Default::default()
+            });
+            run(&mut srv, &mut a, &st, Duration::from_millis(20), thread::sleep, |_| {});
+        });
+
+        let p2 = path.clone();
+        let stop2 = stop.clone();
+        let mut out = Vec::new();
+        // Keep ctl's stdin open until stop2 triggers (empty() closes write-half immediately, causing Server to drop the client).
+        struct HoldOpen(Arc<AtomicBool>);
+        impl std::io::Read for HoldOpen {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                while !self.0.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Ok(0)
+            }
+        }
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(450));
+            stop2.store(true, Ordering::SeqCst);
+        });
+        crate::ctl::run(&p2, HoldOpen(stop.clone()), &mut out).unwrap();
+        stopper.join().unwrap();
+        srv_thread.join().unwrap();
+
+        let wire = String::from_utf8(out).unwrap();
+        let mut r = Reader::new();
+        let msgs: Vec<Msg> = wire.lines().filter_map(|l| r.push(l).unwrap()).collect();
+        assert!(
+            msgs.iter().any(|m| m == &Msg::ClipText(expected.clone())),
+            "expected >50 KiB ClipText in {msgs:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mac_cfstring_reader_never_uses_fixed_1024_byte_stack_buffer() {
+        // Guardrail against the v1.1.1 bug where mac.rs::string() used `[0 as c_char; 1024]`,
+        // silently dropping all clipboard text >= 1 KiB and all PNG images >= 768 B.
+        let src = include_str!("mac.rs");
+        assert!(
+            !src.contains("[0 as c_char; 1024]"),
+            "mac.rs must dynamically size CFString UTF-8 buffers (CFStringGetBytes)"
+        );
+        assert!(
+            src.contains("CFStringGetBytes"),
+            "mac.rs must use CFStringGetBytes for arbitrary-length clipboard strings"
+        );
+    }
 }

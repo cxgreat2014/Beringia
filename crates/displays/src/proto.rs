@@ -745,4 +745,16 @@ mod tests {
         let wire: String = msgs.iter().map(format).collect();
         assert_eq!(feed(&wire), msgs);
     }
+
+    #[test]
+    fn large_multiline_utf8_cliptext_and_clipimage_round_trip() {
+        // Simulates copying a ~64 KiB macOS crash report (UTF-8 + CJK + newlines + `%`) and a ~128 KiB PNG image.
+        let line = "2026-12-24 04:01:22 WindowServer[166] 测试 100% — MetalDevice OK\n";
+        let big_text = line.repeat(1024);
+        assert!(big_text.len() > 64 * 1024);
+        let big_img = "A".repeat(128 * 1024);
+        let msgs = vec![Msg::ClipText(big_text), Msg::ClipImage(big_img)];
+        let wire: String = msgs.iter().map(format).collect();
+        assert_eq!(feed(&wire), msgs);
+    }
 }

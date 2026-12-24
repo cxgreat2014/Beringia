@@ -143,8 +143,10 @@ impl Bridge {
         if seq == self.last_seq {
             return None;
         }
+        // Only advance last_seq when OpenClipboard succeeds so transient contention retries next tick.
+        let read = read_host_clipboard(self.files_enabled)?;
         self.last_seq = seq;
-        read_host_clipboard(self.files_enabled)
+        read
     }
 
     /// Apply a clipboard message received from macOS onto the Windows clipboard.
@@ -164,8 +166,8 @@ fn current_seq() -> u32 {
 }
 
 #[cfg(not(windows))]
-fn read_host_clipboard(_files_enabled: bool) -> Option<Msg> {
-    None
+fn read_host_clipboard(_files_enabled: bool) -> Option<Option<Msg>> {
+    Some(None)
 }
 
 #[cfg(not(windows))]
@@ -190,19 +192,32 @@ fn png_format() -> u32 {
 }
 
 #[cfg(windows)]
-fn read_host_clipboard(files_enabled: bool) -> Option<Msg> {
+fn open_clipboard_retry() -> bool {
+    use windows::Win32::System::DataExchange::OpenClipboard;
+    for attempt in 0..6 {
+        // SAFETY: HWND(None) associates clipboard access with the current task.
+        if unsafe { OpenClipboard(None).is_ok() } {
+            return true;
+        }
+        if attempt < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn read_host_clipboard(files_enabled: bool) -> Option<Option<Msg>> {
     use windows::Win32::Foundation::HGLOBAL;
-    use windows::Win32::System::DataExchange::{
-        CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    };
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable};
     use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
     use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
+    if !open_clipboard_retry() {
+        return None;
+    }
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return None;
-        }
         let res = (|| -> Option<Msg> {
             // 1. Files (zero-copy BeringiaFS mapping)
             if files_enabled && IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
@@ -270,7 +285,7 @@ fn read_host_clipboard(files_enabled: bool) -> Option<Msg> {
             None
         })();
         let _ = CloseClipboard();
-        res
+        Some(res)
     }
 }
 
@@ -292,14 +307,14 @@ fn alloc_global(bytes: &[u8]) -> Option<windows::Win32::Foundation::HANDLE> {
 
 #[cfg(windows)]
 fn write_host_clipboard(msg: &Msg, files_enabled: bool) -> bool {
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, SetClipboardData};
     use windows::Win32::System::Ole::{CF_HDROP, CF_UNICODETEXT};
     use windows::Win32::UI::Shell::DROPFILES;
 
+    if !open_clipboard_retry() {
+        return false;
+    }
     unsafe {
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
         let ok = (|| -> bool {
             match msg {
                 Msg::ClipText(text) => {

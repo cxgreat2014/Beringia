@@ -633,9 +633,13 @@ pub mod tests {
         pub d1_size: Option<(u32, u32)>,
         pub resizes: Vec<(u32, u32)>,
         pub released: u32,
+        pub pending_clip: Option<Msg>,
     }
 
     impl Platform for Fake {
+        fn poll_clipboard(&mut self) -> Option<Msg> {
+            self.pending_clip.take()
+        }
         fn set_dock_autohide(&mut self, enable: bool) {
             self.dock_autohide.push(enable);
         }
