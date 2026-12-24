@@ -4,7 +4,7 @@
 //! loop `pump` turns).
 use crate::agent::{Agent, Platform};
 use beringia_displays::proto::{format, Msg, Reader};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -41,11 +41,32 @@ enum Ev {
 
 pub struct Server {
     rx: Receiver<Ev>,
+    pending: VecDeque<Ev>,
     clients: HashMap<u64, UnixStream>,
     /// what happened to the clients, for the log
     notes: Vec<String>,
     /// a client sent a message that may move a window ([`stirs`]) since [`Server::take_stirred`]
     stirred: bool,
+}
+
+/// Coalesce bursty idempotent messages in `queue` without reordering clicks or actions:
+/// - Consecutive `Msg::Pointer` with identical `buttons` collapse to the newest `(x, y)` (so a 1000 Hz mouse
+///   moving during a display resize never creates a 5-10 s `CGEventPost` backlog).
+/// - Consecutive `Msg::Resize` or `Msg::Layout` collapse to the newest one.
+fn push_coalesced(queue: &mut VecDeque<Ev>, ev: Ev) {
+    if let (Some(Ev::Msg(prev)), Ev::Msg(next)) = (queue.back_mut(), &ev) {
+        let replace = match (prev, next) {
+            (Msg::Pointer { buttons: b1, .. }, Msg::Pointer { buttons: b2, .. }) => b1 == b2,
+            (Msg::Resize { .. }, Msg::Resize { .. }) => true,
+            (Msg::Layout { .. }, Msg::Layout { .. }) => true,
+            _ => false,
+        };
+        if replace {
+            *queue.back_mut().unwrap() = ev;
+            return;
+        }
+    }
+    queue.push_back(ev);
 }
 
 /// Whether the presenter's message may move, reorder or remove a window: a button held on one (a drag begins with
@@ -97,6 +118,7 @@ pub fn listen(path: &Path) -> io::Result<Server> {
     });
     Ok(Server {
         rx,
+        pending: VecDeque::new(),
         clients: HashMap::new(),
         notes: Vec::new(),
         stirred: false,
@@ -126,12 +148,24 @@ impl Server {
         std::mem::take(&mut self.stirred)
     }
 
+    /// Whether there are still queued client events waiting for the next turn.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    fn drain_rx(&mut self) {
+        while let Ok(ev) = self.rx.try_recv() {
+            push_coalesced(&mut self.pending, ev);
+        }
+    }
+
     /// What the clients sent since the last call, for at most [`Pace::QUICK`] (the rest at the next call: messages
     /// that take long, one after another, must not keep the loop from reading the windows); problems for the log.
     pub fn step<P: Platform>(&mut self, agent: &mut Agent<P>, log: &mut impl FnMut(&str)) {
+        self.drain_rx();
         let begun = Instant::now();
         while begun.elapsed() < Pace::QUICK {
-            let Ok(ev) = self.rx.try_recv() else { break };
+            let Some(ev) = self.pending.pop_front() else { break };
             match ev {
                 Ev::New(id, s) => {
                     log(&format!("client {id}: in"));
@@ -161,6 +195,7 @@ impl Server {
             for e in agent.errors.drain(..).chain(self.notes.drain(..)) {
                 log(&e);
             }
+            self.drain_rx();
         }
     }
 }
@@ -249,7 +284,12 @@ pub fn run<P: Platform>(
     let mut pace = Pace::new(every, Instant::now());
     let mut last_clip = Instant::now();
     while !stop.load(Ordering::SeqCst) {
-        pump(pace.pump(Instant::now()));
+        let wait = if srv.has_pending() {
+            Pace::QUICK
+        } else {
+            pace.pump(Instant::now())
+        };
+        pump(wait);
         srv.step(agent, &mut log);
         let now = Instant::now();
         if srv.take_stirred() {
@@ -515,5 +555,70 @@ mod tests {
             src.contains("CFStringGetBytes"),
             "mac.rs must use CFStringGetBytes for arbitrary-length clipboard strings"
         );
+    }
+
+    #[test]
+    fn pointer_bursts_coalesce_without_dropping_clicks_or_drags() {
+        let mut q = VecDeque::new();
+        // 500 hover moves (buttons=0) collapse to the latest coordinate
+        for i in 0..500 {
+            push_coalesced(
+                &mut q,
+                Ev::Msg(Msg::Pointer {
+                    x: i as f64,
+                    y: 10.0,
+                    buttons: 0,
+                }),
+            );
+        }
+        // Left press (buttons=1), 100 drag moves (buttons=1), then release (buttons=0)
+        for i in 0..100 {
+            push_coalesced(
+                &mut q,
+                Ev::Msg(Msg::Pointer {
+                    x: 500.0 + i as f64,
+                    y: 20.0,
+                    buttons: 1,
+                }),
+            );
+        }
+        push_coalesced(
+            &mut q,
+            Ev::Msg(Msg::Pointer {
+                x: 600.0,
+                y: 20.0,
+                buttons: 0,
+            }),
+        );
+        // Multiple resizes collapse to the latest one
+        push_coalesced(&mut q, Ev::Msg(Msg::Resize { w: 1280, h: 800 }));
+        push_coalesced(&mut q, Ev::Msg(Msg::Resize { w: 2048, h: 1076 }));
+
+        assert_eq!(q.len(), 4);
+        assert!(matches!(
+            q[0],
+            Ev::Msg(Msg::Pointer {
+                x,
+                y: 10.0,
+                buttons: 0
+            }) if (x - 499.0).abs() < 0.01
+        ));
+        assert!(matches!(
+            q[1],
+            Ev::Msg(Msg::Pointer {
+                x,
+                y: 20.0,
+                buttons: 1
+            }) if (x - 599.0).abs() < 0.01
+        ));
+        assert!(matches!(
+            q[2],
+            Ev::Msg(Msg::Pointer {
+                x: 600.0,
+                y: 20.0,
+                buttons: 0
+            })
+        ));
+        assert!(matches!(q[3], Ev::Msg(Msg::Resize { w: 2048, h: 1076 })));
     }
 }

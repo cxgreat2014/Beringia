@@ -1192,12 +1192,23 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             }
         }
         let mut pending_text = String::new();
+        let mut pending_pointer: Option<(HWND, i32, i32)> = None;
         for e in events::take() {
             if let Ev::Char { text, .. } = &e {
                 if !inp.off && side.ime_passthrough && side.link.as_ref().is_some_and(|l| l.alive()) {
                     pending_text.push_str(text);
                 }
                 continue;
+            }
+            if side.agent_ready() && !inp.off {
+                if let Ev::Pointer { hwnd, x, y } = e {
+                    pending_pointer = Some((hwnd, x, y));
+                    continue;
+                }
+            }
+            if let Some((phwnd, px, py)) = pending_pointer.take() {
+                let b = inp.held.buttons();
+                side.pointer(phwnd, px, py, b, desktop.hwnd);
             }
             if !pending_text.is_empty() {
                 for r in inp.held.release_all() {
@@ -1404,6 +1415,10 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     }
                 }
             }
+        }
+        if let Some((phwnd, px, py)) = pending_pointer.take() {
+            let b = inp.held.buttons();
+            side.pointer(phwnd, px, py, b, desktop.hwnd);
         }
         if !pending_text.is_empty() {
             for r in inp.held.release_all() {

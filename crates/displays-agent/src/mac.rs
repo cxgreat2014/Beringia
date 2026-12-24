@@ -417,8 +417,11 @@ impl Platform for Mac {
     }
 
     fn arrange(&mut self, a: &Arrangement) -> Result<(u32, i32, i32), String> {
-        self.virtual_display(a.d2_w, a.d2_h)?;
-        pump(Duration::from_millis(300)); // the new display's mode settles (1x1 right after applySettings)
+        let same_vd = !self.vd.is_null() && self.max == (a.d2_w, a.d2_h);
+        if !same_vd {
+            self.virtual_display(a.d2_w, a.d2_h)?;
+            pump(Duration::from_millis(300)); // the new display's mode settles (1x1 right after applySettings)
+        }
         let id = self.vd_id();
         unsafe {
             let mut cfg: *mut c_void = std::ptr::null_mut();
@@ -438,7 +441,7 @@ impl Platform for Mac {
                 return Err(format!("CGCompleteDisplayConfiguration {e}"));
             }
         }
-        pump(Duration::from_millis(200));
+        pump(Duration::from_millis(if same_vd { 60 } else { 200 }));
         let b = unsafe { CGDisplayBounds(id) };
         // the size is ours; the origin WindowServer's (the agent judges it)
         if (b.size.width as u32, b.size.height as u32) != (a.d2_w, a.d2_h) {
