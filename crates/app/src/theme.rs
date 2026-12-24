@@ -107,38 +107,38 @@ pub struct Palette {
     pub indigo: Color32,
 }
 
-/// The share of what is behind it that Windows' Acrylic (the window's system backdrop) lets through; its tint is
-/// the rest. Lowered to 0.34 (from 0.50) so the window's own fill stays lighter and lets more of the frosted desktop
-/// show through clearly over Windows Acrylic.
-pub const ACRYLIC_PASSES: f32 = 0.34;
+/// The share of what is behind the window that DWM `ACCENT_ENABLE_BLURBEHIND` lets through: 100% pure Gaussian blur
+/// with zero forced Windows grey tint. Our own window fill (`alpha = 140`, 55% opacity) therefore controls the exact
+/// final desktop transparency: `1.0 * (1 - 140/255) = 45.1%`.
+pub const ACRYLIC_PASSES: f32 = 1.0;
 
-/// The canvas's translucent `c`, which lies over the desktop only blurred, for a window over Acrylic, whose tint
-/// already hides part of the desktop: the alpha that lets the desktop shine through cleanly.
+/// Scale the window's fill over DWM blur-behind so the final desktop transparency is exactly ~45% (55% window opacity,
+/// `alpha = 140`) in both Light and Dark modes.
 pub fn over_acrylic(c: Color32) -> Color32 {
     let [r, g, b, a] = c.to_srgba_unmultiplied();
-    let through = ((1.0 - a as f32 / 255.0) / ACRYLIC_PASSES).min(1.0);
-    Color32::from_rgba_unmultiplied(r, g, b, ((1.0 - through) * 255.0).round() as u8)
+    let target_through = (1.0 - a as f32 / 255.0).max(0.45);
+    let layer_through = (target_through / ACRYLIC_PASSES).min(1.0);
+    Color32::from_rgba_unmultiplied(r, g, b, ((1.0 - layer_through) * 255.0).round() as u8)
 }
 
-/// Effective fraction of the desktop behind the window that shines through Windows Acrylic + window fill + a UI layer
-/// (sidebar or card). Used by `tests/theme.rs` to lock minimum frosted-glass translucency against regressions.
+/// Effective fraction of the desktop behind the window that shines through DWM blur-behind + window fill + a UI layer
+/// (sidebar or card). Used by `tests/theme.rs` to lock exact ~45% final frosted-glass transparency against regressions.
 pub fn effective_glass_passthrough(window_alpha: u8, layer_alpha: u8) -> f32 {
     ACRYLIC_PASSES * (1.0 - window_alpha as f32 / 255.0) * (1.0 - layer_alpha as f32 / 255.0)
 }
 
-/// Adjust a palette when Windows Acrylic backdrop is active: keeps cards, the sidebar, and dark-mode window backing
-/// visibly translucent (macOS frosted-glass depth) instead of stacking heavy fills on top of Acrylic's own tint.
+/// Adjust a palette when DWM blur-behind glass is active: targets exact ~45% final window transparency, ~41% sidebar
+/// transparency, and ~34% card transparency so the blurred desktop shines through crisply while keeping Apple-grade
+/// text contrast over both dark and light wallpapers.
 pub fn with_acrylic(mut p: Palette, light: bool) -> Palette {
     if light {
-        p.sidebar = white(30);
-        p.card = white(56);
-        p.sidebar_box = white(40);
+        p.sidebar = white(12);
+        p.card = white(30);
+        p.sidebar_box = white(18);
     } else {
-        // Dark mode: lower base window alpha so `over_acrylic(p.window)` stays airy (~11%) over dark Acrylic.
-        p.window = Color32::from_rgba_unmultiplied(30, 30, 34, 178);
         p.sidebar = white(6);
-        p.card = white(8);
-        p.sidebar_box = white(7);
+        p.card = white(10);
+        p.sidebar_box = white(8);
     }
     p
 }

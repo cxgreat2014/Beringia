@@ -35,6 +35,15 @@ from the KDK).
 
 ## Making one
 
+0. Run the real-hardware power-cycle E2E gate (Cold Boot -> Orderly Shutdown -> Reboot -> Clean Shutdown with
+   Static TrustCache, persistent NVRAM, and SIP active) against the commit to release:
+
+   ```sh
+   cargo xtask power-e2e --distro Beringia --reload
+   ```
+
+   Never cut or publish a release if `power-e2e` fails or reports any kernel panic.
+
 1. On the machine where the display path's acceptance passed (the package's artifacts are the ones it checked), a clean
    tree at the commit to release, `Cargo.toml` `[workspace.package].version` set to the release's:
 

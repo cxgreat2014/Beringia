@@ -79,6 +79,28 @@ impl WslCommand {
         }
     }
 
+    /// Execute a program directly inside WSL bypassing the login shell (`wsl.exe -e`).
+    /// Prevents `wsl.exe --` from expanding `$var` inside `sh -c` scripts before `sh` runs.
+    pub fn exec_raw(&self, program: &str, args: &[&str]) -> Command {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut c = Command::new("wsl.exe");
+            if let Some(d) = &self.distro {
+                c.args(["-d", d]);
+            }
+            c.arg("-e").arg(program).args(args);
+            c.creation_flags(0x0800_0000);
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = Command::new(program);
+            c.args(args);
+            c
+        }
+    }
+
     /// Any program in WSL (on Windows through wsl.exe; elsewhere run here).
     pub fn program(&self, program: &str, args: &[&str]) -> Command {
         #[cfg(windows)]
@@ -686,6 +708,11 @@ impl WslBackend {
                                     if let Some(e) = v.as_deref().and_then(parse_sw_vers) {
                                         let _ = t2.send(e);
                                     }
+                                    let df =
+                                        c2.output(&["exec", "-n", "--", "/bin/df", "-k", "/", "/System/Volumes/Data"]);
+                                    if let Some(e) = df.as_deref().and_then(parse_macos_df) {
+                                        let _ = t2.send(e);
+                                    }
                                     if let Some(apps_raw) = c2.output(&["apps", "list", "--json"]) {
                                         let list = parse_guest_apps(&apps_raw);
                                         if !list.is_empty() {
@@ -859,9 +886,40 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
 /// Probe shell snippet locating the auto-installed macOS system disk inside WSL across both the current user's
 /// `$HOME` and the runtime distro's `/home/beringia` account (fixing Storage panel showing empty when `wsl.exe` runs
 /// as `root`, v0.4.0).
-pub const WSL_DISK_PROBE: &str = r#"for f in "${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img" "$HOME/beringia-work/system/macos.img" /home/beringia/beringia-work/system/macos.img /home/*/beringia-work/system/macos.img; do [ -f "$f" ] && stat -c '%s %b %n' "$f" 2>/dev/null && exit 0; done; exit 1"#;
+pub const WSL_DISK_PROBE: &str = r#"for f in "${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img" "$HOME/beringia-work/system/macos.img" /home/beringia/beringia-work/system/macos.img /home/*/beringia-work/system/macos.img /home/beringia/beringia-work/assets/*/system.own.img /home/*/beringia-work/assets/*/system.own.img; do [ -f "$f" ] && stat -c '%s %b %n' "$f" 2>/dev/null && exit 0; done; exit 1"#;
 
 /// Parse `stat -c '%s %b %n'` output into `(path, logical_size_bytes, physical_used_bytes)`.
+/// Parse macOS `/bin/df -k / /System/Volumes/Data` output into `Event::DiskUsage`.
+pub fn parse_macos_df(text: &str) -> Option<Event> {
+    let mut system = 0u64;
+    let mut data_used = 0u64;
+    let mut free = 0u64;
+    let mut seen = false;
+    for line in text.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let used_kb = cols[2].parse::<u64>().ok()?;
+        let avail_kb = cols[3].parse::<u64>().ok()?;
+        let mount = cols.last().copied().unwrap_or("");
+        seen = true;
+        free = avail_kb.saturating_mul(1024);
+        if mount == "/" {
+            system = used_kb.saturating_mul(1024);
+        } else if mount == "/System/Volumes/Data" {
+            data_used = used_kb.saturating_mul(1024);
+        }
+    }
+    seen.then_some(Event::DiskUsage {
+        system,
+        apps: 0,
+        docs: 0,
+        other: data_used,
+        free,
+    })
+}
+
 pub fn parse_wsl_disk_stat(out: &str) -> Option<(String, u64, u64)> {
     let mut parts = out.trim().splitn(3, ' ');
     let sz = parts.next()?.parse::<u64>().ok()?;
@@ -943,7 +1001,7 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
             if t.send(ev).is_err() {
                 return;
             }
-        } else if let Some(out) = output_of(c.program("sh", &["-c", WSL_DISK_PROBE])) {
+        } else if let Some(out) = output_of(c.exec_raw("sh", &["-c", WSL_DISK_PROBE])) {
             if let Some((img_path, sz, used)) = parse_wsl_disk_stat(&out) {
                 let now = Instant::now();
                 grown.push_back((now, used));

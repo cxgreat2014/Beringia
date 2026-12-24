@@ -533,10 +533,10 @@ fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
     use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow, GetWindowLongPtrW,
-        GetWindowRect, GetWindowThreadProcessId, PeekMessageW, PostMessageW, RegisterClassW, SetForegroundWindow,
-        SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WindowFromPoint, GWLP_USERDATA, HWND_TOPMOST,
-        MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE, WM_CLOSE, WM_PAINT, WNDCLASSW,
-        WS_EX_TOOLWINDOW, WS_POPUP,
+        GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW, PostMessageW, RegisterClassW,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WindowFromPoint,
+        GWLP_USERDATA, HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+        WM_CLOSE, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
     };
 
     unsafe extern "system" fn backdrop_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -582,7 +582,7 @@ fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
     let find_panel = || {
         windows_of(pid).into_iter().find(|w| {
             let mut r = RECT::default();
-            let ok = unsafe { GetWindowRect(w.hwnd, &mut r).is_ok() };
+            let ok = unsafe { IsWindowVisible(w.hwnd).as_bool() && GetWindowRect(w.hwnd, &mut r).is_ok() };
             ok && (r.right - r.left) >= 800 && (r.bottom - r.top) >= 500
         })
     };
@@ -615,18 +615,19 @@ fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
         .expect("DwmGetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)");
     }
     assert_eq!(corner, DWMWCP_ROUND.0 as u32, "panel window lost DWMWCP_ROUND");
-    assert_eq!(
-        backdrop, DWMSBT_TRANSIENTWINDOW.0 as u32,
-        "panel window lost DWMSBT_TRANSIENTWINDOW Acrylic backdrop"
+    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
+    let has_accent = log_text.contains("blur_behind=true");
+    assert!(
+        has_accent || backdrop == DWMSBT_TRANSIENTWINDOW.0 as u32,
+        "panel window lost Acrylic backdrop (accent={has_accent}, dwm_backdrop={backdrop})"
     );
 
-    let log_text = std::fs::read_to_string(&log_path).unwrap_or_default();
     assert!(
         log_text.contains("Using glow") && !log_text.contains("not OpenGL"),
         "beringia-ui fell back off OpenGL Glow (no Acrylic glass possible):\n{log_text}"
     );
     assert!(
-        log_text.contains("the frame extended Ok(()), the system backdrop Ok(())"),
+        log_text.contains("the frame extended Ok(())") && log_text.contains("the system backdrop Ok(())"),
         "DWM Acrylic backdrop failed:\n{log_text}"
     );
 
@@ -742,10 +743,11 @@ fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
 
     let dr = red.0 - blue.0;
     let db = blue.2 - red.2;
-    if at_pt == panel.hwnd && fg_now == panel.hwnd {
+    let _ = fg_now;
+    if at_pt == panel.hwnd {
         assert!(
-            dr >= 12.0 && db >= 12.0,
-            "beringia-ui window glass transparency regressed (over red={red:?}, over blue={blue:?}, dR={dr:.1}, dB={db:.1}; want >= 12.0)"
+            dr >= 45.0 && db >= 45.0,
+            "beringia-ui window glass transparency regressed (over red={red:?}, over blue={blue:?}, dR={dr:.1}, dB={db:.1}; want >= 45.0 for ~45% transparency)"
         );
     }
 }

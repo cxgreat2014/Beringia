@@ -184,14 +184,69 @@ fn backdrop(cc: &eframe::CreationContext<'_>) -> bool {
             std::mem::size_of_val(&corners) as u32,
         );
         let extend = DwmExtendFrameIntoClientArea(hwnd, &margins);
-        let set = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &kind as *const _ as *const _,
-            std::mem::size_of_val(&kind) as u32,
-        );
-        log::info!("glass: the frame extended {extend:?}, the system backdrop {set:?}");
+        let blur_ok = apply_blur_behind(hwnd);
+        let set = if blur_ok {
+            Ok(())
+        } else {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_SYSTEMBACKDROP_TYPE,
+                &kind as *const _ as *const _,
+                std::mem::size_of_val(&kind) as u32,
+            )
+        };
+        log::info!("glass: the frame extended {extend:?}, blur_behind={blur_ok}, the system backdrop {set:?}");
         extend.is_ok() && set.is_ok()
+    }
+}
+
+/// Enable hardware-accelerated DWM Gaussian blur-behind via `SetWindowCompositionAttribute(ACCENT_ENABLE_BLURBEHIND)`.
+/// Unlike `ACCENT_ENABLE_ACRYLICBLURBEHIND` (state 4, which renders 100% opaque on Win11+OpenGL) or
+/// `DWMSBT_TRANSIENTWINDOW` (which adds a fixed ~66% opaque system tint and turns solid grey when unfocused),
+/// `ACCENT_ENABLE_BLURBEHIND` (state 3) delivers 0%-tint frosted glass that stays blurred when unfocused, works cleanly
+/// with `DWMWCP_ROUND` and OpenGL alpha, and lets `theme::over_acrylic` hit exact 45% final transparency in both Light
+/// and Dark modes.
+#[cfg(windows)]
+fn apply_blur_behind(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use std::ffi::c_void;
+    use windows::core::{s, BOOL};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+
+    #[repr(C)]
+    struct AccentPolicy {
+        accent_state: u32,
+        accent_flags: u32,
+        gradient_color: u32,
+        animation_id: u32,
+    }
+    #[repr(C)]
+    struct WindowCompositionAttribData {
+        attrib: u32,
+        pv_data: *mut c_void,
+        cb_data: usize,
+    }
+    type SetWca = unsafe extern "system" fn(windows::Win32::Foundation::HWND, *mut WindowCompositionAttribData) -> BOOL;
+
+    unsafe {
+        let Ok(user32) = GetModuleHandleA(s!("user32.dll")) else {
+            return false;
+        };
+        let Some(proc_fn) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
+            return false;
+        };
+        let set_wca: SetWca = std::mem::transmute(proc_fn);
+        let mut policy = AccentPolicy {
+            accent_state: 3, // ACCENT_ENABLE_BLURBEHIND (pure DWM Gaussian blur, 0% forced tint)
+            accent_flags: 0,
+            gradient_color: 0,
+            animation_id: 0,
+        };
+        let mut data = WindowCompositionAttribData {
+            attrib: 19, // WCA_ACCENT_POLICY
+            pv_data: &mut policy as *mut _ as *mut c_void,
+            cb_data: std::mem::size_of::<AccentPolicy>(),
+        };
+        set_wca(hwnd, &mut data).as_bool()
     }
 }
 

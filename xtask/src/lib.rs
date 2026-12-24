@@ -9,6 +9,7 @@ pub mod icons;
 pub mod ioaf2_aux;
 pub mod macos;
 pub mod metal;
+pub mod power_e2e;
 pub mod release;
 pub mod route_c_docs;
 pub mod route_c_e2e;

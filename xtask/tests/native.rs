@@ -1143,3 +1143,30 @@ mod superseded_surface_copies {
         ));
     }
 }
+
+/// Guardrail against the Apple XNU x86_64 `IODeviceTreeAlloc` 8-byte OOB free bug:
+/// `IODeviceTreeSupport.cpp` checks `propSize == 2 * sizeof(uint32_t)` (8 bytes) on `/chosen/memory-map/DeviceTree`
+/// and then dereferences 16 bytes via `vm_offset_t *dtMap`. When `TrustCache` follows `DeviceTree`, a 32-bit `dtmap[2]`
+/// lets `dtMap[1]` read `"Trus"` (`0x73757254` = 1.93 GiB) and panic in `ml_static_mfree` (`machine_routines.c:224`).
+/// Keeping `u64 dtmap[2]` avoids the OOB free and keeps SecureDT intact until `load_static_trust_cache()` runs.
+#[test]
+fn boot_dt_devicetree_property_uses_64bit_range_before_trustcache() {
+    let boot_c = std::fs::read_to_string(repo().join("native/linux/loader/boot.c")).unwrap();
+    assert!(
+        boot_c.contains("u64 dtmap[2];"),
+        "native/linux/loader/boot.c must store /chosen/memory-map/DeviceTree as u64 dtmap[2]"
+    );
+    assert!(
+        !boot_c.contains("u32 dtmap[2];"),
+        "u32 dtmap[2] triggers Apple IODeviceTreeAlloc OOB panic when TrustCache is present"
+    );
+    assert!(
+        boot_c.contains("u64 tcrange[2]"),
+        "native/linux/loader/boot.c must store /chosen/memory-map/TrustCache as u64 tcrange[2]"
+    );
+}
+
+#[test]
+fn power_e2e_self_test_passes() {
+    xtask::power_e2e::self_test().expect("power_e2e self-test");
+}

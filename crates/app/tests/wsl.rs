@@ -559,3 +559,119 @@ fn wsl_disk_probe_and_gpus_parser_work() {
     assert_eq!(gpus[0].id, "10de:28a0");
     assert!(parse_gpus("not-json").is_empty());
 }
+
+#[test]
+fn parses_macos_df_into_disk_usage() {
+    use beringia_app::backend::wsl::parse_macos_df;
+    use beringia_app::backend::Event;
+    let sample = "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on\n/dev/disk3s1s1 41943040 11234560 15000000 43% 400000 1000000 29% /\n/dev/disk3s5 41943040 14000000 15000000 49% 200000 1000000 17% /System/Volumes/Data\n";
+    assert_eq!(
+        parse_macos_df(sample),
+        Some(Event::DiskUsage {
+            system: 11234560 * 1024,
+            apps: 0,
+            docs: 0,
+            other: 14000000 * 1024,
+            free: 15000000 * 1024,
+        })
+    );
+}
+
+/// End-to-end GUI backend power-cycle test: Start -> Running (run #1) -> Restart (stop + start -> run #2) -> Shutdown -> Off.
+#[cfg(unix)]
+#[test]
+fn wsl_power_lifecycle_start_restart_and_shutdown_e2e() {
+    use beringia_app::model::machine::Power;
+    use beringia_app::model::{Action, Model};
+
+    let state_dir = std::env::temp_dir().join(format!(
+        "beringia-power-e2e-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-power-beringia.sh");
+    let wrapper = state_dir.join("run-fake.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/usr/bin/env bash\nexport BERINGIA_FAKE_POWER_DIR=\"{}\"\nexec \"{}\" \"$@\"\n",
+            state_dir.display(),
+            fixture.display()
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = std::fs::metadata(&wrapper).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&wrapper, perms).unwrap();
+
+    let mut b = WslBackend::new(WslCommand {
+        distro: None,
+        cli: wrapper.to_string_lossy().into_owned(),
+    });
+    let mut m = Model::default();
+    let until = |m: &mut Model, b: &mut WslBackend, f: &dyn Fn(&Model) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            m.apply_all(b.poll());
+            if f(m) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
+
+    // 1. Initial steady state: WSL up, macOS off.
+    assert!(
+        until(&mut m, &mut b, &|m| m.wsl_up
+            && matches!(m.machine.power, Power::Off { .. })),
+        "initial stopped state"
+    );
+
+    // 2. Cold start -> Running (run #1).
+    m.act(Action::Start, &mut b).unwrap();
+    assert!(
+        until(
+            &mut m,
+            &mut b,
+            &|m| matches!(&m.machine.power, Power::Running { run_id, .. } if run_id == "20261224-010001")
+        ),
+        "cold start must reach run #1, got {:?}",
+        m.machine.power
+    );
+
+    // 3. Restart -> stops run #1 and boots fresh run #2.
+    m.act(Action::Restart, &mut b).unwrap();
+    assert!(
+        until(
+            &mut m,
+            &mut b,
+            &|m| matches!(&m.machine.power, Power::Running { run_id, .. } if run_id == "20261224-010002")
+        ),
+        "restart must reach fresh run #2, got {:?}",
+        m.machine.power
+    );
+
+    // 4. Orderly shutdown -> Power::Off.
+    m.act(Action::Shutdown, &mut b).unwrap();
+    assert!(
+        until(&mut m, &mut b, &|m| matches!(m.machine.power, Power::Off { .. })),
+        "shutdown must reach Power::Off, got {:?}",
+        m.machine.power
+    );
+
+    // 5. Verify exact CLI power sequence: start -> stop -> start -> stop.
+    let calls: Vec<String> = std::fs::read_to_string(state_dir.join("calls.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert_eq!(calls, vec!["start", "stop", "start", "stop"]);
+
+    let _ = std::fs::remove_dir_all(&state_dir);
+}

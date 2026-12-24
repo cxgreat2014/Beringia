@@ -242,11 +242,18 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 		if (l->ota_ramdisk)
 			dt_u32(&b, "beringia-ota-ramdisk", 1);
 		{
-			u32 dtmap[2];
+			/*
+			 * Store DeviceTree as 64-bit {pa, len} (16 bytes): Apple's IODeviceTreeAlloc() on x86_64
+			 * checks `propSize == 2 * sizeof(uint32_t)` (8 bytes) and then dereferences 16 bytes via
+			 * `vm_offset_t *dtMap`, reading the adjacent "TrustCache" property name as a 1.93 GiB
+			 * length (0x73757254) and panicking in ml_static_mfree(). Passing 16 bytes avoids that
+			 * OOB free and keeps SecureDT intact until load_static_trust_cache() runs.
+			 */
+			u64 dtmap[2];
 
 			dt_node(&b, l->trust_cache_size ? 3 : 2, 0);
 			dt_str(&b, "name", "memory-map");
-			dtmap[0] = (u32)l->dt_pa;
+			dtmap[0] = l->dt_pa;
 			dtmap[1] = 16384;
 			dt_prop(&b, "DeviceTree", dtmap, sizeof(dtmap));
 			if (l->trust_cache_size) {

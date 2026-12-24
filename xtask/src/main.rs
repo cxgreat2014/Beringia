@@ -69,6 +69,7 @@ Artifacts, gates & maintenance:
   docs evidence [OPTIONS] FILE...   verify run IDs, commits, and paths cited in docs
   docs route-c [OPTIONS]            verify Route C acceptance docs against the tree
   route-c-e2e [OPTIONS]             run local Route C stage suites or print real-gate checklists
+  power-e2e [OPTIONS]               run real-hardware Cold Boot -> Shutdown -> Reboot -> Shutdown E2E gate
   runs archive --runs DIR --dest D  archive old run directories per retention rules
   tree-inventory --canonical R T... inventory unreferenced git trees before archiving
   clean --work DIR [OPTIONS]        plan or archive old work directories";
@@ -116,6 +117,7 @@ fn main() {
         Some("metal") => exit(xtask::metal::run(&root(), &args[1..])),
         Some("ioaf2-aux") => exit(xtask::ioaf2_aux::run(&root(), &args[1..])),
         Some("test-windows") if args.len() == 1 => exit(xtask::windows::test(&root())),
+        Some("power-e2e") => exit(xtask::power_e2e::run(&root(), &args[1..])),
         Some("release") => exit(xtask::release::run(&root(), &args[1..])),
         Some("-h" | "--help") => println!("{USAGE}"),
         _ => {

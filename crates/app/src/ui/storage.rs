@@ -376,8 +376,14 @@ fn disk_card(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) {
         kit::rich(path, 12.0, Weight::Regular, p.text2),
     );
     // at the right: what macOS uses, then the kind chip
+    let usage = m.disk_usage.or_else(|| {
+        d.filter(|d| d.size_bytes > 0).map(|d| {
+            let used = d.used_bytes.min(d.size_bytes);
+            [used, 0, 0, 0, d.size_bytes.saturating_sub(used)]
+        })
+    });
     let mut right = inner_x + inner_w;
-    if let Some(u) = m.disk_usage {
+    if let Some(u) = usage {
         let used: u64 = u[..4].iter().sum();
         let l = kit::rich(
             format!("{} {}，{} {}", s.in_macos_used, bytes(used), s.of, bytes(used + u[4])),
@@ -405,7 +411,7 @@ fn disk_card(ui: &mut Ui, app: &App, p: &Palette, s: &Strings) {
         kit::label_at(ui, Pos2::new(chip.left() + 10.0, chip.center().y - sz.y / 2.0), l);
     }
     y = icon.bottom() + 12.0;
-    if let Some(u) = m.disk_usage {
+    if let Some(u) = usage {
         let total = u.iter().sum::<u64>().max(1) as f32;
         let bar = Rect::from_min_size(Pos2::new(inner_x, y), Vec2::new(inner_w, 20.0));
         ui.painter().rect_filled(bar, CornerRadius::same(6), p.track);
