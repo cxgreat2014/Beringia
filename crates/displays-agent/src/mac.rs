@@ -266,6 +266,7 @@ fn pump(d: Duration) {
 pub struct Mac {
     d1: u32,
     d1_size: Option<(u32, u32)>,
+    last_resize: Option<std::time::Instant>,
     vd: *mut AnyObject,
     max: (u32, u32),
     /// Saved original `com.apple.dock autohide` value when Coherence mode auto-enables Dock auto-hide.
@@ -423,25 +424,33 @@ impl Platform for Mac {
             pump(Duration::from_millis(300)); // the new display's mode settles (1x1 right after applySettings)
         }
         let id = self.vd_id();
-        unsafe {
-            let mut cfg: *mut c_void = std::ptr::null_mut();
-            let e = CGBeginDisplayConfiguration(&mut cfg);
-            if e != 0 {
-                return Err(format!("CGBeginDisplayConfiguration {e}"));
-            }
-            for (d, x, y) in [(self.d1, a.d1_x, a.d1_y), (id, a.d2_x, a.d2_y)] {
-                let e = CGConfigureDisplayOrigin(cfg, d, x, y);
+        let cur_d1 = unsafe { CGDisplayBounds(self.d1) };
+        let cur_d2 = unsafe { CGDisplayBounds(id) };
+        let already_arranged = same_vd
+            && (cur_d1.origin.x.round() as i32, cur_d1.origin.y.round() as i32) == (a.d1_x, a.d1_y)
+            && (cur_d2.origin.x.round() as i32, cur_d2.origin.y.round() as i32) == (a.d2_x, a.d2_y)
+            && (cur_d2.size.width as u32, cur_d2.size.height as u32) == (a.d2_w, a.d2_h);
+        if !already_arranged {
+            unsafe {
+                let mut cfg: *mut c_void = std::ptr::null_mut();
+                let e = CGBeginDisplayConfiguration(&mut cfg);
                 if e != 0 {
-                    CGCancelDisplayConfiguration(cfg);
-                    return Err(format!("CGConfigureDisplayOrigin 0x{d:x} {x},{y}: {e}"));
+                    return Err(format!("CGBeginDisplayConfiguration {e}"));
+                }
+                for (d, x, y) in [(self.d1, a.d1_x, a.d1_y), (id, a.d2_x, a.d2_y)] {
+                    let e = CGConfigureDisplayOrigin(cfg, d, x, y);
+                    if e != 0 {
+                        CGCancelDisplayConfiguration(cfg);
+                        return Err(format!("CGConfigureDisplayOrigin 0x{d:x} {x},{y}: {e}"));
+                    }
+                }
+                let e = CGCompleteDisplayConfiguration(cfg, CONFIGURE_FOR_SESSION);
+                if e != 0 {
+                    return Err(format!("CGCompleteDisplayConfiguration {e}"));
                 }
             }
-            let e = CGCompleteDisplayConfiguration(cfg, CONFIGURE_FOR_SESSION);
-            if e != 0 {
-                return Err(format!("CGCompleteDisplayConfiguration {e}"));
-            }
+            pump(Duration::from_millis(if same_vd { 60 } else { 200 }));
         }
-        pump(Duration::from_millis(if same_vd { 60 } else { 200 }));
         let b = unsafe { CGDisplayBounds(id) };
         // the size is ours; the origin WindowServer's (the agent judges it)
         if (b.size.width as u32, b.size.height as u32) != (a.d2_w, a.d2_h) {
@@ -707,42 +716,85 @@ impl Platform for Mac {
     fn set_display1_mode(&mut self, w: u32, h: u32) -> Result<(u32, u32), String> {
         let w = w & !7;
         let h = h & !1;
+        // Guard against back-to-back hotplug connect-change interrupts colliding with WindowServer's deferred
+        // CGXRestoreDisplayConfiguration timer (which can otherwise assert in MPRebuildDevice).
+        if let Some(prev) = self.last_resize {
+            while prev.elapsed() < Duration::from_millis(400) {
+                pump(Duration::from_millis(20));
+            }
+        }
+
         // Step 1: Register the dynamic custom mode in BeringiaFramebuffer.kext ('BRNG' IOUserClient).
+        // The kext marks the custom mode as kDisplayModeDefaultFlag and raises a 20 ms connect-change interrupt,
+        // which causes WindowServer to call BeringiaFramebuffer::setDisplayMode(w, h) in ~30-80 ms.
         register_custom_mode_in_kext(w, h)?;
 
-        // Step 2: Commit the mode using short-lived `--apply-mode W H` retries. SkyLight caches
-        // `CGDisplayCopyAllDisplayModes` per process on first query, so each retry uses a fresh process after the
-        // kext's 20 ms connect-change interrupt has been processed by WindowServer.
+        // Step 2: Pump our CFRunLoop while polling the kext's live active mode (`kBeringiaModeGetInfo`), which is
+        // only updated when WindowServer commits `setDisplayMode()`. Never block this thread in `std::thread::sleep`
+        // or `Command::output()` without pumping CFRunLoop — this process owns the CGVirtualDisplay, so blocking its
+        // run loop during a display reconfiguration deadlocks WindowServer until its 10 s client timeout!
+        for _ in 0..25 {
+            pump(Duration::from_millis(20));
+            if get_active_mode_from_kext().ok() == Some((w, h)) {
+                // Give WindowServer's connect-change pass ~150 ms (pumping CFRunLoop) to finish enabling the
+                // framebuffer cleanly before arrange() adjusts Display 2's origin.
+                for _ in 0..10 {
+                    pump(Duration::from_millis(15));
+                }
+                self.d1 = unsafe { CGMainDisplayID() };
+                self.d1_size = Some((w, h));
+                self.last_resize = Some(std::time::Instant::now());
+                return Ok((w, h));
+            }
+        }
+
+        // Step 3: Fallback — if WindowServer did not auto-switch (e.g. returning to boot mode), spawn short-lived
+        // `--apply-mode W H` and keep pumping our CFRunLoop via `try_wait()` so SkyLight never stalls.
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let mut last_err = String::new();
-        for attempt in 0..20 {
-            if attempt == 0 {
-                std::thread::sleep(Duration::from_millis(120));
-            } else {
-                std::thread::sleep(Duration::from_millis(150));
-            }
-            let out = std::process::Command::new(&exe)
+        for _attempt in 0..10 {
+            let mut child = std::process::Command::new(&exe)
                 .args(["--apply-mode", &w.to_string(), &h.to_string()])
-                .output()
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
                 .map_err(|e| format!("spawn --apply-mode: {e}"))?;
-            if out.status.success() {
+            let start = std::time::Instant::now();
+            let status = loop {
+                pump(Duration::from_millis(15));
+                if let Some(st) = child.try_wait().map_err(|e| format!("wait --apply-mode: {e}"))? {
+                    break st;
+                }
+                if start.elapsed() > Duration::from_secs(4) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("--apply-mode {w}x{h} timed out"));
+                }
+            };
+            let out = child
+                .wait_with_output()
+                .map_err(|e| format!("output --apply-mode: {e}"))?;
+            if status.success() {
                 let stdout = String::from_utf8_lossy(&out.stdout);
                 let mut parts = stdout.split_whitespace();
                 let nw = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(w);
                 let nh = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(h);
                 self.d1 = unsafe { CGMainDisplayID() };
                 self.d1_size = Some((nw, nh));
+                self.last_resize = Some(std::time::Instant::now());
                 return Ok((nw, nh));
             }
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             last_err = if err.is_empty() {
-                format!("--apply-mode {w}x{h} exited with {}", out.status)
+                format!("--apply-mode {w}x{h} exited with {status}")
             } else {
                 err
             };
-            // Only retry while waiting for WindowServer to publish the new mode into CoreGraphics.
             if !last_err.contains("did not appear in CoreGraphics mode list") {
                 return Err(last_err);
+            }
+            for _ in 0..5 {
+                pump(Duration::from_millis(20));
             }
         }
         Err(last_err)
@@ -1068,6 +1120,42 @@ fn ensure_ascii_input_source() {
     }
 }
 
+fn get_active_mode_from_kext() -> Result<(u32, u32), String> {
+    const MODE_CLIENT_TYPE: u32 = 0x4252_4E47; // 'BRNG' (BeringiaFramebuffer.cpp)
+    const SEL_GET_INFO: u32 = 1;
+    unsafe {
+        let matching = IOServiceMatching(c"BeringiaAppleParavirtFramebuffer".as_ptr());
+        if matching.is_null() {
+            return Err("IOServiceMatching(BeringiaAppleParavirtFramebuffer) failed".into());
+        }
+        let svc = IOServiceGetMatchingService(0, matching);
+        if svc == 0 {
+            return Err("BeringiaAppleParavirtFramebuffer service not found".into());
+        }
+        let mut conn: u32 = 0;
+        let kr = IOServiceOpen(svc, mach_task_self_, MODE_CLIENT_TYPE, &mut conn);
+        IOObjectRelease(svc);
+        if kr != 0 {
+            return Err(format!("IOServiceOpen('BRNG') failed: {kr:#x}"));
+        }
+        let mut output = [0u64; 3];
+        let mut out_cnt = output.len() as u32;
+        let kr2 = IOConnectCallScalarMethod(
+            conn,
+            SEL_GET_INFO,
+            std::ptr::null(),
+            0,
+            output.as_mut_ptr(),
+            &mut out_cnt,
+        );
+        IOServiceClose(conn);
+        if kr2 != 0 || out_cnt < 2 {
+            return Err(format!("BeringiaFramebuffer getInfo failed: {kr2:#x}"));
+        }
+        Ok((output[0] as u32, output[1] as u32))
+    }
+}
+
 fn register_custom_mode_in_kext(w: u32, h: u32) -> Result<(), String> {
     const MODE_CLIENT_TYPE: u32 = 0x4252_4E47; // 'BRNG' (BeringiaFramebuffer.cpp)
     const SEL_SET_CUSTOM: u32 = 0;
@@ -1135,6 +1223,11 @@ pub fn apply_display1_mode(w: u32, h: u32) -> Result<(u32, u32), String> {
     };
 
     let d1 = unsafe { CGMainDisplayID() };
+    let cur = unsafe { CGDisplayBounds(d1) };
+    let (cw, ch) = (cur.size.width.round() as u32, cur.size.height.round() as u32);
+    if cw == w && ch == h {
+        return Ok((cw, ch));
+    }
     let Some(mode) = find_mode(d1) else {
         return Err(format!("mode {w}x{h} did not appear in CoreGraphics mode list"));
     };
@@ -1208,6 +1301,7 @@ pub fn run() -> ExitCode {
     let mut agent = Agent::new(Mac {
         d1,
         d1_size: None,
+        last_resize: None,
         vd: std::ptr::null_mut(),
         max: (0, 0),
         dock_saved: None,
