@@ -489,6 +489,10 @@ pub fn cmd_start(instance: u32, instance_asked: bool, as_json: bool) -> i32 {
         }
         if let Some(id) = run_line(&line) {
             run_id = id;
+            reached.clear();
+            failed_phase.clear();
+            phase_error.clear();
+            last_error.clear();
             write_status(&sdir, "starting", &run_id);
             continue;
         }

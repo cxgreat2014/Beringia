@@ -65,13 +65,16 @@ fn instance_active(instance: u32) -> bool {
     std::path::Path::new(&p).is_dir()
 }
 
-/// Whether the instance has halted (`/sys/class/beringia/inst<N>/state` starts with "halted").
-fn halted(instance: u32) -> bool {
+/// When the instance has halted (`/sys/class/beringia/inst<N>/state` starts with "halted"), return its `halt_reason`
+/// (`0` = shutdown, `1` = reboot, `2` = panic).
+fn halt_reason(instance: u32) -> Option<u32> {
     let p = format!(
         "{}/class/beringia/inst{instance}/state",
         env_or("BERINGIA_SYSFS", "/sys")
     );
-    std::fs::read_to_string(p).is_ok_and(|s| s.split_whitespace().next() == Some("halted"))
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|s| crate::run::machine::parse_halt_reason(&s))
 }
 
 /// How many host calls macOS's end of the console channel has made (native/linux/host/chan.c's stats); 0 when it says
@@ -252,7 +255,12 @@ pub fn watch(instance: u32, timeout: f64, wait_for_setup: bool, from_modules: bo
             );
             break 2;
         }
-        if halted(instance) {
+        if let Some(reason) = halt_reason(instance) {
+            if reason == 1 {
+                // In-guest Restart (`kPERestartCPU`, e.g. LoginWindow Restart / OTA reboot): exit cleanly with code 3
+                // without emitting a false `failed` phase so `beringia desktop` can reboot the instance seamlessly.
+                break 3;
+            }
             say(ORDER[done], "failed", "XNU halted (a panic, or macOS shut down)");
             break 2;
         }

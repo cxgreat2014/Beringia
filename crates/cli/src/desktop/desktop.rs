@@ -1145,12 +1145,31 @@ fn go(
         if signals::caught() {
             return Err(String::new());
         }
+        let dmesg_panicked = machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default());
+        if dmesg_panicked {
+            log("XNU panicked");
+            break;
+        }
+        // Check in-guest shutdown / restart BEFORE phases or window_open: an in-guest Restart (`halt_reason=1`, Apple
+        // menu -> Restart, LoginWindow Restart, `sudo reboot`, or macOS OTA reboot) must reboot cleanly even if the
+        // user has not logged in yet (`up.is_none()`) or if the old window closed on relay exit.
+        let h_reason = machine::halt_reason(sys, run.bi);
+        if should_reboot(h_reason, dmesg_panicked) {
+            return Ok(Outcome::Reboot);
+        }
+        if let Some(reason) = h_reason {
+            log(&format!("macOS shut down (halt_reason={reason})"));
+            break;
+        }
         if up.is_none() {
             let ended = run.phases.as_mut().and_then(|p| p.try_wait().ok().flatten());
             if let Some(st) = ended {
                 run.phases = None;
                 if let Some(t) = tee.take() {
                     let _ = t.join();
+                }
+                if st.code() == Some(3) || should_reboot(machine::halt_reason(sys, run.bi), dmesg_panicked) {
+                    return Ok(Outcome::Reboot);
                 }
                 if !st.success() {
                     let text = std::fs::read_to_string(&phases_log).unwrap_or_default();
@@ -1231,22 +1250,6 @@ fi
                         .spawn();
                 }
             }
-        }
-        let dmesg_panicked = machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default());
-        if dmesg_panicked {
-            log("XNU panicked");
-            break;
-        }
-        // Check in-guest shutdown / restart BEFORE window_open: an in-guest Restart (`halt_reason=1`, Apple menu ->
-        // Restart, `sudo reboot`, or macOS OTA reboot) stops gpud/relay quickly, so checking halt_reason first ensures
-        // we reboot cleanly and re-open the desktop window even if the old window closed on relay exit.
-        let h_reason = machine::halt_reason(sys, run.bi);
-        if should_reboot(h_reason, dmesg_panicked) {
-            return Ok(Outcome::Reboot);
-        }
-        if let Some(reason) = h_reason {
-            log(&format!("macOS shut down (halt_reason={reason})"));
-            break;
         }
         if !run.side.as_mut().is_some_and(Side::window_open) {
             log("the window was closed");
