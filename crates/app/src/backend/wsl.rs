@@ -2024,11 +2024,24 @@ impl Backend for WslBackend {
                     Some(raw) => {
                         let list = parse_guest_apps(&raw);
                         let n = list.len();
-                        let _ = t.send(Event::Apps { list });
+                        let _ = t.send(Event::Apps { list: list.clone() });
                         let _ = t.send(Event::AppsStatus {
                             ok: true,
                             detail: format!("Found {n} macOS app(s)"),
                         });
+                        if let Some(dir) = crate::apps_sync::icon_cache_dir() {
+                            let need_icons = list
+                                .iter()
+                                .any(|a| !dir.join(crate::apps_sync::icon_png_filename(&a.bundle_id)).is_file());
+                            if need_icons {
+                                let _ = std::fs::create_dir_all(&dir);
+                                if let Some(wsl_dir) = wsl_path(&dir.to_string_lossy()) {
+                                    if c.output(&["apps", "icons", &wsl_dir]).is_some() {
+                                        let _ = t.send(Event::AppIconsReady);
+                                    }
+                                }
+                            }
+                        }
                     }
                     None => {
                         let _ = t.send(Event::AppsStatus {

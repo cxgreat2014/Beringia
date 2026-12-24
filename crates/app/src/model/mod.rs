@@ -201,6 +201,8 @@ pub struct Model {
     pub apps: Vec<crate::backend::GuestApp>,
     /// Status feedback for app launch / install / Start Menu sync (v0.5.0)
     pub apps_status: Option<(bool, String)>,
+    /// Incremented whenever app PNG icons finish exporting to `%LOCALAPPDATA%\Beringia\app-icons`
+    pub app_icons_gen: u64,
     /// Connected Windows USB devices (`beringia usb list --json`, v0.6.0)
     pub usb_devices: Vec<crate::backend::UsbDevice>,
     /// Status feedback for USB attach / detach (v0.6.0)
@@ -405,6 +407,7 @@ impl Model {
             Event::DiagnosticsExport { ok, detail } => self.diagnostics_status = Some((ok, detail)),
             Event::Apps { list } => self.apps = list,
             Event::AppsStatus { ok, detail } => self.apps_status = Some((ok, detail)),
+            Event::AppIconsReady => self.app_icons_gen += 1,
             Event::UsbDevices { list } => self.usb_devices = list,
             Event::UsbStatus { ok, detail } => self.usb_status = Some((ok, detail)),
             Event::Preview(t) => {

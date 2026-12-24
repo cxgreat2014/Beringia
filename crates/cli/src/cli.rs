@@ -810,6 +810,11 @@ enum AppsCommand {
         /// Output `.ico` file path on WSL/Windows
         out_ico: PathBuf,
     },
+    /// Batch-export 64x64 PNG + Windows `.ico` icons for all installed macOS apps into a directory
+    Icons {
+        /// Output directory path on WSL/Windows
+        out_dir: PathBuf,
+    },
 }
 
 #[cfg(unix)]
@@ -1504,6 +1509,12 @@ pub fn main() -> ExitCode {
                     })
                     .map_err(|e| (1, e))
             }
+            AppsCommand::Icons { out_dir } => crate::apps::export_all_icons(Some(instance(cli.instance)), &out_dir)
+                .map(|n| {
+                    println!("{n}");
+                    ExitCode::SUCCESS
+                })
+                .map_err(|e| (1, e)),
         },
         #[cfg(unix)]
         Command::Launch { target } => crate::apps::launch_app(Some(instance(cli.instance)), &target)

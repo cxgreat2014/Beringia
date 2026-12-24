@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
 
-const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] [--trim] [--tz IANA] | --gui [--no-nosaver] | --ctl | --apply-mode W H | --list-apps | --launch APP | --install-app PATH)";
+const USAGE: &str = "usage: beringia-agent (--daemon [-u USER] [--drives D1,D2,...] [--no-awake] [--trim] [--tz IANA] | --gui [--no-nosaver] | --ctl | --apply-mode W H | --list-apps | --app-icons | --launch APP | --install-app PATH)";
 
 /// Current `beringia-trim` profile version (bumped whenever the trimmed daemon list changes).
 #[cfg(target_os = "macos")]
@@ -53,6 +53,7 @@ enum Mode {
         h: u32,
     },
     ListApps,
+    AppIcons,
     Launch {
         target: String,
     },
@@ -88,6 +89,7 @@ fn parse_args<I: Iterator<Item = String>>(mut args: I) -> Result<Mode, String> {
             Ok(Mode::ApplyDisplay { w, h })
         }
         "--list-apps" => Ok(Mode::ListApps),
+        "--app-icons" => Ok(Mode::AppIcons),
         "--launch" => {
             let target = args.next().ok_or("--launch requires an app name or bundle id")?;
             Ok(Mode::Launch { target })
@@ -340,13 +342,11 @@ fn xml_plist_string(xml: &str, key: &str) -> Option<String> {
     )
 }
 
-/// Scan macOS application directories (`/Applications`, `/System/Applications`, `~/Applications`) and emit JSON
-/// array of `{name, bundle_id, version, path, icon_path}`. Uses `/usr/bin/plutil -convert xml1` only when a plist
-/// is binary — never invokes Python!
-fn run_list_apps() -> ExitCode {
+fn discover_apps() -> Vec<(String, String, String, String, String)> {
     let mut roots: Vec<std::path::PathBuf> = vec![
         std::path::PathBuf::from("/Applications"),
         std::path::PathBuf::from("/System/Applications"),
+        std::path::PathBuf::from("/System/Applications/Utilities"),
     ];
     if let Ok(home) = std::env::var("HOME") {
         let user_apps = std::path::PathBuf::from(home).join("Applications");
@@ -383,6 +383,14 @@ fn run_list_apps() -> ExitCode {
         }
     }
     items.sort_by_key(|a| a.0.to_lowercase());
+    items
+}
+
+/// Scan macOS application directories (`/Applications`, `/System/Applications`, `/System/Applications/Utilities`,
+/// `~/Applications`) and emit JSON array of `{name, bundle_id, version, path, icon_path}`. Uses
+/// `/usr/bin/plutil -convert xml1` only when a plist is binary — never invokes Python!
+fn run_list_apps() -> ExitCode {
+    let items = discover_apps();
     print!("[");
     for (i, (name, bid, ver, path, icon)) in items.iter().enumerate() {
         if i > 0 {
@@ -399,6 +407,24 @@ fn run_list_apps() -> ExitCode {
     }
     println!("]");
     ExitCode::SUCCESS
+}
+
+/// Export 64x64 PNG icons for all discovered macOS `.app` bundles as `<bundle_id> <base64_png>` lines.
+#[cfg(target_os = "macos")]
+fn run_app_icons() -> ExitCode {
+    let items = discover_apps();
+    for (_name, bid, _ver, path, _icon) in items {
+        if let Some(b64) = beringia_displays_agent::mac::app_icon_png_b64(&path, 64) {
+            println!("{bid} {b64}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_app_icons() -> ExitCode {
+    eprintln!("beringia-agent --app-icons: runs in macOS");
+    ExitCode::from(2)
 }
 
 fn read_plist_as_xml(path: &std::path::Path) -> Option<String> {
@@ -583,6 +609,7 @@ fn main() -> ExitCode {
         Ok(Mode::Ctl) => run_ctl(),
         Ok(Mode::ApplyDisplay { w, h }) => run_apply_mode(w, h),
         Ok(Mode::ListApps) => run_list_apps(),
+        Ok(Mode::AppIcons) => run_app_icons(),
         Ok(Mode::Launch { target }) => run_launch(&target),
         Ok(Mode::InstallApp { path }) => run_install_app(&path),
         Err(e) => {
@@ -639,6 +666,7 @@ mod tests {
         );
         assert_eq!(parse_args(s(&["--ctl"])).unwrap(), Mode::Ctl);
         assert_eq!(parse_args(s(&["--list-apps"])).unwrap(), Mode::ListApps);
+        assert_eq!(parse_args(s(&["--app-icons"])).unwrap(), Mode::AppIcons);
         assert_eq!(
             parse_args(s(&["--launch", "com.apple.Safari"])).unwrap(),
             Mode::Launch {

@@ -28,6 +28,10 @@ struct CGPoint {
     y: f64,
 }
 
+unsafe impl Encode for CGPoint {
+    const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 struct CGSize {
@@ -44,6 +48,10 @@ unsafe impl Encode for CGSize {
 struct CGRect {
     origin: CGPoint,
     size: CGSize,
+}
+
+unsafe impl Encode for CGRect {
+    const ENCODING: Encoding = Encoding::Struct("CGRect", &[CGPoint::ENCODING, CGSize::ENCODING]);
 }
 
 #[repr(C)]
@@ -962,6 +970,80 @@ impl Platform for Mac {
         }
         Ok(())
     }
+}
+
+/// Render the macOS icon of an `.app` bundle (supporting `.icns`, `Assets.car`, and macOS Tahoe Liquid Glass
+/// icons via `NSWorkspace.iconForFile:`) into a square `size x size` PNG encoded as RFC-4648 base64.
+pub fn app_icon_png_b64(app_path: &str, size: u32) -> Option<String> {
+    let sz = size.clamp(16, 256) as isize;
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        if ws.is_null() {
+            return None;
+        }
+        let path_cf = CfStr::new(app_path);
+        let img: *mut AnyObject = msg_send![ws, iconForFile: path_cf.0];
+        if img.is_null() {
+            return None;
+        }
+        let cs = CfStr::new("NSCalibratedRGBColorSpace");
+        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
+        let rep: *mut AnyObject = msg_send![
+            rep,
+            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
+            pixelsWide: sz,
+            pixelsHigh: sz,
+            bitsPerSample: 8isize,
+            samplesPerPixel: 4isize,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: cs.0,
+            bytesPerRow: 0isize,
+            bitsPerPixel: 0isize
+        ];
+        if rep.is_null() {
+            return None;
+        }
+        let target_size = CGSize {
+            width: sz as f64,
+            height: sz as f64,
+        };
+        let _: () = msg_send![rep, setSize: target_size];
+        let ctx: *mut AnyObject = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: rep];
+        if ctx.is_null() {
+            objc2::ffi::objc_release(rep.cast());
+            return None;
+        }
+        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: ctx];
+        let dst = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: target_size,
+        };
+        let src = CGRect::default();
+        // NSCompositingOperationCopy = 1
+        let _: () = msg_send![img, drawInRect: dst, fromRect: src, operation: 1usize, fraction: 1.0f64];
+        let _: () = msg_send![ctx, flushGraphics];
+        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+
+        let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+        // NSBitmapImageFileTypePNG = 4
+        let png_data: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: empty];
+        objc2::ffi::objc_release(rep.cast());
+        if png_data.is_null() {
+            return None;
+        }
+        let len: usize = msg_send![png_data, length];
+        if len == 0 || len > 4 * 1024 * 1024 {
+            return None;
+        }
+        let b64_ns: *mut AnyObject = msg_send![png_data, base64EncodedStringWithOptions: 0usize];
+        if b64_ns.is_null() {
+            return None;
+        }
+        let b64 = string(b64_ns.cast());
+        (!b64.is_empty()).then_some(b64)
+    })
 }
 
 /// Switch macOS to its current ASCII-capable keyboard layout (e.g. ABC/U.S.) if the active layout is non-ASCII

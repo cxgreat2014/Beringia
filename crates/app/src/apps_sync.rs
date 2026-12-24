@@ -31,6 +31,15 @@ pub fn safe_shortcut_stem(name: &str) -> String {
 
 /// Sanitize a bundle ID (`com.apple.Safari`) into a stable icon cache filename stem (`com.apple.Safari.ico`).
 pub fn icon_filename(bundle_id: &str) -> String {
+    format!("{}.ico", icon_stem(bundle_id))
+}
+
+/// Sanitize a bundle ID (`com.apple.Safari`) into a stable PNG icon cache filename (`com.apple.Safari.png`).
+pub fn icon_png_filename(bundle_id: &str) -> String {
+    format!("{}.png", icon_stem(bundle_id))
+}
+
+fn icon_stem(bundle_id: &str) -> String {
     let stem: String = bundle_id
         .chars()
         .map(|c| {
@@ -41,7 +50,11 @@ pub fn icon_filename(bundle_id: &str) -> String {
             }
         })
         .collect();
-    format!("{}.ico", if stem.is_empty() { "app" } else { &stem })
+    if stem.is_empty() {
+        "app".into()
+    } else {
+        stem
+    }
 }
 
 /// Compute which `.lnk` files in `existing_lnks` are stale and should be removed for `apps`.
@@ -111,6 +124,13 @@ pub fn sync_start_menu(c: &crate::backend::wsl::WslCommand, apps: &[GuestApp]) -
     let mut synced = 0usize;
     let mut ps_lines = vec!["$ws = New-Object -ComObject WScript.Shell".to_string()];
     let esc = |s: &str| s.replace('\'', "''");
+
+    // Batch-export 64x64 PNG + ICO icons in one guest exec (covers both .icns and macOS Tahoe Assets.car apps).
+    if let Some(wsl_dir) = crate::backend::wsl::wsl_path(&icons.to_string_lossy()) {
+        if apps.iter().any(|a| !icons.join(icon_filename(&a.bundle_id)).is_file()) {
+            let _ = c.command(&["apps", "icons", &wsl_dir]).output();
+        }
+    }
 
     for app in apps {
         let ico_path = icons.join(icon_filename(&app.bundle_id));

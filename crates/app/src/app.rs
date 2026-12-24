@@ -131,6 +131,10 @@ pub struct AppState {
     pub uninstall_confirm: bool,
     /// beringia has answered on this PC (Model::answered, kept between runs)
     pub installed: bool,
+    /// live search filter on the Apps page
+    pub apps_query: String,
+    /// whether the Apps page already triggered an automatic initial refresh for the current running session
+    pub apps_auto_fetched: bool,
 }
 
 pub struct App {
@@ -139,6 +143,10 @@ pub struct App {
     pub backend: Box<dyn Backend>,
     /// the overview's picture as a texture, and the model's preview_gen it shows
     pub preview_tex: Option<(u64, egui::TextureHandle)>,
+    /// cached macOS app icons keyed by bundle_id (None = attempted and not yet present on disk)
+    pub app_icons: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+    /// last observed `model.app_icons_gen` so fresh icon exports clear stale `None` entries
+    pub app_icons_gen: u64,
     /// the window's ground (kit::ground_image) for (width, height, light, backdrop)
     pub ground: Option<((usize, usize, bool, bool), egui::TextureHandle)>,
     /// where this program's settings are kept, and what was last written there (None: not kept, as in tests)
@@ -171,6 +179,8 @@ impl App {
             model: Model::default(),
             backend,
             preview_tex: None,
+            app_icons: std::collections::HashMap::new(),
+            app_icons_gen: 0,
             ground: None,
             prefs: None,
         }

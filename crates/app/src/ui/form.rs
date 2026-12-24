@@ -268,6 +268,93 @@ impl List<'_> {
         resp
     }
 
+    /// A row with a 32x32 leading rounded app icon (or deterministic Apple-style monogram badge when `icon` is None).
+    pub fn row_icon(
+        &mut self,
+        icon: Option<&egui::TextureHandle>,
+        fallback_glyph: &str,
+        fallback_tint: Color32,
+        title: &str,
+        sub: Option<&str>,
+        mut controls: impl FnMut(&mut Row),
+    ) -> egui::Response {
+        let p = self.p;
+        let pad_x = 14.0;
+        let icon_sz = 32.0;
+        let icon_gap = 12.0;
+        let key = format!("{title}\u{1}{}", sub.unwrap_or(""));
+        let mut dry = Row {
+            ui: self.ui,
+            key: key.clone(),
+            p,
+            right: self.x + self.w - pad_x,
+            cy: 0.0,
+            measure: true,
+        };
+        controls(&mut dry);
+        let ctrl_w = self.x + self.w - pad_x - dry.right;
+        let text_x = self.x + pad_x + icon_sz + icon_gap;
+        let tw = (self.x + self.w - pad_x - text_x - if ctrl_w > 0.0 { ctrl_w + 16.0 } else { 0.0 }).max(40.0);
+        let tg = kit::galley(self.ui, rich(title, 13.5, Weight::Semibold, p.text), Some(tw));
+        let sg = sub.map(|s| kit::galley(self.ui, rich(s, 11.5, Weight::Regular, p.text2), Some(tw)));
+        let text_h = tg.size().y + sg.as_ref().map(|g| g.size().y + 2.0).unwrap_or(0.0);
+        let h = (text_h + 18.0 + 0.5).max(54.0);
+        let rect = Rect::from_min_size(Pos2::new(self.x, self.y), Vec2::new(self.w, h));
+        let icon_rect = Rect::from_center_size(
+            Pos2::new(self.x + pad_x + icon_sz * 0.5, rect.center().y),
+            Vec2::splat(icon_sz),
+        );
+        if let Some(tex) = icon {
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            self.ui.painter().image(tex.id(), icon_rect, uv, Color32::WHITE);
+        } else {
+            let r8 = CornerRadius::same(8);
+            self.ui.painter().rect_filled(icon_rect, r8, fallback_tint);
+            self.ui.painter().rect_stroke(
+                icon_rect,
+                r8,
+                Stroke::new(0.5, Color32::from_black_alpha(24)),
+                egui::StrokeKind::Inside,
+            );
+            self.ui.painter().text(
+                icon_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                fallback_glyph,
+                kit::font(15.0, Weight::Bold, fallback_glyph),
+                Color32::WHITE,
+            );
+        }
+        let ty = rect.center().y - text_h / 2.0;
+        let t = kit::label_wrapped(
+            self.ui,
+            Pos2::new(text_x, ty),
+            tw,
+            rich(title, 13.5, Weight::Semibold, p.text),
+        );
+        if let Some(s) = sub {
+            kit::label_wrapped(
+                self.ui,
+                Pos2::new(text_x, t.bottom() + 2.0),
+                tw,
+                rich(s, 11.5, Weight::Regular, p.text2),
+            );
+        }
+        let id = self.ui.make_persistent_id(("form-icon-row", &key, self.x as i32));
+        let resp = self.ui.interact(rect, id, egui::Sense::click());
+        let mut row = Row {
+            ui: self.ui,
+            key,
+            p,
+            right: self.x + self.w - pad_x,
+            cy: rect.center().y,
+            measure: false,
+        };
+        controls(&mut row);
+        self.y += h;
+        self.rules.push(self.y);
+        resp
+    }
+
     /// A row drawn entirely by `draw` in its rect (height `h`), for rows the canvas lays out differently.
     pub fn custom(&mut self, h: f32, draw: impl FnOnce(&mut Ui, &Palette, Rect)) {
         let rect = Rect::from_min_size(Pos2::new(self.x, self.y), Vec2::new(self.w, h));

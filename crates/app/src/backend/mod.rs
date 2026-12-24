@@ -197,6 +197,8 @@ pub enum Event {
         ok: bool,
         detail: String,
     },
+    /// cached macOS app icons on disk were refreshed (triggers UI texture reload)
+    AppIconsReady,
     /// connected Windows USB devices (`beringia usb list --json`, v0.6.0)
     UsbDevices {
         list: Vec<UsbDevice>,

@@ -422,6 +422,10 @@ pub struct Strings {
     pub apps_start_first_hint: &'static str,
     pub apps_empty: &'static str,
     pub apps_empty_hint: &'static str,
+    pub apps_search_placeholder: &'static str,
+    pub apps_search_empty: &'static str,
+    pub apps_search_empty_hint: &'static str,
+    pub apps_clear_search: &'static str,
     // v0.6.0 Pro developer workstation (idle suspend + USB passthrough)
     pub idle_suspend: &'static str,
     pub idle_suspend_hint: &'static str,
