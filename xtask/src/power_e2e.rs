@@ -18,6 +18,7 @@ Options:
   --nvram PATH        Persistent NVRAM path (default: /home/beringia/beringia-work/assets/25F80/nvram.bin)
   --skip-trustcache   Do not pass BERINGIA_TRUST_CACHE (not recommended for release gate)
   --reload            Unload beringia_xnu before Cycle 1 so the latest loader module is built and loaded
+  --desktop           Boot full desktop path (gpud + relay + WindowServer) and assert live frames (published > 0) + agent ping
   --self-test         Verify trace analyzer assertions offline without booting hardware
   -h, --help          Show this help";
 
@@ -217,6 +218,92 @@ fn run_single_cycle(
     Ok(report)
 }
 
+/// Parse `VAIL2_RELAY_STATS published=<N>` from `relay-desktop.log` and return the maximum published frame count.
+pub fn max_relay_published(relay_log: &str) -> u64 {
+    let mut best = 0u64;
+    for line in relay_log.lines() {
+        if let Some(rest) = line.split("published=").nth(1) {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = digits.parse::<u64>() {
+                best = best.max(n);
+            }
+        }
+    }
+    best
+}
+
+fn run_desktop_cycle(target: &Target, label: &str, timeout_secs: u32) -> Result<String, String> {
+    eprintln!(
+        "==> power-e2e [{label}]: booting full desktop (waiting up to {timeout_secs}s for live GPU frames + agent)"
+    );
+    let script = format!(
+        r#"python3 -c '
+import os, subprocess, glob, time, sys
+cmd = ["sudo", "env"]
+for k in ["WSL_INTEROP", "WSL_DISTRO_NAME", "PATH"]:
+    if k in os.environ:
+        cmd.append(f"{{k}}={{os.environ[k]}}")
+cmd += ["beringia", "desktop"]
+p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+t0 = time.time()
+pub = 0
+ping_ok = False
+desk_dir = ""
+run_dir = ""
+while time.time() - t0 < {timeout_secs}:
+    if p.poll() is not None:
+        break
+    time.sleep(1.0)
+    desks = sorted(glob.glob("/home/beringia/beringia-work/desktop/*"))
+    if desks and os.path.getmtime(desks[-1]) > t0 - 2:
+        desk_dir = desks[-1]
+        rf = os.path.join(desk_dir, "relay-desktop.log")
+        if os.path.exists(rf):
+            for l in open(rf, errors="replace"):
+                if "published=" in l:
+                    try:
+                        val = int(l.split("published=")[1].split()[0])
+                        if val > pub:
+                            pub = val
+                    except Exception:
+                        pass
+    runs = sorted(glob.glob("/home/beringia/beringia-work/runs/*"))
+    if runs and os.path.getmtime(runs[-1]) > t0 - 2:
+        run_dir = runs[-1]
+    if pub > 0 and not ping_ok:
+        r = subprocess.run(["beringia", "ping", "--wait", "3"], capture_output=True, text=True)
+        if r.returncode == 0:
+            ping_ok = True
+    if pub > 0 and ping_ok:
+        break
+stop = subprocess.run(["sudo", "beringia", "stop"], capture_output=True, text=True, timeout=30)
+try:
+    p.wait(timeout=8)
+except Exception:
+    p.kill()
+print(f"RESULT desk={{desk_dir}} run={{run_dir}} published={{pub}} ping={{int(ping_ok)}} stop_rc={{stop.returncode}}")
+if stop.stdout:
+    print("STOP_OUT:", stop.stdout.strip())
+if pub == 0 or not ping_ok or stop.returncode != 0:
+    sys.exit(1)
+'"#
+    );
+    let (code, out) = target.run_sh(&script)?;
+    if code != 0 {
+        return Err(format!(
+            "{label}: desktop boot failed (need published > 0 and beringia ping):\n{}",
+            tail_lines(&out, 30)
+        ));
+    }
+    let summary = out
+        .lines()
+        .find(|l| l.starts_with("RESULT "))
+        .unwrap_or("RESULT ok")
+        .to_string();
+    eprintln!("    PASS [{label}] {summary}");
+    Ok(summary)
+}
+
 fn tail_lines(s: &str, n: usize) -> String {
     let lines: Vec<&str> = s.lines().collect();
     let start = lines.len().saturating_sub(n);
@@ -262,6 +349,10 @@ xnu0: completed loading external trust cache modules
         "must reject pre-halted panic during shutdown"
     );
     assert_eq!(
+        max_relay_published("VAIL2_RELAY_STATS published=0 acks=0\nVAIL2_RELAY_STATS published=12 acks=12\n"),
+        12
+    );
+    assert_eq!(
         extract_run_dir(
             "run 20261224-005754: /home/beringia/beringia-work/runs/20261224-005754 ( beringia stop --run to end)\n"
         ),
@@ -279,6 +370,7 @@ pub fn run(_root: &Path, args: &[String]) -> i32 {
     let mut trust_cache = Some("/run/beringia/0/trustcache.bin".to_string());
     let mut nvram = Some("/home/beringia/beringia-work/assets/25F80/nvram.bin".to_string());
     let mut reload = false;
+    let mut desktop = false;
     let mut do_self_test = false;
 
     let mut i = 0;
@@ -290,6 +382,7 @@ pub fn run(_root: &Path, args: &[String]) -> i32 {
             }
             "--self-test" => do_self_test = true,
             "--reload" => reload = true,
+            "--desktop" => desktop = true,
             "--skip-trustcache" => trust_cache = None,
             "--distro" => {
                 i += 1;
@@ -356,6 +449,26 @@ pub fn run(_root: &Path, args: &[String]) -> i32 {
     if reload {
         eprintln!("==> power-e2e: unloading host modules for clean loader rebuild");
         let _ = target.run_sh("sudo beringia host unload >/dev/null 2>&1 || true");
+    }
+
+    if desktop {
+        let timeout_secs = seconds.max(35);
+        let d1 = match run_desktop_cycle(&target, "desktop-1 cold-boot", timeout_secs) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("power-e2e FAILED: {e}");
+                return 1;
+            }
+        };
+        let d2 = match run_desktop_cycle(&target, "desktop-2 reboot", timeout_secs) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("power-e2e FAILED: {e}");
+                return 1;
+            }
+        };
+        eprintln!("POWER E2E (DESKTOP): ALL PASSED\n  {d1}\n  {d2}");
+        return 0;
     }
 
     let c1 = match run_single_cycle(

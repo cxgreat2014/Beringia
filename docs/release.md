@@ -39,7 +39,7 @@ from the KDK).
    Static TrustCache, persistent NVRAM, and SIP active) against the commit to release:
 
    ```sh
-   cargo xtask power-e2e --distro Beringia --reload
+   cargo xtask power-e2e --distro Beringia --reload --desktop
    ```
 
    Never cut or publish a release if `power-e2e` fails or reports any kernel panic.

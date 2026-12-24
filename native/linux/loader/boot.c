@@ -615,7 +615,10 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	ba->flags |= kBootArgsFlagCSRActiveConfig;
-	ba->csrActiveConfig = l->have_csr ? l->csr_config : (l->trust_cache_size ? 0x0u : 0x6fu);
+	/* Keep default csrActiveConfig = 0x6f unless overridden via BERINGIA_CSR_CONFIG:
+	 * Apple WindowServer enforces CS_REQUIRE_LV and ignores amfi_get_out_of_my_way=1 when
+	 * csrActiveConfig == 0x0, causing dlopen(XnuCpuMetal.bundle) to fail with a black screen. */
+	ba->csrActiveConfig = l->have_csr ? l->csr_config : 0x6fu;
 	ba->KC_hdrs_vaddr = 0;
 
 	err = build_page_tables(l, l->pml4_pa);

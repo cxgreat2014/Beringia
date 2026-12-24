@@ -536,12 +536,13 @@ pub fn boot_args(base: &str, software: bool, verbose: bool) -> String {
     a
 }
 
-/// Desktop boot arguments with optional Static Trust Cache enforcement (`v1.1.0`):
-/// when `trust_cache_active` is true, strips `amfi_get_out_of_my_way=1` so AMFI verifies binaries
-/// against the static TrustCache passed in `/chosen/memory-map/TrustCache` with SIP active.
-pub fn boot_args_with_trust_cache(base: &str, software: bool, verbose: bool, trust_cache_active: bool) -> String {
+/// Desktop boot arguments with optional strict AMFI enforcement (`BERINGIA_STRICT_AMFI=1`):
+/// Static TrustCache (`trustcache.bin`) stays loaded in XNU by default, while `amfi_get_out_of_my_way=1`
+/// is kept unless `strict_amfi` is explicitly opted in, because Apple's `WindowServer` enforces `CS_REQUIRE_LV`
+/// and rejects non-Apple-Team-ID `XnuCpuMetal.bundle` plugins without library-validation bypass.
+pub fn boot_args_with_trust_cache(base: &str, software: bool, verbose: bool, strict_amfi: bool) -> String {
     let a = boot_args(base, software, verbose);
-    if !trust_cache_active {
+    if !strict_amfi {
         return a;
     }
     a.split(' ')
@@ -826,20 +827,15 @@ fn go(
         .as_ref()
         .filter(|(_, _, n)| *n > 0 && var(env, "BERINGIA_DISABLE_TRUSTCACHE") != "1")
         .map(|(_, tc, _)| tc.clone());
-    let trust_cache_active = trust_cache_path.is_some();
-    let args = boot_args_with_trust_cache(
-        base,
-        software,
-        var(env, "BERINGIA_BOOT_VERBOSE") != "0",
-        trust_cache_active,
-    );
+    let strict_amfi = trust_cache_path.is_some() && var(env, "BERINGIA_STRICT_AMFI") == "1";
+    let args = boot_args_with_trust_cache(base, software, var(env, "BERINGIA_BOOT_VERBOSE") != "0", strict_amfi);
     let mut exp = Command::new(exe());
     exp.env("BERINGIA_GATE", "display-acceptance")
         .env("BERINGIA_BOOT_ARGS", &args);
     if let Some(ref tc) = trust_cache_path {
         exp.env("BERINGIA_TRUST_CACHE", tc);
         log(&format!(
-            "Static TrustCache armed ({} CDHash(es), AMFI/SIP enforced): {}",
+            "Static TrustCache armed ({} CDHash(es), strict_amfi={strict_amfi}): {}",
             runtime_stage.as_ref().map(|x| x.2).unwrap_or(0),
             tc.display()
         ));
