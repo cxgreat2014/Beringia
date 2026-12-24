@@ -243,7 +243,15 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.label(rich("⌕", 15.0, Weight::Regular, p.text2));
+                    let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let stroke = Stroke::new(1.5, p.text2);
+                    let lens_center = icon_rect.min + Vec2::new(5.5, 5.5);
+                    painter.circle_stroke(lens_center, 4.2, stroke);
+                    painter.line_segment(
+                        [lens_center + Vec2::new(3.0, 3.0), icon_rect.max - Vec2::new(1.2, 1.2)],
+                        stroke,
+                    );
                     let has_query = !app.state.apps_query.is_empty();
                     let right_reserve = if has_query { 96.0 } else { 52.0 };
                     let edit_w = (ui.available_width() - right_reserve).max(120.0);

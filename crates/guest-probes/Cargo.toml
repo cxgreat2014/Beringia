@@ -40,6 +40,18 @@ path = "src/bin/hcbench.rs"
 name = "fbpaint"
 path = "src/bin/fbpaint.rs"
 
+[[bin]]
+name = "e2e-metal-selftest"
+path = "src/bin/e2e_metal_selftest.rs"
+
+[[bin]]
+name = "e2e-cursor-bench"
+path = "src/bin/e2e_cursor_bench.rs"
+
+[[bin]]
+name = "e2e-apps-verify"
+path = "src/bin/e2e_apps_verify.rs"
+
 [dependencies]
 libc = "0.2"
 
@@ -47,3 +59,4 @@ libc = "0.2"
 beringia-abi = { path = "../abi" }
 block2 = "0.6"
 objc2 = "0.6"
+serde_json.workspace = true

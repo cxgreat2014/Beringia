@@ -296,3 +296,55 @@ impl Desktop {
         Some(r)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWM_WINDOW_CORNER_PREFERENCE};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP};
+
+    /// Real Win32 HWND + DWM hardware rounded-corner round-trip (hidden popup window, zero flicker).
+    #[test]
+    fn win32_dwm_rounded_corner_attribute_applies_to_real_hwnd() {
+        unsafe {
+            let hinst: HINSTANCE = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                windows::core::w!("BeringiaDwmTest"),
+                WS_POPUP,
+                0,
+                0,
+                160,
+                120,
+                None,
+                None,
+                Some(hinst),
+                None,
+            )
+            .expect("CreateWindowExW");
+            let pref = DWMWCP_ROUND;
+            let set_res = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &pref as *const _ as *const _,
+                std::mem::size_of_val(&pref) as u32,
+            );
+            assert!(
+                set_res.is_ok(),
+                "DwmSetWindowAttribute(DWMWCP_ROUND) failed: {set_res:?}"
+            );
+            let mut got = DWM_WINDOW_CORNER_PREFERENCE(0);
+            let get_res = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &mut got as *mut _ as *mut _,
+                std::mem::size_of_val(&got) as u32,
+            );
+            let _ = DestroyWindow(hwnd);
+            assert!(get_res.is_ok(), "DwmGetWindowAttribute failed: {get_res:?}");
+            assert_eq!(got, DWMWCP_ROUND);
+        }
+    }
+}

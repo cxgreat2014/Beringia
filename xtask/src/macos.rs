@@ -30,6 +30,9 @@ const PROBE_BINS: &[&str] = &[
     "gpuring",
     "hcbench",
     "fbpaint",
+    "e2e-metal-selftest",
+    "e2e-cursor-bench",
+    "e2e-apps-verify",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

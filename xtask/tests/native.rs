@@ -1164,6 +1164,25 @@ fn boot_dt_devicetree_property_uses_64bit_range_before_trustcache() {
         boot_c.contains("u64 tcrange[2]"),
         "native/linux/loader/boot.c must store /chosen/memory-map/TrustCache as u64 tcrange[2]"
     );
+    // Compile & execute the user-space C DeviceTree harness across all 64 flag combinations.
+    let (ok, out) = build_and_run(
+        "dt_builder_test",
+        "dt_builder_test.c",
+        "native/linux/loader",
+        &[],
+        &["-std=gnu11", "-Wall", "-Werror", "-O1"],
+    );
+    assert!(ok, "dt_builder_test failed:\n{out}");
+    assert!(out.contains("64/64 flag combinations"), "{out}");
+}
+
+#[test]
+fn hostcalls_preserves_halt_reason_codes_for_shutdown_reboot_and_panic() {
+    let hc = read("native/linux/loader/hostcalls.c");
+    assert!(hc.contains("WRITE_ONCE(l->halt_reason, (unsigned int)a1);"));
+    assert!(hc.contains("WRITE_ONCE(l->halt_reason, 2);"));
+    let abi = read("native/include/beringia/abi.h");
+    assert!(abi.contains("0 = halt, 1 = reboot"));
 }
 
 #[test]

@@ -412,4 +412,46 @@ mod tests {
         assert_eq!(b64_decode(&enc).as_deref(), Some(sample.as_slice()));
         assert_eq!(b64_decode("not!valid"), None);
     }
+
+    #[test]
+    fn base64_round_trips_large_32kib_payload() {
+        let payload: Vec<u8> = (0..32768u32).map(|i| ((i * 31 + 17) & 0xff) as u8).collect();
+        let enc = b64_encode(&payload);
+        assert_eq!(b64_decode(&enc).as_deref(), Some(payload.as_slice()));
+    }
+
+    /// Real Win32 clipboard round-trip (32 KiB multiline UTF-8 CJK text + PNG image) with save/restore.
+    /// Run explicitly via `cargo test -p beringia-windows --lib live_win32_clipboard_round_trip -- --ignored`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "live-win32"]
+    fn live_win32_clipboard_round_trip() {
+        // Save any existing text on the user's clipboard so we restore it afterward.
+        let prev = read_host_clipboard(false).flatten();
+
+        let mut bridge = Bridge::new(true, true);
+        let big_text = "Beringia-中文-Clipboard-测试-🚀\r\n".repeat(1200);
+        assert!(big_text.len() > 32 * 1024);
+        bridge.apply(&Msg::ClipText(big_text.clone()));
+        // Applying our own message must NOT echo back on poll() (loop prevention).
+        assert_eq!(bridge.poll(), None);
+        // Directly reading the host clipboard must return the exact 32+ KiB UTF-8 string.
+        assert_eq!(read_host_clipboard(false), Some(Some(Msg::ClipText(big_text))));
+
+        // PNG image round-trip (minimal valid 1x1 PNG header+chunks payload via registered "PNG" format).
+        let png_bytes: Vec<u8> = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+            0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d,
+            0xb4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        let b64 = b64_encode(&png_bytes);
+        bridge.apply(&Msg::ClipImage(b64.clone()));
+        assert_eq!(bridge.poll(), None);
+        assert_eq!(read_host_clipboard(false), Some(Some(Msg::ClipImage(b64))));
+
+        if let Some(prev_msg) = prev {
+            let _ = write_host_clipboard(&prev_msg, false);
+        }
+    }
 }

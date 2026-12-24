@@ -19,7 +19,10 @@ beringia-runs = { path = "../crates/runs" }
 # Python-matching argument parsing and output for tree-inventory and clean (were Python tools)
 beringia-perf = { path = "../crates/perf" }
 regex = "1"
+serde.workspace = true
+serde_json.workspace = true
 sha1 = "0.10"
+sha2 = "0.10"
 # crates/icon's SVGs to PNG (xtask::icons); the version egui_extras already brings, without text or raster images
 resvg = { version = "0.50", default-features = false }
 # the sound plug-in's Info.plist (xtask::macos, tests/native.rs)

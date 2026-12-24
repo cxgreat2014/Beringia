@@ -6,9 +6,22 @@
 #ifndef BERINGIA_XNU_BOOT_H
 #define BERINGIA_XNU_BOOT_H
 
+#ifdef __KERNEL__
 #include <linux/types.h>
 #include <linux/build_bug.h>
 #include <linux/stddef.h>
+#else
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+#ifndef static_assert
+#define static_assert(expr, ...) _Static_assert(expr, #expr)
+#endif
+#endif
 
 #define XNU_KERNEL_BASE         0xffffff8000000000ULL   /* KERNEL_BASE: image PA = VA - this (+ slide) */
 #define XNU_KERNEL_BASE_OFFSET  0x100000ULL             /* KERNEL_BASE_OFFSET: __HIB's unslid physical address */

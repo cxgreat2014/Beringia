@@ -3,6 +3,7 @@
 pub mod bindings;
 pub mod check;
 pub mod clean;
+pub mod deploy;
 pub mod docs;
 pub mod gpud;
 pub mod icons;

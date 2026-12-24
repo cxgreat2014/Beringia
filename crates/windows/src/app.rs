@@ -696,6 +696,24 @@ impl Side {
         self.pending_resize = Some((gw, gh, Instant::now()));
     }
 
+    /// Check whether a queued dynamic resize is eligible to be sent to `beringia-agent --gui` right now.
+    /// Extracted as a pure helper so the pre-login maximize -> post-login auto-fit state machine is unit-tested.
+    fn resize_ready(
+        borderless_or_windows: bool,
+        agent_ready: bool,
+        link_alive: bool,
+        link_elapsed: Option<Duration>,
+    ) -> bool {
+        if !link_alive {
+            return false;
+        }
+        if borderless_or_windows {
+            agent_ready
+        } else {
+            link_elapsed.is_some_and(|d| d >= Duration::from_millis(1200))
+        }
+    }
+
     fn flush_resize(&mut self, desktop: &Desktop, view_only: bool) {
         if desktop.guest.is_some() && desktop.guest == self.last_sent_resize {
             self.last_sent_resize = None;
@@ -709,20 +727,12 @@ impl Side {
         if when.elapsed() < Duration::from_millis(250) {
             return;
         }
-        if !self.link.as_ref().is_some_and(|l| l.alive()) {
-            return;
-        }
+        let link_alive = self.link.as_ref().is_some_and(|l| l.alive());
+        let link_elapsed = self.link_started.map(|t| t.elapsed());
         // Do not consume `pending_resize` before `beringia-agent --gui` is actually up after macOS login:
         // in Borderless mode wait for `agent_ready`; in Desktop mode (no Layout greeting) wait 1.2 s so a
         // pre-login `--ctl` that immediately fails with ENOENT never swallows a pre-login maximize/resize.
-        if self.on() {
-            if !self.agent_ready {
-                return;
-            }
-        } else if self
-            .link_started
-            .is_none_or(|t| t.elapsed() < Duration::from_millis(1200))
-        {
+        if !Self::resize_ready(self.on(), self.agent_ready, link_alive, link_elapsed) {
             return;
         }
         self.pending_resize = None;
@@ -1629,4 +1639,40 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         timeEndPeriod(1);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pre_login_maximize_is_never_swallowed_before_agent_ready() {
+        // Borderless mode at LoginWindow: transient `--ctl` process is briefly alive, but `agent_ready` is false ->
+        // must NOT consume pending resize!
+        assert!(!Side::resize_ready(true, false, true, Some(Duration::from_secs(5))));
+        assert!(!Side::resize_ready(true, true, false, Some(Duration::from_secs(5))));
+        // Once user logs in and `beringia-agent --gui` answers -> ready immediately!
+        assert!(Side::resize_ready(true, true, true, Some(Duration::from_millis(10))));
+
+        // Desktop mode at LoginWindow: transient `--ctl` dies in < 300 ms -> wait 1200 ms stability window.
+        assert!(!Side::resize_ready(
+            false,
+            false,
+            true,
+            Some(Duration::from_millis(200))
+        ));
+        assert!(!Side::resize_ready(
+            false,
+            false,
+            true,
+            Some(Duration::from_millis(1199))
+        ));
+        assert!(!Side::resize_ready(false, false, false, Some(Duration::from_secs(5))));
+        assert!(Side::resize_ready(
+            false,
+            false,
+            true,
+            Some(Duration::from_millis(1200))
+        ));
+    }
 }

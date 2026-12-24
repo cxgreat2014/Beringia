@@ -804,16 +804,12 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
     let r = loop {
         match go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent, software) {
             Ok(Outcome::Reboot) if !signals::caught() => {
-                reboots_without_desktop = if run.reached_desktop {
-                    0
-                } else {
-                    reboots_without_desktop + 1
-                };
-                if reboots_without_desktop > 3 {
+                let Some(next_count) = next_reboot_count(reboots_without_desktop, run.reached_desktop) else {
                     log("macOS rebooted more than 3 times without reaching the desktop; stopping reboot loop");
                     finish(sys, &mut run, false);
                     break Err("macOS reboot loop before reaching the desktop".into());
-                }
+                };
+                reboots_without_desktop = next_count;
                 log("macOS requested restart (halt_reason=1); tearing down halted instance and rebooting...");
                 finish(sys, &mut run, true);
                 signals::catch();
@@ -850,6 +846,14 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         Err(e) if signals::caught() && e.is_empty() => Ok(130),
         Err(e) => Err(e),
     }
+}
+
+const MAX_REBOOTS_WITHOUT_DESKTOP: u32 = 3;
+
+/// Advance the consecutive pre-desktop reboot counter; returns `None` when the loop breaker trips.
+fn next_reboot_count(current: u32, reached_desktop: bool) -> Option<u32> {
+    let next = if reached_desktop { 0 } else { current + 1 };
+    (next <= MAX_REBOOTS_WITHOUT_DESKTOP).then_some(next)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1779,5 +1783,42 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
         assert!(!should_reboot(Some(2), false), "panic halt_reason must not reboot");
         assert!(!should_reboot(Some(1), true), "panicked XNU must not reboot");
         assert!(!should_reboot(None, false), "still running must not reboot");
+    }
+
+    #[test]
+    fn reboot_loop_breaker_resets_after_desktop_and_trips_after_three_pre_desktop_reboots() {
+        let mut c = 0;
+        for expected in 1..=3 {
+            c = next_reboot_count(c, false).expect("pre-desktop reboot within budget");
+            assert_eq!(c, expected);
+        }
+        assert_eq!(
+            next_reboot_count(c, false),
+            None,
+            "4th consecutive pre-desktop reboot must trip"
+        );
+        // Reaching the desktop resets the counter so normal interactive restarts never trip.
+        assert_eq!(next_reboot_count(3, true), Some(0));
+    }
+
+    #[test]
+    fn unified_image_patch_installs_metal_bundle_in_application_support() {
+        let patch = image_patch_unified_ext(
+            "/b/XnuCpuMetal.bundle",
+            "/s/BeringiaAudio.driver",
+            Some("/a/beringia-agent"),
+            "/c/beringia-chand",
+            "/d/beringia-displays-agent",
+            None,
+            None,
+            false,
+            None,
+        );
+        assert!(
+            patch.contains("/Library/Application Support/Beringia/XnuCpuMetal.bundle"),
+            "unified path must stage XnuCpuMetal in Application Support: {patch}"
+        );
+        assert!(patch.contains("BeringiaAudio.driver"), "{patch}");
+        assert!(patch.contains("image patch guest-agent"), "{patch}");
     }
 }
