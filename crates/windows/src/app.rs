@@ -347,6 +347,9 @@ struct Side {
     /// stay connected for VMware-style dynamic Display 1 resolution auto-fit (v0.3.0 / 6.1).
     has_agent_target: bool,
     link: Option<Link>,
+    /// When `link` was spawned; used in Desktop mode to avoid flushing `Msg::Resize` into a transient pre-login
+    /// `--ctl` process that immediately fails before `beringia-agent --gui` starts.
+    link_started: Option<Instant>,
     /// true only after the live displays agent has answered on `link`; until then (e.g. macOS Login Screen or Setup
     /// Assistant) desktop pointer events fall through to the kernel HID mouse instead of being dropped.
     agent_ready: bool,
@@ -566,7 +569,7 @@ impl Side {
     }
 
     /// The agent's link, started again two seconds after it ended.
-    fn connect(&mut self) {
+    fn connect(&mut self, desktop: &Desktop) {
         if !self.wants_link() || self.link.as_ref().is_some_and(|l| l.alive()) || Instant::now() < self.next_link {
             return;
         }
@@ -582,9 +585,14 @@ impl Side {
             Ok(l) => {
                 println!("beringia-windows: displays agent: linked");
                 self.link = Some(l);
+                self.link_started = Some(Instant::now());
                 self.agent_ready = false;
                 self.geom = None;
                 self.asked = None;
+                self.last_sent_resize = None;
+                if self.pending_resize.is_none() {
+                    self.queue_resize(desktop);
+                }
             }
             Err(e) => eprintln!("beringia-windows: displays agent: {e}"),
         }
@@ -592,7 +600,9 @@ impl Side {
     }
 
     fn gone(&mut self) {
+        self.link_started = None;
         self.agent_ready = false;
+        self.last_sent_resize = None;
         self.wins.clear();
         self.pieces.clear();
         self.wins1.clear();
@@ -702,6 +712,19 @@ impl Side {
         if !self.link.as_ref().is_some_and(|l| l.alive()) {
             return;
         }
+        // Do not consume `pending_resize` before `beringia-agent --gui` is actually up after macOS login:
+        // in Borderless mode wait for `agent_ready`; in Desktop mode (no Layout greeting) wait 1.2 s so a
+        // pre-login `--ctl` that immediately fails with ENOENT never swallows a pre-login maximize/resize.
+        if self.on() {
+            if !self.agent_ready {
+                return;
+            }
+        } else if self
+            .link_started
+            .is_none_or(|t| t.elapsed() < Duration::from_millis(1200))
+        {
+            return;
+        }
         self.pending_resize = None;
         if desktop.guest != Some((gw, gh)) && self.last_sent_resize != Some((gw, gh)) {
             println!("beringia-windows: requesting dynamic guest resize -> {gw}x{gh}");
@@ -720,8 +743,9 @@ impl Side {
     }
 
     /// The agent's messages.
-    fn take(&mut self) {
+    fn take(&mut self, desktop: &Desktop) {
         let Some(l) = self.link.as_ref() else { return };
+        let was_ready = self.agent_ready;
         for m in l.take() {
             if !matches!(m, Msg::Gone) {
                 self.agent_ready = true;
@@ -782,6 +806,12 @@ impl Side {
                 }
                 other => eprintln!("beringia-windows: displays agent: unexpected {other:?}"),
             }
+        }
+        // As soon as `beringia-agent --gui` comes online (e.g. right after user logs in on macOS), auto-fit Display 1
+        // to the desktop window's current size (including if the user maximized the window before login).
+        if !was_ready && self.agent_ready {
+            self.last_sent_resize = None;
+            self.queue_resize(desktop);
         }
     }
 
@@ -1112,6 +1142,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         agent_tcp: o.agent_tcp.clone(),
         has_agent_target: !o.distro.is_empty() || o.agent_tcp.is_some(),
         link: None,
+        link_started: None,
         agent_ready: false,
         next_link: Instant::now(),
         resize_in_progress: false,
@@ -1518,8 +1549,8 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             }
             surfaces.retain(&ids);
         }
-        side.connect();
-        side.take();
+        side.connect(&desktop);
+        side.take(&desktop);
         side.layout(&desktop);
         side.flush_resize(&desktop, inp.off);
         side.poll_clipboard(inp.off);

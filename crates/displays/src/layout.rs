@@ -116,14 +116,34 @@ fn to_mac(origin: (i32, i32), at: (i32, i32), s: f64, wx: i32, wy: i32) -> (f64,
     )
 }
 
+/// Actual Windows pixels per macOS point for display 1's rendered rectangle `i.desktop`.
+/// Matches `(a.scale, a.scale)` when the desktop window is sized 1:1 with `d1_w x d1_h` at `dpi`, and stays exact
+/// whenever display 1 is letterboxed/scaled inside the desktop window (e.g. during manual resize or before dynamic
+/// guest resize completes).
+fn d1_scale(i: &Inputs, a: &Arrangement) -> (f64, f64) {
+    if i.desktop.is_empty() || i.d1_w == 0 || i.d1_h == 0 {
+        (a.scale, a.scale)
+    } else {
+        (i.desktop.w as f64 / i.d1_w as f64, i.desktop.h as f64 / i.d1_h as f64)
+    }
+}
+
 /// A display 1 point (macOS global) to the Windows pixel the desktop window shows it at.
 pub fn d1_to_win(i: &Inputs, a: &Arrangement, mx: f64, my: f64) -> (i32, i32) {
-    to_win((i.desktop.x, i.desktop.y), (a.d1_x, a.d1_y), a.scale, mx, my)
+    let (sx, sy) = d1_scale(i, a);
+    (
+        (i.desktop.x as f64 + (mx - a.d1_x as f64) * sx).round() as i32,
+        (i.desktop.y as f64 + (my - a.d1_y as f64) * sy).round() as i32,
+    )
 }
 
 /// A Windows pixel in the desktop window to the display 1 point under it.
 pub fn win_to_d1(i: &Inputs, a: &Arrangement, wx: i32, wy: i32) -> (f64, f64) {
-    to_mac((i.desktop.x, i.desktop.y), (a.d1_x, a.d1_y), a.scale, wx, wy)
+    let (sx, sy) = d1_scale(i, a);
+    (
+        a.d1_x as f64 + (wx - i.desktop.x) as f64 / sx,
+        a.d1_y as f64 + (wy - i.desktop.y) as f64 / sy,
+    )
 }
 
 /// A display 2 point (macOS global) to the Windows pixel it stands for.
@@ -258,6 +278,30 @@ mod tests {
         let (ab, aw) = (arrange(&b).unwrap(), arrange(&w).unwrap());
         assert_eq!(ab, aw);
         assert_eq!((aw.d1_x, aw.d1_y, aw.d2_x, aw.d2_y), (0, 0, 1280, 0));
+    }
+
+    #[test]
+    fn scaled_desktop_window_maps_cursor_and_cross_display_accurately() {
+        // Maximized 2560x1345 client area at 125% DPI showing a 1280x800 guest letterboxed to 2152x1345 at x=204, y=35.
+        let i = Inputs {
+            win_virtual: r(0, 0, 2560, 1440),
+            desktop: r(204, 35, 2152, 1345),
+            dpi: 120,
+            d1_w: 1280,
+            d1_h: 800,
+            mode: Mode::Borderless,
+        };
+        let a = arrange(&i).unwrap();
+        assert!(close(win_to_d1(&i, &a, 204, 35), (0.0, 0.0)));
+        // Visual (100, 100) on 1280x800 occupies 100 * (2152/1280) ≈ 168.125 physical px from desktop origin.
+        let (mx, my) = win_to_d1(&i, &a, 204 + 168, 35 + 168);
+        assert!((mx - 100.0).abs() < 0.5 && (my - 100.0).abs() < 0.5, "got ({mx}, {my})");
+        assert!(close(win_to_d1(&i, &a, 204 + 2152, 35 + 1345), (1280.0, 800.0)));
+        // Round-trip d1 <-> win and cross-display d1 -> d2 -> win consistency.
+        let (wx, wy) = d1_to_win(&i, &a, 640.0, 400.0);
+        assert_eq!((wx, wy), (204 + 1076, 35 + 673));
+        let d2 = d1_to_d2(&i, &a, 640.0, 400.0);
+        assert_eq!(d2_to_win(&i, &a, d2.0, d2.1), (wx, wy));
     }
 
     #[test]
