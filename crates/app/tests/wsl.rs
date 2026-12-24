@@ -675,3 +675,24 @@ fn wsl_power_lifecycle_start_restart_and_shutdown_e2e() {
 
     let _ = std::fs::remove_dir_all(&state_dir);
 }
+
+#[test]
+fn starting_never_wedges_when_instance_stops_externally() {
+    use beringia_app::model::machine::{Phase, Power};
+    use beringia_app::model::Model;
+
+    let mut m = Model::default();
+    m.machine.power = Power::Starting {
+        phase: Phase::WindowServer,
+        t: 3.0,
+    };
+    m.apply_all(vec![Event::Status {
+        state: "stopped".into(),
+        run_id: String::new(),
+    }]);
+    assert!(
+        matches!(m.machine.power, Power::Off { .. }),
+        "Power::Starting must clear to Power::Off when status reports stopped, got {:?}",
+        m.machine.power
+    );
+}

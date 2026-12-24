@@ -1714,6 +1714,74 @@ fn create_disk(c: &WslCommand, path: &str, size: u64, sparse: bool, t: &Sender<E
     }
 }
 
+/// Run `beringia start --json` and reconcile against `beringia status --json` if it exits without a terminal phase
+/// (e.g. external `beringia stop` or unexpected exit), so the panel never stays wedged in `Power::Starting`.
+fn run_start_stream(c: &WslCommand, t: &Sender<Event>) {
+    let mut saw_terminal = false;
+    let child = c
+        .command(&["start", "--json"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        let _ = t.send(Event::Wsl {
+            up: false,
+            cli_missing: false,
+        });
+        return;
+    };
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if let Some(e) = parse_start_line(&line) {
+                if matches!(
+                    &e,
+                    Event::Phase {
+                        state: PhaseState::Failed,
+                        ..
+                    } | Event::Phase {
+                        phase: Phase::Desktop,
+                        state: PhaseState::Done,
+                        ..
+                    }
+                ) {
+                    saw_terminal = true;
+                }
+                if t.send(e).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if !saw_terminal {
+        if let Some(out) = c.output(&["status", "--json"]) {
+            if let Some(Event::Status { state, run_id }) = parse_status(&out) {
+                if state == "running" {
+                    let _ = t.send(Event::Phase {
+                        phase: Phase::Desktop,
+                        state: PhaseState::Done,
+                        t: 0.0,
+                        run_id: Some(run_id),
+                        error: None,
+                        help: None,
+                    });
+                } else {
+                    let _ = t.send(Event::Phase {
+                        phase: Phase::Modules,
+                        state: PhaseState::Failed,
+                        t: 0.0,
+                        run_id: None,
+                        error: Some("启动已中止".into()),
+                        help: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
 /// Runs a command and sends each stdout line it parses, until the command ends.
 fn stream_lines(c: &WslCommand, args: &[&str], parse: fn(&str) -> Option<Event>, t: &Sender<Event>) {
     let child = c
@@ -1768,7 +1836,7 @@ impl Backend for WslBackend {
                             });
                         }
                     }
-                    stream_lines(&c, &["start", "--json"], parse_start_line, &t)
+                    run_start_stream(&c, &t)
                 });
             }
             Action::Shutdown => self.stream(&["stop", "--json"], parse_status),
@@ -1788,7 +1856,7 @@ impl Backend for WslBackend {
                             });
                         }
                     }
-                    stream_lines(&c, &["start", "--json"], parse_start_line, &t);
+                    run_start_stream(&c, &t);
                 });
             }
             Action::OpenDesktop => open_desktop(&self.cmd, &self.tx),

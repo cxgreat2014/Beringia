@@ -265,6 +265,12 @@ impl Model {
             }
             Event::SystemIntegrity(si) => self.machine.integrity = si,
             Event::Status { state, run_id } => match (state.as_str(), &self.machine.power) {
+                // Once modules & kernel are done, if status polls report "stopped" (external stop or early exit),
+                // leave Power::Starting immediately instead of wedging the panel forever on "正在启动".
+                ("stopped", Power::Starting { phase, .. }) if phase.index() >= Phase::WindowServer.index() => {
+                    self.machine.setup = false;
+                    self.machine.power = Power::Off { last: None };
+                }
                 (_, Power::Starting { .. }) => {} // start --json's lines lead while it runs
                 ("running", _) => {
                     self.suspended = false;
