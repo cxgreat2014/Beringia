@@ -122,6 +122,15 @@ extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {}
 
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    static kTISPropertyInputSourceIsASCIICapable: Ref;
+    fn TISCopyCurrentKeyboardInputSource() -> Ref;
+    fn TISCopyCurrentASCIICapableKeyboardInputSource() -> Ref;
+    fn TISGetInputSourceProperty(source: Ref, key: Ref) -> Ref;
+    fn TISSelectInputSource(source: Ref) -> i32;
+}
+
 #[link(name = "IOKit", kind = "framework")]
 extern "C" {
     fn IOServiceMatching(name: *const c_char) -> Ref;
@@ -862,9 +871,12 @@ impl Platform for Mac {
         if text.is_empty() {
             return Ok(());
         }
+        // When Windows IME actively injects text, ensure macOS is on an ASCII-capable input source (e.g. ABC/U.S.)
+        // so an accidentally-active macOS CJK IME cannot collide when the user switches Windows IME back to English.
+        ensure_ascii_input_source();
         // Zero-TCC CJK/Emoji IME injection: save current pasteboard text, stage UTF-8 text, post Cmd+V, wait for the
         // focused macOS app to consume NSPasteboard, then restore the previous pasteboard without echoing to Windows.
-        unsafe {
+        objc2::rc::autoreleasepool(|_| unsafe {
             let pb: *mut AnyObject = msg_send![class!(NSPasteboard), generalPasteboard];
             if pb.is_null() {
                 return Err("NSPasteboard unavailable".into());
@@ -899,8 +911,8 @@ impl Platform for Mac {
                 let _: bool = msg_send![pb, setString: prev_cf.0, forType: kind.0];
                 self.pb_change_count = msg_send![pb, changeCount];
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     fn drop_files(&mut self, x: f64, y: f64, paths: &[String]) -> Result<(), String> {
@@ -949,6 +961,25 @@ impl Platform for Mac {
             return Err(format!("open -a {owner} exited {st}"));
         }
         Ok(())
+    }
+}
+
+/// Switch macOS to its current ASCII-capable keyboard layout (e.g. ABC/U.S.) if the active layout is non-ASCII
+/// (e.g. macOS Pinyin), avoiding dual-IME conflict when the user is actively typing through the Windows host IME.
+fn ensure_ascii_input_source() {
+    unsafe {
+        let cur = Owned(TISCopyCurrentKeyboardInputSource());
+        if cur.0.is_null() {
+            return;
+        }
+        let is_ascii = TISGetInputSourceProperty(cur.0, kTISPropertyInputSourceIsASCIICapable);
+        if is_ascii == kCFBooleanTrue {
+            return;
+        }
+        let ascii = Owned(TISCopyCurrentASCIICapableKeyboardInputSource());
+        if !ascii.0.is_null() {
+            let _ = TISSelectInputSource(ascii.0);
+        }
     }
 }
 

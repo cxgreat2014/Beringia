@@ -104,6 +104,7 @@ impl Desktop {
                 std::mem::size_of_val(&corners) as u32,
             );
             crate::drop::enable(h);
+            events::apply_ime_policy(h);
             // the title bar, and the frame worked out again now that the window has it (WM_NCCALCSIZE)
             let bar = CreateWindowExW(
                 WINDOW_EX_STYLE(0),

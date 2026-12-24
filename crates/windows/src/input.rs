@@ -175,6 +175,74 @@ pub fn scroll(dx: i32, dy: i32) -> beringia_input_event {
     }
 }
 
+/// Virtual-key codes that indicate a keystroke was consumed by a Windows IME (`VK_PROCESSKEY`) or injected as
+/// Unicode text (`VK_PACKET`, e.g. Windows Emoji Picker `Win+.` or Voice Typing `Win+H`).
+pub const VK_PROCESSKEY: u32 = 0xE5;
+pub const VK_PACKET: u32 = 0xE7;
+
+/// Tracks Windows IME composition and suppressed physical scan codes so keystrokes consumed by the host Windows IME
+/// never leak to macOS's HID keyboard (which otherwise causes double input / garbled pinyin when both Windows IME
+/// and macOS IME are enabled).
+#[derive(Default, Debug)]
+pub struct ImeGuard {
+    composing: bool,
+    suppressed: Vec<(u32, bool)>,
+    last_key_suppressed: bool,
+}
+
+impl ImeGuard {
+    pub fn start_composition(&mut self) {
+        self.composing = true;
+    }
+
+    pub fn end_composition(&mut self) {
+        self.composing = false;
+    }
+
+    pub fn reset(&mut self) {
+        self.composing = false;
+        self.suppressed.clear();
+        self.last_key_suppressed = false;
+    }
+
+    /// Returns `true` if a `WM_KEYDOWN` / `WM_SYSKEYDOWN` should be suppressed from macOS HID.
+    pub fn suppress_key_down(&mut self, vk: u32, scan: u32, ext: bool, passthrough: bool) -> bool {
+        if !passthrough {
+            self.last_key_suppressed = false;
+            return false;
+        }
+        let suppress = vk == VK_PROCESSKEY || vk == VK_PACKET || self.composing;
+        self.last_key_suppressed = suppress;
+        if suppress {
+            if scan != 0 && !self.suppressed.contains(&(scan, ext)) {
+                self.suppressed.push((scan, ext));
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Returns `true` if a `WM_KEYUP` / `WM_SYSKEYUP` should be suppressed from macOS HID.
+    pub fn suppress_key_up(&mut self, vk: u32, scan: u32, ext: bool) -> bool {
+        let mut suppress = vk == VK_PROCESSKEY || vk == VK_PACKET || self.composing;
+        if let Some(pos) = self.suppressed.iter().position(|&k| k == (scan, ext)) {
+            self.suppressed.remove(pos);
+            suppress = true;
+        }
+        suppress
+    }
+
+    /// Whether a `WM_CHAR` BMP code unit should be forwarded as `Ev::Char` (non-ASCII always when passthrough is on;
+    /// printable ASCII only when the preceding keydown was consumed by Windows IME, e.g. half-width punctuation).
+    pub fn accepts_char(&self, unit: u16, passthrough: bool) -> bool {
+        if !passthrough {
+            return false;
+        }
+        unit >= 0x80 || (self.last_key_suppressed && (0x20..0x7F).contains(&unit))
+    }
+}
+
 /// The keys and mouse buttons the guest was told are down, so that losing the focus (Alt+Tab, a click elsewhere)
 /// releases them: otherwise macOS never sees their release and they stay down.
 #[derive(Default)]
@@ -337,5 +405,46 @@ mod tests {
             map_surface_point((1909, 1087), (11, -7), (1920, 1080)),
             (HID_MAX, HID_MAX)
         );
+    }
+
+    #[test]
+    fn ime_guard_suppresses_composition_and_processkey_without_leaking_keyups() {
+        let mut g = ImeGuard::default();
+        // Normal English key when idle passes through; ASCII WM_CHAR is ignored.
+        assert!(!g.suppress_key_down(0x41, 0x1e, false, true));
+        assert!(!g.accepts_char(b'a' as u16, true));
+        assert!(!g.suppress_key_up(0x41, 0x1e, false));
+
+        // Windows IME starts composing "nihao" + Space: every VK_PROCESSKEY keydown and its keyup is suppressed,
+        // including Space keyup arriving AFTER WM_IME_ENDCOMPOSITION.
+        assert!(g.suppress_key_down(VK_PROCESSKEY, 0x31, false, true));
+        g.start_composition();
+        assert!(g.suppress_key_up(0x4e, 0x31, false));
+        // Backspace during composition must not reach macOS even if vk != VK_PROCESSKEY.
+        assert!(g.suppress_key_down(0x08, 0x0e, false, true));
+        assert!(g.suppress_key_up(0x08, 0x0e, false));
+        // Space commits composition: keydown suppressed, composition ends, keyup still suppressed.
+        assert!(g.suppress_key_down(VK_PROCESSKEY, 0x39, false, true));
+        g.end_composition();
+        assert!(g.suppress_key_up(0x20, 0x39, false));
+        // Next normal Space after composition passes through.
+        assert!(!g.suppress_key_down(0x20, 0x39, false, true));
+        assert!(!g.suppress_key_up(0x20, 0x39, false));
+
+        // Direct Chinese punctuation (no composition) via VK_PROCESSKEY + WM_CHAR('，') and Emoji via VK_PACKET.
+        assert!(g.suppress_key_down(VK_PROCESSKEY, 0x33, false, true));
+        assert!(g.accepts_char('，' as u16, true));
+        assert!(g.accepts_char(b',' as u16, true));
+        assert!(g.suppress_key_up(0xbc, 0x33, false));
+        assert!(g.suppress_key_down(VK_PACKET, 0, false, true));
+        assert!(g.suppress_key_up(VK_PACKET, 0, false));
+
+        // Focus loss resets everything so keys can never wedge suppressed.
+        g.start_composition();
+        g.reset();
+        assert!(!g.suppress_key_down(0x41, 0x1e, false, true));
+        // Passthrough disabled lets all keys pass through and rejects WM_CHAR.
+        assert!(!g.suppress_key_down(VK_PROCESSKEY, 0x31, false, false));
+        assert!(!g.accepts_char('你' as u16, false));
     }
 }

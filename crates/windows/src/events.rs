@@ -3,6 +3,7 @@
 //! messages, with everything in reach. (A procedure runs inside CreateWindow, ShowWindow and DispatchMessage, while the
 //! loop holds its state: it must not touch that state itself.)
 use crate::chrome::{self, Hit};
+use crate::input::ImeGuard;
 use std::cell::{Cell, RefCell};
 use windows::core::w;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -14,6 +15,10 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::Ime::{
+    ImmAssociateContextEx, ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, GCS_RESULTSTR, HIMC,
+    IACE_DEFAULT,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_F11,
     VK_MENU,
@@ -23,10 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterWindowMessageW, SetPropW, SetWindowPos, ShowWindow, HTCAPTION, HTCLIENT, HTCLOSE,
     HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER,
     SM_CYSIZEFRAME, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CHAR, WM_CLOSE, WM_COPYDATA,
-    WM_DESTROY, WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_DESTROY, WM_DROPFILES, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETFOCUS, WM_SETTEXT, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 #[derive(Debug, Clone)]
@@ -141,6 +147,61 @@ thread_local! {
     static TRACKING_NC: Cell<bool> = const { Cell::new(false) };
     /// Pending UTF-16 high surrogate from `WM_CHAR` (for Emoji / astral-plane IME commits).
     static HIGH_SURROGATE: Cell<u16> = const { Cell::new(0) };
+    /// Whether host Windows IME passthrough is enabled (synced with `input.ime_passthrough`).
+    static IME_PASSTHROUGH: Cell<bool> = const { Cell::new(true) };
+    /// Tracks active Windows IME composition and suppressed physical scan codes.
+    static IME_GUARD: RefCell<ImeGuard> = RefCell::new(ImeGuard::default());
+}
+
+/// Apply the current `input.ime_passthrough` policy to a Beringia window: when disabled, detach Windows IME from
+/// `hwnd` so the host IME never intercepts keys or pops up a candidate window over macOS's own IME.
+pub fn apply_ime_policy(hwnd: HWND) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    let flags = if IME_PASSTHROUGH.get() { IACE_DEFAULT } else { 0 };
+    // SAFETY: valid window handle on this thread; HIMC(null) with flags=0 detaches IME, IACE_DEFAULT restores it.
+    unsafe {
+        let _ = ImmAssociateContextEx(hwnd, HIMC::default(), flags);
+    }
+}
+
+/// Update `input.ime_passthrough` and apply it immediately to all active Beringia windows.
+pub fn set_ime_passthrough(enabled: bool, hwnds: &[HWND]) {
+    IME_PASSTHROUGH.set(enabled);
+    IME_GUARD.with(|g| g.borrow_mut().reset());
+    HIGH_SURROGATE.set(0);
+    for &hwnd in hwnds {
+        apply_ime_policy(hwnd);
+    }
+}
+
+/// Read the committed Unicode result string (`GCS_RESULTSTR`) from the window's Windows IME context.
+fn read_ime_result(hwnd: HWND) -> Option<String> {
+    // SAFETY: Win32 IMM32 query on valid hwnd, always paired with ImmReleaseContext.
+    unsafe {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_invalid() {
+            return None;
+        }
+        let bytes = ImmGetCompositionStringW(himc, GCS_RESULTSTR, None, 0);
+        let text = if bytes > 0 {
+            let units = (bytes as usize) / 2;
+            let mut buf = vec![0u16; units];
+            let got = ImmGetCompositionStringW(himc, GCS_RESULTSTR, Some(buf.as_mut_ptr() as *mut _), bytes as u32);
+            if got > 0 {
+                let got_units = ((got as usize) / 2).min(buf.len());
+                let s = String::from_utf16_lossy(&buf[..got_units]);
+                (!s.is_empty()).then_some(s)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = ImmReleaseContext(hwnd, himc);
+        text
+    }
 }
 
 /// The window property that holds the title bar's height in pixels, for examples/poke.rs.
@@ -346,6 +407,32 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             dx: ((wp.0 >> 16) & 0xffff) as i16 as i32,
             dy: 0,
         }),
+        WM_IME_STARTCOMPOSITION => {
+            if IME_PASSTHROUGH.get() {
+                IME_GUARD.with(|g| g.borrow_mut().start_composition());
+            }
+            return None; // let DefWindowProcW show the Windows IME composition UI
+        }
+        WM_IME_COMPOSITION => {
+            if IME_PASSTHROUGH.get() && (lp.0 & (GCS_RESULTSTR.0 as isize)) != 0 {
+                if let Some(text) = read_ime_result(hwnd) {
+                    push(Ev::Char { hwnd, text });
+                }
+                // Strip GCS_RESULTSTR so DefWindowProcW does not also emit duplicate WM_CHAR messages, while still
+                // letting DefWindowProcW update any live GCS_COMPSTR composition window.
+                let rest = LPARAM(lp.0 & !(GCS_RESULTSTR.0 as isize));
+                if rest.0 != 0 {
+                    // SAFETY: forward remaining composition flags to default IME handler
+                    return Some(unsafe { DefWindowProcW(hwnd, msg, wp, rest) });
+                }
+                return Some(LRESULT(0));
+            }
+            return None;
+        }
+        WM_IME_ENDCOMPOSITION => {
+            IME_GUARD.with(|g| g.borrow_mut().end_composition());
+            return None;
+        }
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
             let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
             let repeat = lp.0 & (1 << 30) != 0 && down;
@@ -359,6 +446,18 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             }
             let scan = ((lp.0 >> 16) & 0xff) as u32;
             let ext = lp.0 & (1 << 24) != 0;
+            let vk = wp.0 as u32;
+            let suppressed = IME_GUARD.with(|g| {
+                let mut g = g.borrow_mut();
+                if down {
+                    g.suppress_key_down(vk, scan, ext, IME_PASSTHROUGH.get())
+                } else {
+                    g.suppress_key_up(vk, scan, ext)
+                }
+            });
+            if suppressed {
+                return Some(LRESULT(0));
+            }
             push(Ev::Key {
                 hwnd,
                 scan,
@@ -368,23 +467,27 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             });
         }
         WM_CHAR => {
-            let unit = (wp.0 & 0xffff) as u16;
-            if (0xD800..=0xDBFF).contains(&unit) {
-                HIGH_SURROGATE.with(|h| h.set(unit));
-            } else if (0xDC00..=0xDFFF).contains(&unit) {
-                let hi = HIGH_SURROGATE.with(|h| h.replace(0));
-                if hi != 0 {
-                    let s = String::from_utf16_lossy(&[hi, unit]);
-                    push(Ev::Char { hwnd, text: s });
-                }
-            } else {
-                HIGH_SURROGATE.with(|h| h.set(0));
-                if unit >= 0x80 {
-                    if let Some(ch) = char::from_u32(unit as u32) {
-                        push(Ev::Char {
-                            hwnd,
-                            text: ch.to_string(),
-                        });
+            let passthrough = IME_PASSTHROUGH.get();
+            if passthrough {
+                let unit = (wp.0 & 0xffff) as u16;
+                if (0xD800..=0xDBFF).contains(&unit) {
+                    HIGH_SURROGATE.with(|h| h.set(unit));
+                } else if (0xDC00..=0xDFFF).contains(&unit) {
+                    let hi = HIGH_SURROGATE.with(|h| h.replace(0));
+                    if hi != 0 {
+                        let s = String::from_utf16_lossy(&[hi, unit]);
+                        push(Ev::Char { hwnd, text: s });
+                    }
+                } else {
+                    HIGH_SURROGATE.with(|h| h.set(0));
+                    let accept = IME_GUARD.with(|g| g.borrow().accepts_char(unit, passthrough));
+                    if accept {
+                        if let Some(ch) = char::from_u32(unit as u32) {
+                            push(Ev::Char {
+                                hwnd,
+                                text: ch.to_string(),
+                            });
+                        }
                     }
                 }
             }
@@ -402,6 +505,10 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             }
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
+            if msg == WM_KILLFOCUS {
+                IME_GUARD.with(|g| g.borrow_mut().reset());
+                HIGH_SURROGATE.set(0);
+            }
             push(Ev::Focus {
                 hwnd,
                 on: msg == WM_SETFOCUS,

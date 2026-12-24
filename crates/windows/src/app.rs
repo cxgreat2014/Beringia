@@ -1146,6 +1146,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         last_clip_poll: Instant::now(),
         ime_passthrough: o.ime_passthrough,
     };
+    events::set_ime_passthrough(o.ime_passthrough, &[desktop.hwnd]);
     if o.mode == Mode::Windows {
         // no desktop: display 1 is out of sight beside display 2, and its window with it
         // SAFETY: the desktop window
@@ -1190,7 +1191,20 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                 DispatchMessageW(&msg);
             }
         }
+        let mut pending_text = String::new();
         for e in events::take() {
+            if let Ev::Char { text, .. } = &e {
+                if !inp.off && side.ime_passthrough && side.link.as_ref().is_some_and(|l| l.alive()) {
+                    pending_text.push_str(text);
+                }
+                continue;
+            }
+            if !pending_text.is_empty() {
+                for r in inp.held.release_all() {
+                    control.input(0, r);
+                }
+                side.send(&Msg::TextInput(std::mem::take(&mut pending_text)));
+            }
             if let (true, &Ev::Poke { hwnd, kind, x, y }) = (side.agent_ready(), &e) {
                 // poke's pointer (a test's, taken even with --view-only) goes the mouse's way in these modes
                 let b = match kind {
@@ -1342,7 +1356,12 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                             };
                         }
                         "input.ime_passthrough" => {
-                            side.ime_passthrough = value == "true";
+                            let on = value == "true";
+                            side.ime_passthrough = on;
+                            let mut hwnds = vec![desktop.hwnd];
+                            hwnds.extend(side.pieces.hwnds());
+                            hwnds.extend(side.pieces1.hwnds());
+                            events::set_ime_passthrough(on, &hwnds);
                         }
                         "share.clipboard" => {
                             side.clipboard.set_enabled(value == "true");
@@ -1362,11 +1381,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                         _ => {}
                     }
                 }
-                Ev::Char { text, .. } => {
-                    if !inp.off && side.ime_passthrough && side.link.as_ref().is_some_and(|l| l.alive()) {
-                        side.send(&Msg::TextInput(text));
-                    }
-                }
+                Ev::Char { .. } => {}
                 Ev::DropFiles { hwnd, x, y, paths } => {
                     if !inp.off && side.link.as_ref().is_some_and(|l| l.alive()) {
                         let (mx, my) = if hwnd == desktop.hwnd {
@@ -1389,6 +1404,12 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     }
                 }
             }
+        }
+        if !pending_text.is_empty() {
+            for r in inp.held.release_all() {
+                control.input(0, r);
+            }
+            side.send(&Msg::TextInput(pending_text));
         }
         if section.as_ref().is_some_and(|s| s.view().stopped()) {
             println!("beringia-windows: the section was stopped (the relay ended)");

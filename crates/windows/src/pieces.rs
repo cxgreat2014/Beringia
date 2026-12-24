@@ -74,6 +74,11 @@ impl Pieces {
         }
     }
 
+    /// All live Windows window handles belonging to this display set.
+    pub fn hwnds(&self) -> Vec<HWND> {
+        self.wins.iter().map(|w| w.hwnd).collect()
+    }
+
     /// The macOS window a Windows window shows.
     pub fn by_hwnd(&self, hwnd: HWND) -> Option<u32> {
         self.wins.iter().find(|w| w.hwnd == hwnd).map(|w| w.wid)
@@ -119,6 +124,7 @@ impl Pieces {
             )
         }
         .map_err(|e| format!("CreateWindowExW: {e}"))?;
+        crate::events::apply_ime_policy(hwnd);
         if self.display == 2 {
             crate::drop::enable(hwnd);
         }
