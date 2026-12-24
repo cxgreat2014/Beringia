@@ -71,11 +71,33 @@ pub fn last_dump(log: &str) -> Option<String> {
     None
 }
 
-/// Whether instance `bi` has halted (macOS shut itself down or panicked): `/sys/class/beringia/inst<bi>/state` begins
-/// with `"halted"`.
+/// Parse `halt_reason=N` from `/sys/class/beringia/inst<bi>/state` when the state begins with `"halted"`.
+/// Reason codes (`native/include/beringia/abi.h`): `0` = halt/shutdown, `1` = reboot, `2` = panic.
+pub fn parse_halt_reason(state: &str) -> Option<u32> {
+    let mut parts = state.split_whitespace();
+    if parts.next() != Some("halted") {
+        return None;
+    }
+    for tok in parts {
+        if let Some(v) = tok.strip_prefix("halt_reason=") {
+            if let Ok(n) = v.parse::<u32>() {
+                return Some(n);
+            }
+        }
+    }
+    Some(0)
+}
+
+/// When instance `bi` has halted, return its `halt_reason` (`0` = shutdown, `1` = reboot, `2` = panic).
+pub fn halt_reason(sys: &Sys, bi: u32) -> Option<u32> {
+    let s = sys.value(format!("/sys/class/beringia/inst{bi}/state"))?;
+    parse_halt_reason(&s)
+}
+
+/// Whether instance `bi` has halted (macOS shut itself down, rebooted, or panicked): `/sys/class/beringia/inst<bi>/state`
+/// begins with `"halted"`.
 pub fn halted(sys: &Sys, bi: u32) -> bool {
-    sys.value(format!("/sys/class/beringia/inst{bi}/state"))
-        .is_some_and(|s| s.split_whitespace().next() == Some("halted"))
+    halt_reason(sys, bi).is_some()
 }
 
 /// Whether any instance other than `bi` is active.
@@ -299,5 +321,15 @@ mod tests {
             vec![(0x2000_0000, 0x3000_0000), (0x4000_0000, 0x4000_1000)]
         );
         assert_eq!(ranges(""), vec![]);
+    }
+
+    #[test]
+    fn parse_halt_reason_distinguishes_shutdown_reboot_and_running() {
+        assert_eq!(parse_halt_reason("running halt_reason=0 uptime_ns=999"), None);
+        assert_eq!(parse_halt_reason("suspended halt_reason=0 uptime_ns=999"), None);
+        assert_eq!(parse_halt_reason("halted halt_reason=0 uptime_ns=12345"), Some(0));
+        assert_eq!(parse_halt_reason("halted halt_reason=1 uptime_ns=12345"), Some(1));
+        assert_eq!(parse_halt_reason("halted halt_reason=2 uptime_ns=12345"), Some(2));
+        assert_eq!(parse_halt_reason("halted"), Some(0));
     }
 }

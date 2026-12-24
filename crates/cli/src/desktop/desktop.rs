@@ -682,6 +682,20 @@ struct Run {
     side: Option<Side>,
     phases: Option<Child>,
     run_dir: Option<PathBuf>,
+    reached_desktop: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Done,
+    Reboot,
+}
+
+/// Whether an in-guest halt should trigger an automatic host-side reboot cycle: only when XNU called
+/// `BERINGIA_CALL_HALT` with `reason == 1` (`kPERestartCPU`, e.g. Apple Menu -> Restart, `sudo reboot`, or macOS OTA
+/// update reboot) and did not panic.
+fn should_reboot(halt_reason: Option<u32>, panicked: bool) -> bool {
+    !panicked && halt_reason == Some(1)
 }
 
 pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
@@ -784,9 +798,52 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
         side: None,
         phases: None,
         run_dir: None,
+        reached_desktop: false,
     };
-    let r = go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent, software);
-    finish(sys, &mut run);
+    let mut reboots_without_desktop: u32 = 0;
+    let r = loop {
+        match go(env, sys, &mut run, &owner, &bundle, &sound, &chand, &agent, software) {
+            Ok(Outcome::Reboot) if !signals::caught() => {
+                reboots_without_desktop = if run.reached_desktop {
+                    0
+                } else {
+                    reboots_without_desktop + 1
+                };
+                if reboots_without_desktop > 3 {
+                    log("macOS rebooted more than 3 times without reaching the desktop; stopping reboot loop");
+                    finish(sys, &mut run, false);
+                    break Err("macOS reboot loop before reaching the desktop".into());
+                }
+                log("macOS requested restart (halt_reason=1); tearing down halted instance and rebooting...");
+                finish(sys, &mut run, true);
+                signals::catch();
+                let next_stamp = sys.text("date", ["+%Y%m%d-%H%M%S"]).unwrap_or_default();
+                let next_log_dir = PathBuf::from(var(env, "BERINGIA_WORK"))
+                    .join("desktop")
+                    .join(next_stamp);
+                let _ = std::fs::create_dir_all(&next_log_dir);
+                let next_prep = next_log_dir.join("prep.log");
+                std::env::set_var("BERINGIA_PREP_LOG", &next_prep);
+                let _ = std::fs::write(&next_prep, format!("{} reboot\n", epoch()));
+                run.log_dir = next_log_dir;
+                run.run_dir = None;
+                run.reached_desktop = false;
+                let _ = std::fs::write(
+                    &run.state,
+                    format!("{me} {}\n", crate::run::stop::started(me).unwrap_or(0)),
+                );
+                continue;
+            }
+            Ok(_) => {
+                finish(sys, &mut run, false);
+                break Ok(());
+            }
+            Err(e) => {
+                finish(sys, &mut run, false);
+                break Err(e);
+            }
+        }
+    };
     match r {
         Ok(()) if signals::caught() => Ok(130),
         Ok(()) => Ok(0),
@@ -806,7 +863,7 @@ fn go(
     chand: &str,
     agent: &str,
     software: bool,
-) -> Result<(), String> {
+) -> Result<Outcome, String> {
     let (root, log_dir) = (run.root.clone(), run.log_dir.clone());
     let emit = var(env, "BERINGIA_EMIT_PHASES") == "1";
     let base = match var(env, "BERINGIA_DESKTOP_BOOT_ARGS") {
@@ -1109,6 +1166,7 @@ fn go(
                     ));
                 }
                 up = Some(Instant::now());
+                run.reached_desktop = true;
                 let _ = std::fs::copy(&phases_log, run_dir.join("phases.log"));
                 let shot = crate::run::fb::series_shot(sys, num(env, "bi", 0), &run_dir, "fb-desktop.png").is_ok();
                 if !shot {
@@ -1174,21 +1232,28 @@ fi
                 }
             }
         }
+        let dmesg_panicked = machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default());
+        if dmesg_panicked {
+            log("XNU panicked");
+            break;
+        }
+        // Check in-guest shutdown / restart BEFORE window_open: an in-guest Restart (`halt_reason=1`, Apple menu ->
+        // Restart, `sudo reboot`, or macOS OTA reboot) stops gpud/relay quickly, so checking halt_reason first ensures
+        // we reboot cleanly and re-open the desktop window even if the old window closed on relay exit.
+        let h_reason = machine::halt_reason(sys, run.bi);
+        if should_reboot(h_reason, dmesg_panicked) {
+            return Ok(Outcome::Reboot);
+        }
+        if let Some(reason) = h_reason {
+            log(&format!("macOS shut down (halt_reason={reason})"));
+            break;
+        }
         if !run.side.as_mut().is_some_and(Side::window_open) {
             log("the window was closed");
             break;
         }
         if !machine::active(sys, run.bi) {
             log("the run ended by itself");
-            break;
-        }
-        if machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default()) {
-            log("XNU panicked");
-            break;
-        }
-        // shut down from inside macOS (Apple menu, Shut Down): XNU halts, instance stays until stop destroys it
-        if machine::halted(sys, run.bi) {
-            log("macOS shut down");
             break;
         }
         if let (Some(t0), Some(n)) = (up, seconds) {
@@ -1199,19 +1264,24 @@ fi
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    Ok(())
+    Ok(Outcome::Done)
 }
 
 /// The one way out: an orderly shutdown, the network, gpud, the relay and the window, the run's macOS logs. macOS shuts
 /// down first, the network after: at the shutdown the Windows shares' daemon unmounts them (tools/net/share-mount.sh),
 /// and smbfs waits on a server it can no longer reach (a shutdown stall, run 20261213-040812's report).
-fn finish(sys: &Sys, run: &mut Run) {
+/// When `for_reboot` is true, keep `desktop.pid` intact and skip blocking log harvest so macOS reboots immediately.
+fn finish(sys: &Sys, run: &mut Run, for_reboot: bool) {
     signals::ignore_during_cleanup();
     if let Some(mut p) = run.phases.take() {
         let _ = p.kill();
         let _ = p.wait();
     }
-    log("ending the desktop run");
+    log(if for_reboot {
+        "restarting the desktop run"
+    } else {
+        "ending the desktop run"
+    });
     let t0 = Instant::now();
     let stop_log = run.log_dir.join("stop.log");
     let mut text = String::new();
@@ -1241,16 +1311,18 @@ fn finish(sys: &Sys, run: &mut Run) {
     if let Some(mut side) = run.side.take() {
         side.stop();
     }
-    if run.run_dir.is_some() {
-        let _ = Command::new(exe())
-            .args(["debug", "harvest"])
-            .stdout(to_file(&run.log_dir.join("harvest.log")))
-            .stderr(Stdio::null())
-            .status();
-    }
-    let _ = std::fs::remove_file(&run.state);
-    if let Some(d) = &run.run_dir {
-        log(&format!("the run's evidence: {}", d.display()));
+    if !for_reboot {
+        if run.run_dir.is_some() {
+            let _ = Command::new(exe())
+                .args(["debug", "harvest"])
+                .stdout(to_file(&run.log_dir.join("harvest.log")))
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _ = std::fs::remove_file(&run.state);
+        if let Some(d) = &run.run_dir {
+            log(&format!("the run's evidence: {}", d.display()));
+        }
     }
 }
 
@@ -1695,5 +1767,14 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
         let drives = vec!["C".to_string(), "D".to_string()];
         let spec = fs_drives_spec(&drives, Some(Path::new("/run/beringia/runtime-vol")));
         assert_eq!(spec, "C=/mnt/c;D=/mnt/d;BeringiaRuntime=/run/beringia/runtime-vol:ro");
+    }
+
+    #[test]
+    fn in_guest_restart_triggers_reboot_only_for_clean_halt_reason_1() {
+        assert!(should_reboot(Some(1), false));
+        assert!(!should_reboot(Some(0), false), "normal shutdown must not reboot");
+        assert!(!should_reboot(Some(2), false), "panic halt_reason must not reboot");
+        assert!(!should_reboot(Some(1), true), "panicked XNU must not reboot");
+        assert!(!should_reboot(None, false), "still running must not reboot");
     }
 }
