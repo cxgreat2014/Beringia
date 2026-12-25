@@ -70,6 +70,7 @@ Artifacts, gates & maintenance:
   docs route-c [OPTIONS]            verify Route C acceptance docs against the tree
   route-c-e2e [OPTIONS]             run local Route C stage suites or print real-gate checklists
   deploy-local [OPTIONS]            build, atomically sync all runtime binaries, and write/verify build-manifest.json
+  e2e [OPTIONS]                     run real-hardware Tier A (core) or Tier B (full) E2E suite & write receipt
   power-e2e [OPTIONS]               run real-hardware Cold Boot -> Shutdown -> Reboot -> Shutdown E2E gate
   runs archive --runs DIR --dest D  archive old run directories per retention rules
   tree-inventory --canonical R T... inventory unreferenced git trees before archiving
@@ -119,6 +120,7 @@ fn main() {
         Some("ioaf2-aux") => exit(xtask::ioaf2_aux::run(&root(), &args[1..])),
         Some("test-windows") if args.len() == 1 => exit(xtask::windows::test(&root())),
         Some("deploy-local") => exit(xtask::deploy::run(&root(), &args[1..])),
+        Some("e2e") => exit(xtask::e2e::run(&root(), &args[1..])),
         Some("power-e2e") => exit(xtask::power_e2e::run(&root(), &args[1..])),
         Some("release") => exit(xtask::release::run(&root(), &args[1..])),
         Some("-h" | "--help") => println!("{USAGE}"),

@@ -421,6 +421,7 @@ struct Args {
     kernel: String,
     out: Option<PathBuf>,
     fresh: bool,
+    allow_unverified: bool,
 }
 
 /// The packages layer's name: what it is made of, so that a change of either makes a new one.
@@ -434,7 +435,7 @@ pub fn layer_key(base: &str, packages: &[&str]) -> String {
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
-    let (mut version, mut kernel, mut out, mut fresh) = (None, None, None, false);
+    let (mut version, mut kernel, mut out, mut fresh, mut allow_unverified) = (None, None, None, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -443,6 +444,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--kernel" => kernel = Some(val()?),
             "--out" => out = Some(PathBuf::from(val()?)),
             "--fresh" => fresh = true,
+            "--allow-unverified" => allow_unverified = true,
             _ => return Err(format!("unknown argument {a}")),
         }
     }
@@ -464,6 +466,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         kernel,
         out,
         fresh,
+        allow_unverified,
     })
 }
 
@@ -658,6 +661,27 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
 
 fn release(repo: &Path, args: &[String]) -> Result<(), String> {
     let a = parse(args)?;
+    if !a.allow_unverified {
+        let receipt_p = crate::e2e::receipt_path(repo);
+        let receipt = crate::e2e::load_receipt(&receipt_p).map_err(|e| {
+            format!(
+                "missing Tier B E2E receipt at {} ({e}); run `cargo xtask e2e --tier full` first (or pass --allow-unverified for dev-only dry runs)",
+                receipt_p.display()
+            )
+        })?;
+        let (head, dirty) = crate::deploy::git_head_and_dirty(repo);
+        if dirty {
+            return Err(
+                "working tree has uncommitted changes; commit before running `cargo xtask e2e --tier full` and `cargo xtask release`"
+                    .into(),
+            );
+        }
+        crate::e2e::verify_release_receipt(&receipt, &head)?;
+        eprintln!(
+            "xtask release: verified Tier B E2E receipt for HEAD {head} ({} suites PASS)",
+            receipt.suites.len()
+        );
+    }
     if String::from_utf8_lossy(&cmd_out("id", &["-u"])?).trim() != "0" {
         return Err("run as root (a chroot): sudo -E env PATH=\"$PATH\" cargo xtask release …".into());
     }

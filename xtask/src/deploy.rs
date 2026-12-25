@@ -355,7 +355,27 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         },
     );
 
-    let agent_src = root.join("target/x86_64-apple-darwin/release/beringia-agent");
+    let agent_candidates: Vec<PathBuf> = [
+        beringia_core::Env::load(root)
+            .ok()
+            .and_then(|e| e.build().ok())
+            .map(|b| b.join("agent/beringia-agent")),
+        Some(root.join("target/x86_64-apple-darwin/release/beringia-agent")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|p| p.is_file())
+    .collect();
+    let agent_src = match agent_candidates
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+    {
+        Some(p) => p,
+        None => {
+            eprintln!("deploy-local: beringia-agent not found in build/agent or target/x86_64-apple-darwin/release");
+            return 1;
+        }
+    };
     let (agent_hash, agent_size) = match sha256_file(&agent_src) {
         Ok(v) => v,
         Err(e) => {

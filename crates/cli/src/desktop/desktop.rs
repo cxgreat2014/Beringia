@@ -806,12 +806,12 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
             Ok(Outcome::Reboot) if !signals::caught() => {
                 let Some(next_count) = next_reboot_count(reboots_without_desktop, run.reached_desktop) else {
                     log("macOS rebooted more than 3 times without reaching the desktop; stopping reboot loop");
-                    finish(sys, &mut run, false);
+                    finish(sys, &mut run, false, true);
                     break Err("macOS reboot loop before reaching the desktop".into());
                 };
                 reboots_without_desktop = next_count;
                 log("macOS requested restart (halt_reason=1); tearing down halted instance and rebooting...");
-                finish(sys, &mut run, true);
+                finish(sys, &mut run, true, false);
                 signals::catch();
                 let next_stamp = sys.text("date", ["+%Y%m%d-%H%M%S"]).unwrap_or_default();
                 let next_log_dir = PathBuf::from(var(env, "BERINGIA_WORK"))
@@ -831,11 +831,11 @@ pub fn desktop(env: &Env, sys: &Sys, stop: bool) -> Result<i32, String> {
                 continue;
             }
             Ok(_) => {
-                finish(sys, &mut run, false);
+                finish(sys, &mut run, false, false);
                 break Ok(());
             }
             Err(e) => {
-                finish(sys, &mut run, false);
+                finish(sys, &mut run, false, !signals::caught());
                 break Err(e);
             }
         }
@@ -1172,8 +1172,13 @@ fn go(
                 if let Some(t) = tee.take() {
                     let _ = t.join();
                 }
-                if st.code() == Some(3) || should_reboot(machine::halt_reason(sys, run.bi), dmesg_panicked) {
+                let hr = machine::halt_reason(sys, run.bi);
+                if st.code() == Some(3) || should_reboot(hr, dmesg_panicked) {
                     return Ok(Outcome::Reboot);
+                }
+                if hr == Some(0) && !dmesg_panicked {
+                    log("macOS shut down cleanly (halt_reason=0)");
+                    return Ok(Outcome::Done);
                 }
                 if !st.success() {
                     let text = std::fs::read_to_string(&phases_log).unwrap_or_default();
@@ -1214,6 +1219,8 @@ if [ -f "$DB" ]; then
     NEED_KILL=1
   fi
   for CLI in "/Library/Application Support/Beringia/BeringiaAgent.app/Contents/MacOS/beringia-agent" "/usr/local/libexec/beringia/beringia-displays-agent"; do
+    [ -e "$CLI" ] || continue
+    [ -L "$CLI" ] && continue
     HAS=$(/usr/bin/sqlite3 "$DB" "SELECT auth_value FROM access WHERE service='kTCCServiceAccessibility' AND client='$CLI' LIMIT 1;" 2>/dev/null || true)
     if [ "$HAS" != "2" ]; then
       /usr/bin/sqlite3 "$DB" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, flags) VALUES ('kTCCServiceAccessibility', '$CLI', 1, 2, 4, 1, NULL, 0);" 2>/dev/null || true
@@ -1227,8 +1234,14 @@ fi
 U=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null || true)
 if [ -n "$U" ] && [ "$U" != "root" ] && [ "$U" != "loginwindow" ] && [ -d "/Users/$U" ]; then
   UID_U=$(/usr/bin/id -u "$U" 2>/dev/null || true)
-  /usr/bin/su - "$U" -c "/usr/bin/defaults write com.apple.spaces spans-displays -bool true" 2>/dev/null || true
-  if [ -n "$UID_U" ]; then
+  SPANS=$(/usr/bin/su - "$U" -c "/usr/bin/defaults read com.apple.spaces spans-displays" 2>/dev/null || true)
+  if [ "$SPANS" != "1" ]; then
+    /usr/bin/su - "$U" -c "/usr/bin/defaults write com.apple.spaces spans-displays -bool true" 2>/dev/null || true
+    NEED_KILL=1
+  fi
+  # Only restart org.beringia.agent.gui when TCC or spans-displays actually changed (e.g. first-ever Setup Assistant
+  # boot). Never kill an already-healthy displays agent on normal logins, which breaks live resize & cursor handoff.
+  if [ "$NEED_KILL" = "1" ] && [ -n "$UID_U" ]; then
     /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.agent.gui" 2>/dev/null || /bin/launchctl kickstart -k "gui/$UID_U/org.beringia.displays" 2>/dev/null || true
   fi
 fi
@@ -1274,11 +1287,18 @@ fi
     Ok(Outcome::Done)
 }
 
+/// Whether `finish()` should block on `beringia debug harvest` (which decodes macOS's entire unified log archive and
+/// can take >120 s / >1 GiB on a mature system disk). Automatic harvest runs only on genuine boot failures or when
+/// explicitly requested via `BERINGIA_HARVEST_ON_EXIT=1`; normal clean shutdowns (desktop or LoginWindow) finish fast.
+fn should_harvest_on_exit(for_reboot: bool, boot_failed: bool, opt_in: bool) -> bool {
+    !for_reboot && (boot_failed || opt_in)
+}
+
 /// The one way out: an orderly shutdown, the network, gpud, the relay and the window, the run's macOS logs. macOS shuts
 /// down first, the network after: at the shutdown the Windows shares' daemon unmounts them (tools/net/share-mount.sh),
 /// and smbfs waits on a server it can no longer reach (a shutdown stall, run 20261213-040812's report).
 /// When `for_reboot` is true, keep `desktop.pid` intact and skip blocking log harvest so macOS reboots immediately.
-fn finish(sys: &Sys, run: &mut Run, for_reboot: bool) {
+fn finish(sys: &Sys, run: &mut Run, for_reboot: bool, boot_failed: bool) {
     signals::ignore_during_cleanup();
     if let Some(mut p) = run.phases.take() {
         let _ = p.kill();
@@ -1319,7 +1339,8 @@ fn finish(sys: &Sys, run: &mut Run, for_reboot: bool) {
         side.stop();
     }
     if !for_reboot {
-        if run.run_dir.is_some() {
+        let harvest_opt_in = std::env::var_os("BERINGIA_HARVEST_ON_EXIT").is_some_and(|v| v == "1");
+        if run.run_dir.is_some() && should_harvest_on_exit(for_reboot, boot_failed, harvest_opt_in) {
             let _ = Command::new(exe())
                 .args(["debug", "harvest"])
                 .stdout(to_file(&run.log_dir.join("harvest.log")))
@@ -1339,6 +1360,14 @@ mod tests {
 
     /// A serving process's death is read from gpud's own line (crates/gpud/src/supervisor.rs), the run of
     /// 2026-12-18 00:08 being the case: Setup Assistant's renderer died and the start said only "XNU halted".
+    #[test]
+    fn clean_shutdown_skips_slow_harvest_unless_failed_or_opted_in() {
+        assert!(!should_harvest_on_exit(false, false, false));
+        assert!(should_harvest_on_exit(false, true, false));
+        assert!(should_harvest_on_exit(false, false, true));
+        assert!(!should_harvest_on_exit(true, true, true));
+    }
+
     #[test]
     fn a_death_is_read_from_gpuds_log() {
         let log = "x\nberingia-gpud: ring 7: process 6593 died of signal 11; the ring is dead\ny\n";

@@ -5,6 +5,7 @@ pub mod check;
 pub mod clean;
 pub mod deploy;
 pub mod docs;
+pub mod e2e;
 pub mod gpud;
 pub mod icons;
 pub mod ioaf2_aux;

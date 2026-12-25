@@ -161,7 +161,7 @@ extern "C" {
 }
 
 extern "C" {
-    static _dispatch_main_q: u8; // dispatch_get_main_queue()
+    fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
 }
 
 const UTF8: u32 = 0x0800_0100;
@@ -253,9 +253,34 @@ unsafe fn float(n: Ref) -> f64 {
 
 fn pump(d: Duration) {
     let start = std::time::Instant::now();
-    unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, d.as_secs_f64(), false) };
-    // CFRunLoopRunInMode returns kCFRunLoopRunFinished immediately when no sources are attached to the default mode;
-    // sleep any remaining time so polling loops actually wait for WindowServer / CoreDisplay to settle.
+    // Drain AppKit / SkyLight window-server events (including kCGSEventDisplayReconfiguration barriers)
+    // alongside CFRunLoop sources so WindowServer never stalls waiting 10 s for this NSApplication client
+    // to acknowledge a display topology change.
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if !app.is_null() {
+            let until: *mut AnyObject = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: d.as_secs_f64()];
+            loop {
+                let ev: *mut AnyObject = msg_send![
+                    app,
+                    nextEventMatchingMask: u64::MAX,
+                    untilDate: until,
+                    inMode: kCFRunLoopDefaultMode as *mut AnyObject,
+                    dequeue: true
+                ];
+                if ev.is_null() {
+                    break;
+                }
+                let _: () = msg_send![app, sendEvent: ev];
+                if start.elapsed() >= d {
+                    break;
+                }
+            }
+            let _: () = msg_send![app, updateWindows];
+        } else {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, d.as_secs_f64(), false);
+        }
+    });
     if let Some(rem) = d.checked_sub(start.elapsed()) {
         if !rem.is_zero() {
             std::thread::sleep(rem);
@@ -268,6 +293,7 @@ pub struct Mac {
     d1_size: Option<(u32, u32)>,
     last_resize: Option<std::time::Instant>,
     vd: *mut AnyObject,
+    vd_queue: *mut c_void,
     max: (u32, u32),
     /// Saved original `com.apple.dock autohide` value when Coherence mode auto-enables Dock auto-hide.
     dock_saved: Option<bool>,
@@ -299,7 +325,10 @@ impl Mac {
                 let _: () = msg_send![d, setVendorID: 0x4252u32];
                 let _: () = msg_send![d, setProductID: 1u32];
                 let _: () = msg_send![d, setSerialNum: 1u32];
-                let q = &_dispatch_main_q as *const u8 as *mut AnyObject;
+                if self.vd_queue.is_null() {
+                    self.vd_queue = dispatch_queue_create(c"org.beringia.vd".as_ptr(), std::ptr::null());
+                }
+                let q = self.vd_queue as *mut AnyObject;
                 let _: () = msg_send![d, setQueue: q];
                 let cls = AnyClass::get(c"CGVirtualDisplay").ok_or("no CGVirtualDisplay")?;
                 let vd: *mut AnyObject = msg_send![cls, alloc];
@@ -431,22 +460,56 @@ impl Platform for Mac {
             && (cur_d2.origin.x.round() as i32, cur_d2.origin.y.round() as i32) == (a.d2_x, a.d2_y)
             && (cur_d2.size.width as u32, cur_d2.size.height as u32) == (a.d2_w, a.d2_h);
         if !already_arranged {
-            unsafe {
-                let mut cfg: *mut c_void = std::ptr::null_mut();
-                let e = CGBeginDisplayConfiguration(&mut cfg);
-                if e != 0 {
-                    return Err(format!("CGBeginDisplayConfiguration {e}"));
-                }
-                for (d, x, y) in [(self.d1, a.d1_x, a.d1_y), (id, a.d2_x, a.d2_y)] {
-                    let e = CGConfigureDisplayOrigin(cfg, d, x, y);
+            // Never call `CGCompleteDisplayConfiguration` synchronously on the main thread: this process owns the
+            // `CGVirtualDisplay` whose Mach/CFRunLoop callbacks live on the main thread, so blocking the main thread
+            // during reconfiguration deadlocks WindowServer until its 10 s client timeout! Run the CG transaction on a
+            // worker thread while actively pumping our main CFRunLoop so WindowServer completes in ~30 ms.
+            let d1_id = self.d1;
+            let origins = [(d1_id, a.d1_x, a.d1_y), (id, a.d2_x, a.d2_y)];
+            let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+            std::thread::spawn(move || {
+                let res = unsafe {
+                    let mut cfg: *mut c_void = std::ptr::null_mut();
+                    let e = CGBeginDisplayConfiguration(&mut cfg);
                     if e != 0 {
-                        CGCancelDisplayConfiguration(cfg);
-                        return Err(format!("CGConfigureDisplayOrigin 0x{d:x} {x},{y}: {e}"));
+                        Err(format!("CGBeginDisplayConfiguration {e}"))
+                    } else {
+                        let mut err = Ok(());
+                        for (d, x, y) in origins {
+                            let e = CGConfigureDisplayOrigin(cfg, d, x, y);
+                            if e != 0 {
+                                CGCancelDisplayConfiguration(cfg);
+                                err = Err(format!("CGConfigureDisplayOrigin 0x{d:x} {x},{y}: {e}"));
+                                break;
+                            }
+                        }
+                        if err.is_ok() {
+                            let e = CGCompleteDisplayConfiguration(cfg, CONFIGURE_FOR_SESSION);
+                            if e != 0 {
+                                err = Err(format!("CGCompleteDisplayConfiguration {e}"));
+                            }
+                        }
+                        err
                     }
-                }
-                let e = CGCompleteDisplayConfiguration(cfg, CONFIGURE_FOR_SESSION);
-                if e != 0 {
-                    return Err(format!("CGCompleteDisplayConfiguration {e}"));
+                };
+                let _ = tx.send(res);
+            });
+            let t0 = std::time::Instant::now();
+            loop {
+                match rx.try_recv() {
+                    Ok(res) => {
+                        res?;
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        pump(Duration::from_millis(10));
+                        if t0.elapsed() > Duration::from_secs(12) {
+                            return Err("CGCompleteDisplayConfiguration timed out after 12s".into());
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        return Err("CGCompleteDisplayConfiguration worker exited unexpectedly".into());
+                    }
                 }
             }
             pump(Duration::from_millis(if same_vd { 60 } else { 200 }));
@@ -1303,6 +1366,7 @@ pub fn run() -> ExitCode {
         d1_size: None,
         last_resize: None,
         vd: std::ptr::null_mut(),
+        vd_queue: std::ptr::null_mut(),
         max: (0, 0),
         dock_saved: None,
         pb_change_count,

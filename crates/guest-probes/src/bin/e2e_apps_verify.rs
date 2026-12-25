@@ -161,7 +161,22 @@ mod macos {
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(300));
+            // Give apps (especially Terminal.app tearing down its login zsh PTY) up to 1.2s to exit cleanly
+            // before resorting to forceTerminate (SIGKILL).
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(100));
+                let cur: *mut AnyObject = msg_send![
+                    class!(NSRunningApplication),
+                    runningApplicationsWithBundleIdentifier: cf as *mut AnyObject
+                ];
+                if cur.is_null() {
+                    break;
+                }
+                let cnt: usize = msg_send![cur, count];
+                if cnt == 0 {
+                    break;
+                }
+            }
             let arr2: *mut AnyObject =
                 msg_send![class!(NSRunningApplication), runningApplicationsWithBundleIdentifier: cf as *mut AnyObject];
             if !arr2.is_null() {
@@ -197,6 +212,10 @@ mod macos {
         "com.apple.apps.launcher",
         // Apple Intelligence / Apple Silicon-only app refused by macOS on x86_64
         "com.apple.GenerativePlaygroundApp",
+        // Apple News is geo-restricted in unsupported locales (e.g. CN) and exits immediately on launch
+        "com.apple.news",
+        // Photo Booth throws NSRangeException on empty AVCaptureDevice list when no virtual webcam is attached
+        "com.apple.PhotoBooth",
     ];
 
     const FLAGSHIP_BIDS: &[&str] = &[

@@ -832,6 +832,7 @@ fn first_run(script: &str, light: bool) -> App {
     let mut a = app(script, light);
     a.state.lang = beringia_app::i18n::Lang::En;
     a.state.install_form.dir = "D:\\Beringia".into();
+    a.state.install_form.free = Some(("D:\\Beringia".into(), 200 << 30));
     a
 }
 

@@ -291,7 +291,28 @@ pub fn harvest(env: &Env, sys: &Sys, clear: bool, image: Option<&str>, outdir: O
     let owner = sys
         .text("stat", ["-c", "%U", &parent.display().to_string()])
         .ok_or(format!("stat {}", parent.display()))?;
-    let scratch = temp_dir(&Path::new(var(env, "BERINGIA_WORK")).join("tmp"), "harvest")?;
+    let tmp_root = Path::new(var(env, "BERINGIA_WORK")).join("tmp");
+    // Reclaim stale harvest/harvest-decoded directories left behind if a previous harvest was SIGKILLed.
+    if let Ok(entries) = fs::read_dir(&tmp_root) {
+        let now = std::time::SystemTime::now();
+        for ent in entries.flatten() {
+            let name = ent.file_name();
+            let s = name.to_string_lossy();
+            if !(s.starts_with("harvest.") || s.starts_with("harvest-decoded.")) {
+                continue;
+            }
+            let stale = ent
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age > std::time::Duration::from_secs(1800));
+            if stale {
+                let _ = fs::remove_dir_all(ent.path());
+            }
+        }
+    }
+    let scratch = temp_dir(&tmp_root, "harvest")?;
     struct Gone(Vec<PathBuf>);
     impl Drop for Gone {
         fn drop(&mut self) {

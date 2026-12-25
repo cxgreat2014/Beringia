@@ -35,23 +35,31 @@ from the KDK).
 
 ## Making one
 
-0. Run the real-hardware power-cycle E2E gate (Cold Boot -> Orderly Shutdown -> Reboot -> Clean Shutdown with
-   Static TrustCache, persistent NVRAM, and SIP active) against the commit to release:
+0. Deploy and SHA-256 verify all local runtime artifacts against the exact commit to release, then run the real-hardware
+   Tier B full E2E gate (`E2E-01`..`E2E-07`: power/reboot/shutdown + pre-login auto-fit, cursor accuracy & resize
+   latency, 32 KiB bidirectional clipboard/IME/BeringiaFS, Desktop/Borderless/Windows live mode switching, Control Panel
+   DWM glass/Storage/Apps/Icons, Metal CoreImage reflection + full app launch/drag/quit sweep with 0 new `.ips` crashes,
+   and Windows/WSL CLI installation parity):
 
    ```sh
-   cargo xtask power-e2e --distro Beringia --reload --desktop
+   cargo xtask deploy-local
+   BERINGIA_E2E_USER=<user> BERINGIA_E2E_PASS=<pass> cargo xtask e2e --tier full --skip-deploy
    ```
 
-   Never cut or publish a release if `power-e2e` fails or reports any kernel panic.
+   This writes a signed `target/e2e-receipt.json` bound to `git HEAD` (clean tree) and all 7 suite results. For quick
+   pre-commit smoke checks during development, run `--tier core` (`E2E-01`..`E2E-03`); on a locked/CI Windows session,
+   pass `--headless`. Never cut or publish a release if `cargo xtask e2e --tier full` fails or reports any kernel panic
+   or new `.ips` crash.
 
-1. On the machine where the display path's acceptance passed (the package's artifacts are the ones it checked), a clean
-   tree at the commit to release, `Cargo.toml` `[workspace.package].version` set to the release's:
+1. On the machine where the Tier B E2E gate passed (with a clean git tree at the commit to release and `Cargo.toml`
+   `[workspace.package].version` set to the release's):
 
    ```sh
    sudo -E env PATH="$PATH" cargo xtask release --version X.Y.Z    # [--fresh]: today's packages, not the cached layer
    ```
 
-   It refuses without the display-acceptance gate, with a dirty tree, or when the scan finds an Apple file in the
+   It refuses without a matching clean-HEAD Tier B `target/e2e-receipt.json` (`--allow-unverified` is reserved for dev
+   dry-runs only), without the display-acceptance gate, with a dirty tree, or when the scan finds an Apple file in the
    package. Output: `$BERINGIA_BUILD/release/` (the runtime package, local `Beringia-X.Y.Z-windows-x64.exe` and
    `beringia-cli-X.Y.Z-windows-x64.exe`, `SHA256SUMS`).
 2. A draft release for the tag, with the runtime package and that `SHA256SUMS`:
