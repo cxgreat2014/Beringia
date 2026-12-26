@@ -191,12 +191,11 @@ fn a_new_image_has_the_firmlinked_content_on_data_the_cryptexes_on_preboot_and_t
     for m in ["Data", "Preboot", "VM"] {
         assert!(sys.join("System/Volumes").join(m).is_dir());
     }
+    // v1.2.0 SSV purity: /System stays 100% unmodified (BTAudioHALPlugin.driver is never moved out).
     assert!(sys
-        .join("System/Library/Audio/Plug-Ins/HAL.beringia-disabled/BTAudioHALPlugin.driver/Info.plist")
+        .join("System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver/Info.plist")
         .is_file());
-    assert!(!sys
-        .join("System/Library/Audio/Plug-Ins/HAL/BTAudioHALPlugin.driver")
-        .exists());
+    assert!(!sys.join("System/Library/Audio/Plug-Ins/HAL.beringia-disabled").exists());
     // Data: the template, the firmlink targets (not AppleInternal: the update makes no such firmlink), the overrides
     assert!(data.join("Library/Preferences/x.plist").is_file());
     assert!(data.join("Users").is_dir() && !data.join("AppleInternal").exists());

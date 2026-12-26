@@ -170,6 +170,13 @@ const KEYS: &[Key] = &[
         Default::Str("medium"),
     ),
     key("input.ime_passthrough", Check::Bool, Default::Bool(true)),
+    // Single-owner mutually exclusive IME mode (v1.2.0 Option A): "macos" (default, detaches Windows IME on Beringia
+    // windows) or "windows" (locks macOS to ASCII so only Windows IME composes).
+    key(
+        "input.ime_mode",
+        Check::Choice(&["macos", "windows"]),
+        Default::Str("macos"),
+    ),
     key("startup.autostart", Check::Bool, Default::Bool(false)),
     key(
         "startup.on_close",

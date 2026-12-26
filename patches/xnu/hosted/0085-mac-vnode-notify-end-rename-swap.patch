@@ -1,0 +1,127 @@
+From: Beringia <beringia@local>
+Subject: [PATCH] hosted: mac vnode notify end rename swap
+
+In macOS 26.7.5 (25G450, xnu-12377.161.15), Apple split the rename-swap MAC
+notification hook in Sandbox.kext into a locked begin/end pair:
+  - slot 58 (offset 0x1d0, previously mpo_vnode_notify_will_rename_swap) is now
+    _hook_vnode_notify_begin_rename_swap, which acquires two exclusive lck_rw
+    locks (incrementing thread->rwlock_count by 2) and tracks them by thread_tid.
+  - slot 55 (offset 0x1b8, previously mpo_reserved16) is now
+    _hook_vnode_notify_end_rename_swap, which looks up the current thread's
+    tracking entry and releases both lck_rw locks.
+
+Without calling slot 55 after vn_rename(), any rename-swap (starting with
+dirs_cleaner on boot) leaves thread->rwlock_count == 2 and triggers
+thread_debug_return_to_user_ast's panic on DEVELOPMENT kernels (and deadlocks
+future rename swaps on RELEASE kernels).
+
+Claim mpo_reserved16 (slot 55, offset 0x1b8) as mpo_vnode_notify_end_rename_swap
+and invoke mac_vnode_notify_end_rename_swap() right after vn_rename() whenever
+VFS_RENAME_SWAP is set. On older macOS 26.5.x (25F80), slot 55 is NULL so
+MAC_PERFORM is a zero-cost no-op.
+
+diff --git a/bsd/kern/policy_check.c b/bsd/kern/policy_check.c
+index a2038ce..6528e1d 100644
+--- a/bsd/kern/policy_check.c
++++ b/bsd/kern/policy_check.c
+@@ -191,7 +191,7 @@ const static struct mac_policy_ops policy_ops = {
+ 	.mpo_reserved13 = (mpo_reserved_hook_t *)common_hook,
+ 	.mpo_reserved14 = (mpo_reserved_hook_t *)common_hook,
+ 	.mpo_reserved15 = (mpo_reserved_hook_t *)common_hook,
+-	.mpo_reserved16 = (mpo_reserved_hook_t *)common_hook,
++	CHECK_SET_HOOK(vnode_notify_end_rename_swap)
+ 	.mpo_reserved17 = (mpo_reserved_hook_t *)common_hook,
+ 	.mpo_reserved18 = (mpo_reserved_hook_t *)common_hook,
+ 	CHECK_SET_HOOK(vnode_notify_will_rename_swap)
+diff --git a/bsd/vfs/vfs_syscalls.c b/bsd/vfs/vfs_syscalls.c
+index 942dc24..15ea0e6 100644
+--- a/bsd/vfs/vfs_syscalls.c
++++ b/bsd/vfs/vfs_syscalls.c
+@@ -10026,6 +10026,12 @@ skipped_lookup:
+ 	    tdvp, &tvp, &tond->ni_cnd, tvap,
+ 	    flags, ctx);
+ 
++#if CONFIG_MACF
++	if (ISSET(flags, VFS_RENAME_SWAP)) {
++		mac_vnode_notify_end_rename_swap(ctx, fvp, tvp);
++	}
++#endif
++
+ 	if (locked_vp) {
+ 		vnode_link_unlock(fvp);
+ 		locked_vp = NULLVP;
+diff --git a/security/mac_framework.h b/security/mac_framework.h
+index 052d786..5c10bc9 100644
+--- a/security/mac_framework.h
++++ b/security/mac_framework.h
+@@ -577,6 +577,8 @@ void    mac_vnode_notify_rename_swap(vfs_context_t ctx, struct vnode *fvp,
+     struct vnode *tdvp, struct componentname *tcnp);
+ void    mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
+     struct vnode *fvp, struct vnode *tvp);
++void    mac_vnode_notify_end_rename_swap(vfs_context_t ctx,
++    struct vnode *fvp, struct vnode *tvp);
+ void    mac_vnode_notify_setacl(vfs_context_t ctx, struct vnode *vp, struct kauth_acl *acl);
+ void    mac_vnode_notify_setattrlist(vfs_context_t ctx, struct vnode *vp, struct attrlist *alist);
+ void    mac_vnode_notify_setextattr(vfs_context_t ctx, struct vnode *vp, const char *name, struct uio *uio);
+diff --git a/security/mac_policy.h b/security/mac_policy.h
+index d1115d9..6df9bc9 100644
+--- a/security/mac_policy.h
++++ b/security/mac_policy.h
+@@ -5661,6 +5661,14 @@ typedef void mpo_vnode_notify_will_rename_swap_t(
+ 	struct label *vl2
+ 	);
+ 
++typedef void mpo_vnode_notify_end_rename_swap_t(
++	kauth_cred_t cred,
++	struct vnode *v1,
++	struct label *vl1,
++	struct vnode *v2,
++	struct label *vl2
++	);
++
+ /**
+  *  @brief Inform MAC policies that a vnode has been linked
+  *  @param cred User credential for the renaming process
+@@ -6072,7 +6080,7 @@ struct mac_policy_ops {
+ 	mpo_reserved_hook_t                     *mpo_reserved13;
+ 	mpo_reserved_hook_t                     *mpo_reserved14;
+ 	mpo_reserved_hook_t                     *mpo_reserved15;
+-	mpo_reserved_hook_t                     *mpo_reserved16;
++	mpo_vnode_notify_end_rename_swap_t      *mpo_vnode_notify_end_rename_swap;
+ 	mpo_reserved_hook_t                     *mpo_reserved17;
+ 	mpo_reserved_hook_t                     *mpo_reserved18;
+ 	mpo_vnode_notify_will_rename_swap_t     *mpo_vnode_notify_will_rename_swap;
+diff --git a/security/mac_vfs.c b/security/mac_vfs.c
+index a2655d1..aac7d76 100644
+--- a/security/mac_vfs.c
++++ b/security/mac_vfs.c
+@@ -2925,6 +2925,29 @@ mac_vnode_notify_will_rename_swap(vfs_context_t ctx,
+ 	VFS_KERNEL_DEBUG_END1(109, fvp);
+ }
+ 
++void
++mac_vnode_notify_end_rename_swap(vfs_context_t ctx,
++    struct vnode *fvp, struct vnode *tvp)
++{
++	kauth_cred_t cred;
++
++#if SECURITY_MAC_CHECK_ENFORCE
++	if (!mac_vnode_enforce) {
++		return;
++	}
++#endif
++	cred = vfs_context_ucred(ctx);
++	if (!mac_cred_check_enforce(cred)) {
++		return;
++	}
++
++	VFS_KERNEL_DEBUG_START1(109, fvp);
++	MAC_PERFORM(vnode_notify_end_rename_swap, cred,
++	    fvp, fvp ? mac_vnode_label(fvp) : NULL,
++	    tvp, tvp ? mac_vnode_label(tvp) : NULL);
++	VFS_KERNEL_DEBUG_END1(109, fvp);
++}
++
+ void
+ mac_vnode_notify_rename_swap(vfs_context_t ctx, struct vnode *fdvp,
+     struct vnode *fvp, struct componentname *fcnp, struct vnode *tdvp,

@@ -1,0 +1,71 @@
+From: Beringia <beringia@local>
+Subject: [PATCH] hosted: ssv root to xid pre rootvp csr
+
+Apple's apfs.kext checks `csr_check(CSR_ALLOW_APPLE_INTERNAL)` during
+`apfs_vfsop_mount` when `/chosen/root-snapshot-name` is absent before falling
+through to `_apfs_root_snapshot_select` -> `apfs_root_to_xid` (which skips T2
+IM4M root-hash authentication under `CSR_ALLOW_UNAUTHENTICATED_ROOT = 0x800`).
+
+Exposing `CSR_ALLOW_APPLE_INTERNAL (0x10)` to userspace causes `mobileassetd`
+and `softwareupdated` to query Apple's internal intranet catalogs
+(`gdmf-staging-int.apple.com`) instead of public `gdmf.apple.com`, breaking
+built-in macOS Software Update.
+
+Split `csr_check_internal(mask, from_userspace)` so userspace syscalls
+(`syscall_csr_check` / `syscall_csr_get_active_config`) strictly observe the
+real `csrActiveConfig` (`0x86f`, no `0x10`), while kernel-internal
+`csr_check(CSR_ALLOW_APPLE_INTERNAL)` succeeds when
+`CSR_ALLOW_UNAUTHENTICATED_ROOT (0x800)` is active.
+
+diff --git a/bsd/kern/kern_csr.c b/bsd/kern/kern_csr.c
+index 1111111..2222222 100644
+--- a/bsd/kern/kern_csr.c
++++ b/bsd/kern/kern_csr.c
+@@ -297,8 +297,8 @@ csr_get_active_config(csr_config_t *config)
+ 	return 0;
+ }
+ 
+-int
+-csr_check(csr_config_t mask)
++static int
++csr_check_internal(csr_config_t mask, bool from_userspace)
+ {
+ 	boot_args *args = (boot_args *)PE_state.bootArgs;
+ 	if (mask & CSR_ALLOW_DEVICE_CONFIGURATION) {
+@@ -319,6 +319,11 @@ csr_check(csr_config_t mask)
+ 		config |= CSR_ALLOW_KERNEL_DEBUGGER;
+ 	}
+ 
++	if (!from_userspace && mask == CSR_ALLOW_APPLE_INTERNAL &&
++	    (config & CSR_ALLOW_UNAUTHENTICATED_ROOT) != 0) {
++		return 0;
++	}
++
+ 	ret = ((config & mask) == mask) ? 0 : EPERM;
+ 	if (ret == EPERM) {
+ 		// Override the return value if booted from the BaseSystem and the mask does not contain any flag that should always be enforced.
+@@ -330,6 +335,12 @@ csr_check(csr_config_t mask)
+ 	return ret;
+ }
+ 
++int
++csr_check(csr_config_t mask)
++{
++	return csr_check_internal(mask, false);
++}
++
+ #endif /* CONFIG_CSR_FROM_DT */
+ 
+ /*
+@@ -355,7 +366,11 @@ syscall_csr_check(struct csrctl_args *args)
+ 		return error;
+ 	}
+ 
++#if CONFIG_CSR_FROM_DT
+ 	return csr_check(mask);
++#else
++	return csr_check_internal(mask, true);
++#endif
+ }
+ 
+ int

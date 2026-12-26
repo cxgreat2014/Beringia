@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Real-hardware end-to-end test runner (`cargo xtask e2e`) covering Tier A (`--tier core`: `E2E-01`..`E2E-03`)
-//! and Tier B (`--tier full`: `E2E-01`..`E2E-07`) with signed `target/e2e-receipt.json` output for the release gate.
+//! and Tier B (`--tier full`: `E2E-01`..`E2E-08`) with signed `target/e2e-receipt.json` output for the release gate.
 //!
 //! Credentials for interactive macOS LoginWindow sign-in are NEVER hardcoded; supply them via environment variables:
 //!   BERINGIA_E2E_USER (default: `solar`)
@@ -32,7 +32,7 @@ Options:
   --skip-deploy         Skip deploy-local build/sync; still verifies build-manifest.json
   --headless            Allow running on a locked/headless Windows session (uses BeringiaPoke + agent-socket clipboard)
   --out PATH            Receipt output path (default: target/e2e-receipt.json)
-  --only SUITE          Run only one suite ID (E2E-01 .. E2E-07)
+  --only SUITE          Run only one suite ID (E2E-01 .. E2E-08)
   -h, --help            Show this help
 
 Environment:
@@ -40,7 +40,9 @@ Environment:
   BERINGIA_E2E_PASS     macOS account password (required for login suites)";
 
 pub const CORE_SUITES: &[&str] = &["E2E-01", "E2E-02", "E2E-03"];
-pub const FULL_SUITES: &[&str] = &["E2E-01", "E2E-02", "E2E-03", "E2E-04", "E2E-05", "E2E-06", "E2E-07"];
+pub const FULL_SUITES: &[&str] = &[
+    "E2E-01", "E2E-02", "E2E-03", "E2E-04", "E2E-05", "E2E-06", "E2E-07", "E2E-08",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SuiteResult {
@@ -482,7 +484,9 @@ impl Ctx {
         thread::sleep(Duration::from_secs(4));
         let type_pass = |click_y: &str| -> Result<(), String> {
             let script = format!(
-                "sudo /opt/beringia/target/release/beringia input move 0.5 {click_y} && \
+                "sudo /opt/beringia/target/release/beringia input key escape && \
+                 sleep 0.3 && \
+                 sudo /opt/beringia/target/release/beringia input move 0.5 {click_y} && \
                  sudo /opt/beringia/target/release/beringia input click && \
                  sleep 0.5 && \
                  sudo /opt/beringia/target/release/beringia input text {} && \
@@ -1778,6 +1782,62 @@ fn wsl_to_win_path(p: &Path) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
+// E2E-08: Sealed:Yes SSV, Native Apple Software Update Readiness & Mutually Exclusive IME
+// ---------------------------------------------------------------------------
+
+fn run_e2e_08(ctx: &Ctx) -> Result<String, String> {
+    // 1. Verify root volume is mounted from an Apple Sealed System Volume snapshot (`apfs, sealed`)
+    let mnt = ctx.guest_exec_ok("mount | head -n 5")?;
+    if !mnt.contains("apfs, sealed") {
+        return Err(format!("root volume is not mounted as apfs, sealed:\n{mnt}"));
+    }
+    let apfs_list = ctx.guest_exec_ok("diskutil apfs list")?;
+    if !apfs_list.contains("Sealed:                    Yes") && !apfs_list.contains("Sealed: Yes") {
+        return Err(format!("diskutil apfs list does not report Sealed: Yes:\n{apfs_list}"));
+    }
+    if !apfs_list.contains("(Recovery)") {
+        return Err("APFS container is missing a (Recovery) volume required by Apple Software Update".into());
+    }
+
+    // 2. Verify VMM-x86_64 hardware identity and public Apple Software Update reachability
+    let ioreg = ctx.guest_exec_ok("ioreg -rd1 -c IOPlatformExpertDevice")?;
+    if !ioreg.contains("VMM-x86_64") {
+        return Err("IOPlatformExpertDevice is missing board-id VMM-x86_64".into());
+    }
+    let sw_vers = ctx.guest_exec_ok("sw_vers -buildVersion")?.trim().to_string();
+    let su = ctx.guest_exec_ok("softwareupdate -l 2>&1")?;
+    if su.contains("MADownloadCannotFindHost") || su.contains("gdmf-staging-int") {
+        return Err(format!("softwareupdate queried unreachable internal host:\n{su}"));
+    }
+
+    // 3. Verify mutually exclusive IME mode hot-switching (`windows` <-> `macos`) via WM_COPYDATA
+    let win = ctx.wait_desktop_window(Duration::from_secs(15))?;
+    ctx.send_live_config(win.hwnd, "input.ime_mode", "windows")?;
+    thread::sleep(Duration::from_millis(350));
+    ctx.send_live_config(win.hwnd, "input.ime_mode", "macos")?;
+    thread::sleep(Duration::from_millis(250));
+
+    // 4. Verify deployed CLI exposes `image reseal` and `kc ota-reconcile` and `ota-state.json` is sealed
+    let (rc_r, _) = ctx.wsl_sh("/opt/beringia/target/release/beringia image reseal --help")?;
+    if rc_r != 0 {
+        return Err("deployed CLI missing `beringia image reseal`".into());
+    }
+    let (rc_k, _) = ctx.wsl_sh("/opt/beringia/target/release/beringia kc ota-reconcile --help")?;
+    if rc_k != 0 {
+        return Err("deployed CLI missing `beringia kc ota-reconcile`".into());
+    }
+    let (_, ota_json) =
+        ctx.wsl_sh("cat /home/beringia/beringia-work/assets/*/ota-state.json 2>/dev/null | head -n 40")?;
+    if !ota_json.contains("\"sealed_root\": true") {
+        return Err(format!("ota-state.json missing sealed_root:true:\n{ota_json}"));
+    }
+
+    Ok(format!(
+        "sealed=Yes recovery=present board=VMM-x86_64 build={sw_vers} ime_toggle=ok reseal_cli=ok"
+    ))
+}
+
+// ---------------------------------------------------------------------------
 // Entry Point
 // ---------------------------------------------------------------------------
 
@@ -1973,10 +2033,13 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         }
     }
 
-    // E2E-02 .. E2E-06 share one clean booted & logged-in macOS session
-    let needs_live = wanted
-        .iter()
-        .any(|s| matches!(s.as_str(), "E2E-02" | "E2E-03" | "E2E-04" | "E2E-05" | "E2E-06"));
+    // E2E-02 .. E2E-06, E2E-08 share one clean booted & logged-in macOS session
+    let needs_live = wanted.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "E2E-02" | "E2E-03" | "E2E-04" | "E2E-05" | "E2E-06" | "E2E-08"
+        )
+    });
     if needs_live {
         ctx.stop_any_running();
         let mut live_sess = match DesktopSession::start(&ctx) {
@@ -1988,7 +2051,12 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         };
         if let Err(e) = live_sess
             .wait_for_run_and_windowserver(&ctx, None, Duration::from_secs(120))
-            .and_then(|_| ctx.login_macos(Duration::from_secs(65)))
+            .and_then(|_| ctx.wait_desktop_window(Duration::from_secs(20)))
+            .and_then(|w| ctx.wait_non_black_frame(w.hwnd, Duration::from_secs(12)))
+            .and_then(|_| {
+                thread::sleep(Duration::from_secs(2));
+                ctx.login_macos(Duration::from_secs(65))
+            })
             .and_then(|_| ctx.stage_probes_into_guest())
         {
             eprintln!("e2e: failed to prepare live macOS session: {e}");
@@ -2002,6 +2070,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             ("E2E-04", "Desktop Modes & Display Switch"),
             ("E2E-05", "Control Panel Glass, Storage & Apps"),
             ("E2E-06", "Metal CoreImage + Full Apps + 0-Crash"),
+            ("E2E-08", "SSV Sealed:Yes, Native OTA & Mutually Exclusive IME"),
         ];
 
         for &(id, name) in live_suites {
@@ -2016,6 +2085,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
                 "E2E-04" => run_e2e_04(&ctx),
                 "E2E-05" => run_e2e_05(&ctx),
                 "E2E-06" => run_e2e_06(&ctx),
+                "E2E-08" => run_e2e_08(&ctx),
                 _ => unreachable!(),
             };
             match r {

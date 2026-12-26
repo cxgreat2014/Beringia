@@ -427,7 +427,7 @@ static long ldr_nvram_write(struct ldr *l, unsigned long a1, unsigned long a2)
 
 	if (!l->nvram_file)
 		return -ENOSYS;
-	if (!a2 || a2 > 4096)
+	if (!a2 || a2 > 16384)
 		return -EINVAL;
 	src = bh_phys(l->inst, a1, a2);
 	if (!src)

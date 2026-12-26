@@ -18,7 +18,7 @@ use super::{run_lines, Event};
 
 /// What beringia image build and beringia image cryptexes read of the package (by pattern: the product numbers of
 /// the root hashes change with each update). Python's fnmatch: `*` matches `/` too.
-pub const WANTED: [&str; 10] = [
+pub const WANTED: [&str; 14] = [
     "AssetData/payloadv2/payload.[0-9]*",
     "AssetData/payloadv2/links.txt",
     "AssetData/payloadv2/fixup.manifest",
@@ -29,6 +29,10 @@ pub const WANTED: [&str; 10] = [
     "AssetData/boot/Firmware/*.trustcache",
     "AssetData/boot/Firmware/*.mtree",
     "AssetData/boot/Firmware/Manifests/Boot/restore/cryptex1/apticket.x86legacyap.im4m",
+    "AssetData/boot/Firmware/Manifests/Boot/Firmware/*.root_hash.x86legacyap.im4m",
+    "AssetData/boot/Firmware/Manifests/Boot/Firmware/*.trustcache.x86legacyap.im4m",
+    "AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg",
+    "AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.chunklist",
 ];
 
 /// fnmatch.fnmatchcase: `*` any run, `?` one character, `[...]` a class (`!` negates, `a-z` ranges).

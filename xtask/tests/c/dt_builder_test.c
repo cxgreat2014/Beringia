@@ -20,7 +20,8 @@
 
 #include "xnu_boot.h"
 
-#define NVRAM_BANK 4096
+#define DT_ROOM    32768
+#define NVRAM_BANK 16384
 
 struct nv3_store {
 	u32 name, size, generation;
@@ -138,7 +139,7 @@ static const u8 *walk_dt(const u8 *p, const u8 *end, struct walk_stats *st)
 
 static void test_all_64_flag_combinations(void)
 {
-	u8 *buf = malloc(16384);
+	u8 *buf = malloc(DT_ROOM);
 	u8 *nvram = calloc(1, NVRAM_BANK);
 	assert(buf && nvram);
 
@@ -150,40 +151,46 @@ static void test_all_64_flag_combinations(void)
 		bool has_tc = (mask & 16) != 0;
 		bool has_osk = (mask & 32) != 0;
 
-		struct dt_builder b = { buf, buf, buf + 16384, false };
+		struct dt_builder b = { buf, buf, buf + DT_ROOM, false };
 		u8 seed[64] = { 0x42 };
 		u8 rhash[32] = { 0xaa };
 		u8 sys_id[16] = { 1, 2, 3, 4 };
 		u8 osk[64] = { 'o', 's', 'k' };
 
-		dt_node(&b, has_fb ? 5 : 3, has_fb ? 4 : 3);
+		dt_node(&b, 6, has_fb ? 5 : 4);
 		dt_str(&b, "name", "device-tree");
 		dt_str(&b, "compatible", "Beringia1,1");
-		dt_str(&b, "model", "Beringia1,1");
-		if (has_fb) {
-			dt_u32(&b, "#address-cells", 2);
-			dt_u32(&b, "#size-cells", 1);
-		}
+		dt_str(&b, "model", "x86_64");
+		dt_str(&b, "board-id", "VMM-x86_64");
+		dt_u32(&b, "#address-cells", 2);
+		dt_u32(&b, "#size-cells", 1);
 
-		u32 chosen_props = 7 + (has_uuid ? 2 : 0) + (has_rhash ? 1 : 0) + (has_ota ? 1 : 0);
+		u32 chosen_props = 7 + (has_uuid ? (has_ota ? 1 : 2) : 0) + (has_rhash ? 2 : 0) + (has_ota ? 2 : 0);
 		dt_node(&b, chosen_props, 1);
 		dt_str(&b, "name", "chosen");
 		dt_prop(&b, "random-seed", seed, sizeof(seed));
 		dt_u32(&b, "nvram-bank-size", NVRAM_BANK);
-		dt_u32(&b, "nvram-bank-count", 1);
+		dt_u32(&b, "nvram-bank-count", 2);
 		dt_u32(&b, "nvram-current-bank", 0);
 		dt_u32(&b, "nvram-raw", 0);
 		dt_prop(&b, "nvram-proxy-data", nvram, NVRAM_BANK);
 		if (has_uuid) {
 			dt_str(&b, "boot-uuid", "11111111-2222-3333-4444-555555555555");
-			dt_str(&b, "apfs-preboot-uuid", "11111111-2222-3333-4444-555555555555");
+			if (!has_ota)
+				dt_str(&b, "apfs-preboot-uuid", "11111111-2222-3333-4444-555555555555");
 		}
-		if (has_rhash)
+		if (has_rhash) {
 			dt_prop(&b, "ar-root-hash", rhash, sizeof(rhash));
-		if (has_ota)
+			dt_str(&b, "root-snapshot-name",
+			       "com.apple.os.update-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+		}
+		if (has_ota) {
+			u64 rdrange[2] = { 0x23400000ULL, 0x10400000ULL };
 			dt_u32(&b, "beringia-ota-ramdisk", 1);
+			dt_prop(&b, "beringia-ramdisk", rdrange, sizeof(rdrange));
+		}
 
-		u64 dtmap[2] = { 0x30000000ULL, 16384ULL };
+		u64 dtmap[2] = { 0x30000000ULL, DT_ROOM };
 		dt_node(&b, has_tc ? 3 : 2, 0);
 		dt_str(&b, "name", "memory-map");
 		dt_prop(&b, "DeviceTree", dtmap, sizeof(dtmap));
@@ -206,6 +213,15 @@ static void test_all_64_flag_combinations(void)
 		dt_str(&b, "name", "options");
 		dt_str(&b, "boot-args", "");
 
+		{
+			u32 rom_reg[3] = { 0, 0, 0 };
+			dt_node(&b, 4, 0);
+			dt_str(&b, "name", "rom");
+			dt_prop(&b, "reg", rom_reg, sizeof(rom_reg));
+			dt_str(&b, "version", "2020.0.0.0.0");
+			dt_str(&b, "release-date", "01/01/2026");
+		}
+
 		if (has_fb) {
 			u32 reg[3] = { 0, 0x40000000U, 34U << 20 };
 			dt_node(&b, 5, 0);
@@ -218,7 +234,7 @@ static void test_all_64_flag_combinations(void)
 
 		assert(!b.overflowed);
 		size_t written = (size_t)(b.p - b.base);
-		assert(written < 16384);
+		assert(written < DT_ROOM);
 
 		struct walk_stats st = { 0 };
 		const u8 *walked = walk_dt(buf, buf + written, &st);

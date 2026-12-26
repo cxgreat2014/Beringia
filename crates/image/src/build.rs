@@ -213,13 +213,8 @@ pub fn write_volumes(v: &mut dyn Volumes, i: &Inputs, say: &mut dyn FnMut(String
     for d in ["System/Volumes/Data", "System/Volumes/Preboot", "System/Volumes/VM"] {
         fs::create_dir_all(t.join(d)).map_err(e(&t))?;
     }
-    // deviation: BTAudioHALPlugin out of the HAL plug-ins
-    let hal = t.join("System/Library/Audio/Plug-Ins/HAL");
-    if hal.join("BTAudioHALPlugin.driver").is_dir() {
-        let off = t.join("System/Library/Audio/Plug-Ins/HAL.beringia-disabled");
-        fs::create_dir_all(&off).map_err(e(&off))?;
-        fs::rename(hal.join("BTAudioHALPlugin.driver"), off.join("BTAudioHALPlugin.driver")).map_err(e(&off))?;
-    }
+    // v1.2.0 SSV purity: keep /System 100% unmodified (no post-extract file moves like BTAudioHALPlugin.driver)
+    // so the System volume matches Apple's official SSV tree and can be sealed cleanly.
     // pure native: the System volume carries nothing of the OS cryptex
     for p in [BOOTSTRAP_CACHE, "usr/lib/libSystem.B.dylib"] {
         if fs::symlink_metadata(t.join(p)).is_ok() {

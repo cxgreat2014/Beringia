@@ -304,6 +304,7 @@ pub fn run<P: Platform>(
         }
         if !srv.clients.is_empty() && now.duration_since(last_clip) >= Duration::from_millis(250) {
             last_clip = now;
+            agent.p.enforce_ime_lock();
             if let Some(cm) = agent.p.poll_clipboard() {
                 srv.broadcast(&cm);
             }

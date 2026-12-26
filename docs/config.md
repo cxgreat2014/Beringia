@@ -51,7 +51,8 @@ Invalid keys or out-of-range values print the valid range to stderr and exit wit
 | `input.win_as_cmd` | bool | `true`, `false` | `true` | — | The Windows keys are Command in the desktop window; `false`: they stay Windows' |
 | `input.natural_scroll` | bool | `true`, `false` | `true` | — | `false` reverses the wheel in the desktop window (macOS keeps natural scrolling on) |
 | `input.scroll_speed` | string | `slow`, `medium`, `fast` | `medium` | — | The wheel in the desktop window: ×0.5, ×1, ×2 (the pointer is absolute: its speed is Windows') |
-| `input.ime_passthrough` | bool | `true`, `false` | `true` | — | Inject composed Windows CJK IME / Unicode text into macOS without switching guest input source |
+| `input.ime_mode` | string | `macos`, `windows` | `macos` | — | Single-owner mutually exclusive IME (`v1.2.0`, hot-switched): `macos` disables Windows IME (`ImmAssociateContextEx`) while the macOS window is focused so macOS owns CJK input exclusively; `windows` locks macOS to US ASCII (`TISSelectInputSource`) and commits Windows IME text via `SendText` |
+| `input.ime_passthrough` | bool | `true`, `false` | `true` | — | Legacy alias retained for compatibility; superseded by `input.ime_mode` |
 | `network.host_dns` | bool | `true`, `false` | `true` | `BERINGIA_HOST_DNS` (`1`/`0`) | Forward Windows/WSL `/etc/resolv.conf` upstream DNS servers into macOS `dnsmasq` |
 | `share.clipboard` | bool | `true`, `false` | `true` | — | Bidirectional text and PNG image clipboard synchronization between Windows and macOS |
 | `share.clipboard_files` | bool | `true`, `false` | `true` | — | Zero-copy clipboard file path sync over `BeringiaFS` (`/Volumes/<Drive>/...`) |

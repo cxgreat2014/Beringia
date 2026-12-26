@@ -1003,13 +1003,31 @@ enum ImageCommand {
         /// Default BERINGIA_ASSETS
         assets: Option<PathBuf>,
     },
+    /// Convert an unsealed (`Sealed: No`) macOS APFS container image into an Apple-native `Sealed: Yes` SSV with a
+    /// `Recovery` volume and >= 80 GiB sparse capacity while preserving 100% of the Data volume (enables built-in
+    /// macOS Software Update), as root
+    #[cfg(unix)]
+    Reseal {
+        /// Target APFS container image (default: $BERINGIA_WORK/system/macos.img)
+        #[arg(long)]
+        disk: Option<PathBuf>,
+        /// Assets directory holding `ota/` and `ota-state.json` (default: BERINGIA_ASSETS)
+        #[arg(long)]
+        assets: Option<PathBuf>,
+        /// Skip creating `<disk>.pre-reseal.bak` before resealing
+        #[arg(long)]
+        no_backup: bool,
+        /// Emit newline-delimited JSON progress events and final JSON report
+        #[arg(long)]
+        json: bool,
+    },
     /// The system image in macOS's native layout from an update's payload, as root (was beringia image build): a
     /// new container OUTPUT, the system that restores the cryptexes (--bootstrap), or an update over the user's own
     /// container (--update: System written anew, the user's Data kept); exit 1 on an error
     #[cfg(unix)]
     Build {
-        /// The new container's size (truncate -s)
-        #[arg(long, default_value = "40G")]
+        /// The new container's size (truncate -s; default 80G sparse for native Apple Software Update headroom)
+        #[arg(long, default_value = "128G")]
         size: String,
         /// The bootstrap system: CRYPTEX1 is the OS cryptex's dyld cache (beringia image dyld-cache), no cryptex1
         #[arg(long, conflicts_with = "update")]
@@ -1986,6 +2004,22 @@ pub fn main() -> ExitCode {
             }
             #[cfg(unix)]
             ImageCommand::Cryptexes { assets } => with_env(|env, sys| crate::install::cryptexes::run(assets, env, sys)),
+            #[cfg(unix)]
+            ImageCommand::Reseal {
+                disk,
+                assets,
+                no_backup,
+                json,
+            } => {
+                if install::euid() != 0 {
+                    Err((
+                        1,
+                        install::again_as_root("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_INSTANCE"),
+                    ))
+                } else {
+                    with_env(|env, sys| crate::install::reseal::cmd_reseal(disk, assets, no_backup, json, env, sys))
+                }
+            }
             #[cfg(unix)]
             ImageCommand::Build {
                 size,

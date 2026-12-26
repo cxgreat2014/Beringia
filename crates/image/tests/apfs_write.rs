@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use beringia_image::apfs_write::{
-    dirs_internal_flags, firmlink_paths, inode_fields, inode_flags_from, parse_flag_list, xattr_flags,
+    dirs_internal_flags, firmlink_paths, fix_private_dir_mode, inode_fields, inode_flags_from, inode_mode,
+    parse_flag_list, xattr_flags,
 };
 
 /// Where tools/disk/build-apfsprogs.sh puts mkapfs and apfsck: BERINGIA_APFSPROGS as `beringia image build` reads it
@@ -100,6 +101,23 @@ fn every_directory_gets_no_rsrc_fork_once() {
     assert_eq!(
         xattr_flags(&img, 0, "com.apple.fs.firmlink", 0x4).unwrap(),
         "volume 0: com.apple.fs.firmlink flags 0x4 set on 0 of 0 records"
+    );
+    assert_eq!(
+        beringia_image::apfs_write::clear_xattr_flags(&img, 0, "com.apple.fs.firmlink", 0x4).unwrap(),
+        "volume 0: com.apple.fs.firmlink flags 0x4 cleared on 0 of 0 records"
+    );
+    assert_eq!(inode_mode(&img, 0, 3).unwrap(), Some(0o40755));
+    let fixed = fix_private_dir_mode(&img, 0).unwrap();
+    assert!(fixed.contains("0o40755 -> 0o40644"), "{fixed}");
+    assert_eq!(inode_mode(&img, 0, 3).unwrap(), Some(0o40644));
+    assert!(
+        fix_private_dir_mode(&img, 0).unwrap().contains("unchanged"),
+        "second pass is idempotent"
+    );
+    // Unsealed volume returns Ok(None) without modifying superblock.
+    assert_eq!(
+        beringia_image::apfs_write::ensure_sealed_root_snapshot_xid(&img, 0).unwrap(),
+        None
     );
     apfsck_passes(&img);
     let _ = std::fs::remove_file(&img);

@@ -249,8 +249,20 @@ pub fn boot(env: &Env, sys: &Sys, secs: u64, ov: &BootOverrides) -> Result<(), S
         None
     };
 
-    let mut boot_uuid = String::new();
-    if !disk.is_empty() && ramdisk.is_empty() {
+    let mut boot_uuid = var(env, "BERINGIA_BOOT_UUID").to_string();
+    if boot_uuid.is_empty() && !disk.is_empty() && var(env, "BERINGIA_OTA_RAMDISK") == "1" {
+        use beringia_image::apfs;
+        if let Ok(c) = apfs::read(&sys.path(&disk)) {
+            if let Some(vol) = c
+                .volumes
+                .iter()
+                .find(|v| v.role == 0x40)
+                .or_else(|| c.volumes.iter().find(|v| v.role == 1))
+            {
+                boot_uuid = vol.uuid.to_ascii_uppercase();
+            }
+        }
+    } else if boot_uuid.is_empty() && !disk.is_empty() && ramdisk.is_empty() {
         use beringia_image::apfs;
         match apfs::read(&sys.path(&disk)).and_then(|c| apfs::boot_group(&c.volumes)) {
             Ok(group) => boot_uuid = group,
@@ -564,7 +576,7 @@ fn load_and_create(
     }
 
     // 3. Determine per-instance RAM allocation from pool if not explicitly requested.
-    let (ram_bytes, low_bytes) = match (explicit_ram_bytes, explicit_low_bytes) {
+    let (ram_bytes, mut low_bytes) = match (explicit_ram_bytes, explicit_low_bytes) {
         (Some(r), Some(l)) => (r, l),
         (Some(r), None) => (r, 0),
         (None, Some(l)) => (0, l),
@@ -588,6 +600,22 @@ fn load_and_create(
             }
         }
     };
+    // Apple's OTA Update Ramdisk (x86_64SURamDisk.dmg, ~260 MiB) is loaded into the <4 GiB low carve-out alongside
+    // the kernel (~110 MiB) and framebuffer (~34 MiB). Auto-size low_bytes when a ramdisk is attached so load_ramdisk()
+    // never hits -ENOSPC against the 256 MiB default low allocation.
+    if !ramdisk.is_empty() {
+        if let Ok(md) = fs::metadata(ramdisk) {
+            let need = ((md.len() + (256u64 << 20) + (2u64 << 20) - 1) & !((2u64 << 20) - 1)).max(512u64 << 20);
+            let capped = ctl::info(sys)
+                .ok()
+                .map(|inf| inf.free_low_bytes & !0x1f_ffff)
+                .filter(|&f| f >= (256u64 << 20))
+                .map_or(need, |f| need.min(f));
+            if low_bytes < capped {
+                low_bytes = capped;
+            }
+        }
+    }
 
     // 4. Move VMBus channels off predicted hosted CPUs BEFORE creating the instance (and refine after).
     let mut predicted = machine::all_hosted_cpus(sys);

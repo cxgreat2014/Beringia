@@ -342,7 +342,7 @@ pub fn refresh_window_options(refresh: u32) -> Vec<String> {
     }
 }
 
-/// Read `v0.4.0` interop flags (`share.clipboard`, `share.clipboard_files`, `input.ime_passthrough`) from config.
+/// Read interop flags (`share.clipboard`, `share.clipboard_files`, and mutually exclusive `input.ime_mode`).
 fn interop_settings() -> (bool, bool, bool) {
     let c = beringia_core::config::load(&beringia_core::env::config_path(), beringia_core::env::linux_cpus()).ok();
     let flag = |key: &str| {
@@ -350,15 +350,15 @@ fn interop_settings() -> (bool, bool, bool) {
             .and_then(|c| c.get(key).ok())
             .is_none_or(|v| matches!(v, beringia_core::config::Value::Bool(true)))
     };
-    (
-        flag("share.clipboard"),
-        flag("share.clipboard_files"),
-        flag("input.ime_passthrough"),
-    )
+    let win_ime = c
+        .as_ref()
+        .and_then(|c| c.get("input.ime_mode").ok())
+        .is_some_and(|v| v.to_string() == "windows");
+    (flag("share.clipboard"), flag("share.clipboard_files"), win_ime)
 }
 
-/// Extra window flags for v0.4.0 clipboard and IME interop toggles.
-pub fn interop_window_options(clipboard: bool, clipboard_files: bool, ime: bool) -> Vec<String> {
+/// Extra window flags for clipboard and mutually exclusive IME mode (`macos` default vs `windows`).
+pub fn interop_window_options(clipboard: bool, clipboard_files: bool, win_ime: bool) -> Vec<String> {
     let mut out = Vec::new();
     if !clipboard {
         out.push("--no-clipboard".into());
@@ -366,9 +366,8 @@ pub fn interop_window_options(clipboard: bool, clipboard_files: bool, ime: bool)
     if !clipboard_files {
         out.push("--no-clipboard-files".into());
     }
-    if !ime {
-        out.push("--no-ime".into());
-    }
+    out.push("--ime-mode".into());
+    out.push(if win_ime { "windows" } else { "macos" }.into());
     out
 }
 
@@ -614,6 +613,251 @@ pub fn stage_runtime_volume(
         let _ = fs::remove_file(&tc_path);
     }
     Ok((rv, tc_path, hashes.len()))
+}
+
+/// Inspect `Data`, `Preboot`, and `Update` volumes of `disk_path` read-only via `linux-apfs-rw` for an Apple-staged
+/// macOS OTA Update Ramdisk (`Data/com.apple.installer/x86_64SURamDisk.dmg`, `Preboot/*/com.apple.installer/...`,
+/// or `Update/...`). Returns `(staged_ramdisk_path, preboot_has_installer_boot_plist)`.
+fn stage_update_ramdisk_from_disk(
+    env: &Env,
+    sys: &Sys,
+    assets_path: &Path,
+    disk_path: &Path,
+) -> (Option<PathBuf>, bool) {
+    if crate::run::mount::apfs_module(env, sys).is_err() {
+        return (None, false);
+    }
+    let Ok(container) = beringia_image::apfs::read(disk_path) else {
+        return (None, false);
+    };
+    let data_vol = container.volumes.iter().find(|v| v.role_name == "data").map(|v| v.slot);
+    let preboot_vol = container
+        .volumes
+        .iter()
+        .find(|v| v.role_name == "preboot")
+        .map(|v| v.slot);
+    let update_vol = container
+        .volumes
+        .iter()
+        .find(|v| v.role_name == "update")
+        .map(|v| v.slot);
+    let dst_dir = assets_path.join("ota-ramdisk");
+    let dst = dst_dir.join("x86_64SURamDisk.dmg");
+    let bp_flag = dst_dir.join(".has-boot-plist");
+    // Remove stale host staging before forking into `in_own_mounts` so parent can observe results on disk
+    // (mutations to local Rust variables inside `in_own_mounts`'s forked child do not propagate back).
+    let _ = fs::remove_file(&dst);
+    let _ = fs::remove_file(&bp_flag);
+    let _ = crate::install::warm::in_own_mounts(sys, || {
+        let is_file = fs::metadata(disk_path).is_ok_and(|m| m.is_file());
+        let dev = if is_file {
+            sys.text("losetup", ["-f", "--show", "-r", &disk_path.display().to_string()])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "losetup failed".to_string())?
+        } else {
+            disk_path.display().to_string()
+        };
+        let mnt = std::env::temp_dir().join(format!("beringia-ota-rd-{}", std::process::id()));
+        let _ = fs::create_dir_all(&mnt);
+
+        // 1. Check Data/com.apple.installer/x86_64SURamDisk.dmg (Apple Tahoe 26.x primary OTA ramdisk location).
+        if let Some(vol) = data_vol {
+            let opt = format!("ro,vol={vol}");
+            if sys
+                .tool("mount")
+                .args(["-t", "apfs", "-o", &opt, &dev, &mnt.display().to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                for rel in [
+                    "com.apple.installer/x86_64SURamDisk.dmg",
+                    "com.apple.installer/BaseSystem.dmg",
+                ] {
+                    let p = mnt.join(rel);
+                    if p.is_file() {
+                        let _ = fs::create_dir_all(&dst_dir);
+                        if fs::copy(&p, &dst).is_ok() {
+                            break;
+                        }
+                    }
+                }
+                let _ = sys.tool("umount").arg(&mnt).status();
+            }
+        }
+
+        // 2. Check Preboot/<UUID>/com.apple.installer/com.apple.Boot.plist (and fallback ramdisk inside Preboot).
+        if let Some(vol) = preboot_vol {
+            let opt = format!("ro,vol={vol}");
+            if sys
+                .tool("mount")
+                .args(["-t", "apfs", "-o", &opt, &dev, &mnt.display().to_string()])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                if let Ok(rd) = fs::read_dir(&mnt) {
+                    for e in rd.flatten() {
+                        let inst_dir = e.path().join("com.apple.installer");
+                        let bp = inst_dir.join("com.apple.Boot.plist");
+                        if bp.is_file() {
+                            if let Ok(txt) = fs::read_to_string(&bp) {
+                                if txt.contains("-rootdmg-ramdisk") || txt.contains("-restore") {
+                                    let _ = fs::create_dir_all(&dst_dir);
+                                    let _ = fs::write(&bp_flag, b"1");
+                                }
+                            }
+                        }
+                        if !dst.is_file() {
+                            for name in ["x86_64SURamDisk.dmg", "BaseSystem.dmg"] {
+                                let p = inst_dir.join(name);
+                                if p.is_file() {
+                                    let _ = fs::create_dir_all(&dst_dir);
+                                    if fs::copy(&p, &dst).is_ok() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let _ = sys.tool("umount").arg(&mnt).status();
+            }
+        }
+
+        // 3. Fallback: search Update volume for staged ramdisk if not yet found.
+        if !dst.is_file() {
+            if let Some(vol) = update_vol {
+                let opt = format!("ro,vol={vol}");
+                if sys
+                    .tool("mount")
+                    .args(["-t", "apfs", "-o", &opt, &dev, &mnt.display().to_string()])
+                    .status()
+                    .is_ok_and(|s| s.success())
+                {
+                    let mut stack = vec![mnt.clone()];
+                    'upd: while let Some(dir) = stack.pop() {
+                        let Ok(rd) = fs::read_dir(&dir) else { continue };
+                        for e in rd.flatten() {
+                            let p = e.path();
+                            let Ok(ft) = e.file_type() else { continue };
+                            if ft.is_dir() && !ft.is_symlink() {
+                                stack.push(p);
+                            } else if ft.is_file() {
+                                let ns = e.file_name().to_string_lossy().into_owned();
+                                if ns == "x86_64SURamDisk.dmg" || ns == "BaseSystem.dmg" {
+                                    let _ = fs::create_dir_all(&dst_dir);
+                                    if fs::copy(&p, &dst).is_ok() {
+                                        break 'upd;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = sys.tool("umount").arg(&mnt).status();
+                }
+            }
+        }
+
+        if is_file {
+            let _ = sys.tool("losetup").args(["-d", &dev]).status();
+        }
+        let _ = fs::remove_dir(&mnt);
+        Ok(())
+    });
+    let staged = dst.is_file().then_some(dst);
+    let has_boot_plist = bp_flag.is_file();
+    let _ = fs::remove_file(&bp_flag);
+    (staged, has_boot_plist)
+}
+
+/// Before normal boot, inspect `System/Library/CoreServices/SystemVersion.plist` on `disk_path` (`vol=0` read-only).
+/// If `ProductBuildVersion` changed compared to `ota-state.json` (e.g. after Apple's Software Update Ramdisk installed
+/// a new macOS build), automatically run KDK-free `beringia kc ota-reconcile` against the newly installed System
+/// volume and arm the first-boot health watchdog.
+fn maybe_reconcile_post_ota_disk(env: &Env, sys: &Sys, assets_path: &Path, disk_path: &Path) {
+    let sys_vol = beringia_image::apfs::read(disk_path)
+        .ok()
+        .and_then(|c| c.volumes.iter().position(|v| v.role == 1))
+        .unwrap_or(0);
+    // After Apple's `ramrod` seals a new macOS build and runs `macos_clear_root_snapshot`, `apfs_root_to_xid` is 0
+    // until EFI boots with `/chosen/root-snapshot-name`. Point `apfs_root_to_xid` at the newly sealed
+    // `com.apple.os.update-<HASH>` snapshot so APFS mounts it directly under CSR=0x86f with `Sealed: Yes`.
+    let sealed_hash = match beringia_image::apfs_write::ensure_sealed_root_snapshot_xid(disk_path, sys_vol) {
+        Ok(Some((sxid, hash, true))) => {
+            log(&format!(
+                "armed sealed APFS root snapshot on vol {sys_vol}: apfs_root_to_xid={sxid} ({hash})"
+            ));
+            Some(hash)
+        }
+        Ok(Some((_, hash, false))) => Some(hash),
+        Ok(None) => None,
+        Err(e) => {
+            log(&format!("sealed root snapshot check skipped: {e}"));
+            None
+        }
+    };
+    let mut state = crate::run::ota::load_state(assets_path);
+    if let Some(ref h) = sealed_hash {
+        if state.active_root_hash.as_deref() != Some(h.as_str()) {
+            state.active_root_hash = Some(h.clone());
+            let _ = crate::run::ota::save_state(assets_path, &state);
+        }
+    }
+    if state.active_build.is_empty() {
+        return;
+    }
+    if crate::run::mount::apfs_module(env, sys).is_err() {
+        return;
+    }
+    let _ = crate::install::warm::in_own_mounts(sys, || {
+        let is_file = fs::metadata(disk_path).is_ok_and(|m| m.is_file());
+        let dev = if is_file {
+            sys.text("losetup", ["-f", "--show", "-r", &disk_path.display().to_string()])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "losetup failed".to_string())?
+        } else {
+            disk_path.display().to_string()
+        };
+        let mnt = std::env::temp_dir().join(format!("beringia-ota-chk-{}", std::process::id()));
+        let _ = fs::create_dir_all(&mnt);
+        let opt = format!("ro,vol={sys_vol}");
+        let ok = sys
+            .tool("mount")
+            .args(["-t", "apfs", "-o", &opt, &dev, &mnt.display().to_string()])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok {
+            if let Some(disk_build) = crate::run::ota::read_system_build(&mnt) {
+                if disk_build != state.active_build {
+                    log(&format!(
+                        "macOS OTA build change detected ({} -> {disk_build}): running post-OTA KC relink + KPI ABI check",
+                        state.active_build
+                    ));
+                    match crate::install::kc::ota_reconcile(env, &disk_build, &mnt, sealed_hash.as_deref()) {
+                        Ok(code) if code == std::process::ExitCode::SUCCESS => {
+                            log(&format!("post-OTA KC relink succeeded for build {disk_build}"));
+                        }
+                        Ok(_) => {
+                            log(&format!(
+                                "post-OTA KC relink rolled back incompatible build {disk_build}; keeping {}",
+                                state.active_build
+                            ));
+                        }
+                        Err(e) => {
+                            log(&format!("post-OTA KC relink warning: {e}"));
+                        }
+                    }
+                }
+            }
+            let _ = sys.tool("umount").arg(&mnt).status();
+        }
+        if is_file {
+            let _ = sys.tool("losetup").args(["-d", &dev]).status();
+        }
+        let _ = fs::remove_dir(&mnt);
+        Ok(())
+    });
 }
 
 /// Build the `BERINGIA_FS_DRIVES` spec combining Windows drvfs letters with the read-only `BeringiaRuntime` volume.
@@ -901,33 +1145,132 @@ fn go(
             tc.display()
         ));
     }
-    let assets_dir = var(env, "BERINGIA_ASSETS");
-    if !assets_dir.is_empty() {
-        let assets_path = PathBuf::from(assets_dir);
-        let nvram_path = assets_path.join("nvram.bin");
-        exp.env("BERINGIA_NVRAM", &nvram_path);
-        let ota_state = crate::run::ota::load_state(&assets_path);
-        if let Some(ref rh) = ota_state.active_root_hash {
-            if rh.len() == 64 {
-                exp.env("BERINGIA_ROOT_HASH", rh);
-            }
-        }
-        if let crate::run::ota::OtaAction::BootUpdateRamdisk { ramdisk, marker } =
-            crate::run::ota::detect_pending_ota(&assets_path, &nvram_path)
-        {
-            exp.env("BERINGIA_OTA_RAMDISK", "1");
-            exp.env("BERINGIA_RAMDISK", &ramdisk);
-            log(&format!(
-                "Apple OTA Update Ramdisk handoff armed (NVRAM {marker}): {}",
-                ramdisk.display()
-            ));
-        }
-    }
     // the user's own system, booted as it is and not as a snapshot: the disk the configuration names (beringia disk),
     // else, where the user sets macOS up, the file every start boots
     let disk = disk_mode(var(env, "BERINGIA_SYSTEM_UUID"), var(env, "BERINGIA_ACCOUNT_MODE"));
     if let Some(mode) = disk {
         exp.env("BERINGIA_DISK_MODE", mode);
+    }
+    let user_disk_path: Option<PathBuf> = match disk {
+        Some("file") => {
+            let p = crate::run::disk::system_path(env);
+            p.is_file().then_some(p)
+        }
+        Some("device") => {
+            let uuid = var(env, "BERINGIA_SYSTEM_UUID");
+            crate::install::user_disk::lsblk()
+                .ok()
+                .and_then(|d| crate::install::user_disk::find(uuid, &d).ok().flatten())
+                .map(PathBuf::from)
+        }
+        _ => None,
+    };
+    let mut ota_ramdisk_boot = false;
+    let assets_dir = var(env, "BERINGIA_ASSETS");
+    if !assets_dir.is_empty() {
+        let assets_path = PathBuf::from(assets_dir);
+        let nvram_path = assets_path.join("nvram.bin");
+        exp.env("BERINGIA_NVRAM", &nvram_path);
+        let nvram_boot_trigger = fs::read(&nvram_path)
+            .ok()
+            .and_then(|bank| crate::run::ota::nvram_requests_ota_ramdisk(&bank));
+        let (disk_staged, has_installer_plist) = if let Some(ref dp) = user_disk_path {
+            stage_update_ramdisk_from_disk(env, sys, &assets_path, dp)
+        } else {
+            (None, false)
+        };
+        // Only enter the Apple Update Ramdisk when macOS actively requested an installer boot via NVRAM
+        // (`boot-image`, `efi-boot-next`, `efi-boot-device` -> `com.apple.installer`, or `boot-args`) OR via
+        // `Preboot/<VG>/com.apple.installer/com.apple.Boot.plist`. Once `ramrod` succeeds, it deletes `boot-image`
+        // and `Preboot/.../com.apple.installer` and restores `efi-boot-device` to `System\Library\CoreServices\boot.efi`
+        // while leaving `Data/com.apple.installer/x86_64SURamDisk.dmg` for normal macOS post-update cleanup.
+        let ota_action =
+            if let Some(staged) = disk_staged.filter(|_| has_installer_plist || nvram_boot_trigger.is_some()) {
+                let marker =
+                    nvram_boot_trigger.unwrap_or_else(|| "Preboot/com.apple.installer/com.apple.Boot.plist".into());
+                log(&format!("staged Apple Update Ramdisk from disk: {}", staged.display()));
+                crate::run::ota::OtaAction::BootUpdateRamdisk {
+                    ramdisk: staged,
+                    marker,
+                }
+            } else if nvram_boot_trigger.is_some() {
+                crate::run::ota::detect_pending_ota(&assets_path, &nvram_path)
+            } else {
+                let _ = fs::remove_dir_all(assets_path.join("ota-ramdisk"));
+                crate::run::ota::OtaAction::NormalBoot
+            };
+        match ota_action {
+            crate::run::ota::OtaAction::BootUpdateRamdisk { ramdisk, marker } => {
+                ota_ramdisk_boot = true;
+                // Update Ramdisk runs headless `ramrod` (no Metal/WindowServer); clear the desktop
+                // `display-acceptance` gate so preflight does not require `beringia_metal=2`.
+                exp.env_remove("BERINGIA_GATE");
+                // Strip `rd=disk0` and GPU-present flags so boot.c's /chosen/beringia-ramdisk + BeringiaRamDisk
+                // IOMedia mounts via its APFS volume UUID (boot-uuid) and Apple's `-restore -rootdmg-ramdisk`
+                // runs `ramrod` cleanly with verbose serial logging and full Sandbox IOMedia support.
+                let mut ramdisk_args: Vec<String> = args
+                    .split_whitespace()
+                    .filter(|t| {
+                        !t.starts_with("rd=")
+                            && !t.starts_with("beringia_metal=")
+                            && !t.starts_with("beringia_present=")
+                    })
+                    .map(str::to_string)
+                    .collect();
+                ramdisk_args.extend(
+                    [
+                        "-v",
+                        "-restore",
+                        "-rootdmg-ramdisk",
+                        "serial=3",
+                        "beringia_metal=0",
+                        "beringia_present=0",
+                    ]
+                    .map(str::to_string),
+                );
+                if let Ok(c) = beringia_image::apfs::read(&ramdisk) {
+                    if let Some(v) = c.volumes.first() {
+                        let rd_uuid = v.uuid.to_ascii_uppercase();
+                        ramdisk_args.push(format!("beringia_rd_uuid={rd_uuid}"));
+                        log(&format!("Update Ramdisk APFS volume UUID (root-matching): {rd_uuid}"));
+                    }
+                }
+                if let Some(ref dp) = user_disk_path {
+                    if let Ok(c) = beringia_image::apfs::read(dp) {
+                        // Apple's Preboot/.../com.apple.installer/com.apple.Boot.plist sets `Root UUID` to the
+                        // Data volume UUID (role 0x40, falling back to System role 1). `boot.efi` copies that
+                        // volume UUID into `/chosen/boot-uuid` so `patchd` resolves the target APFS container.
+                        if let Some(vol) = c
+                            .volumes
+                            .iter()
+                            .find(|v| v.role == 0x40)
+                            .or_else(|| c.volumes.iter().find(|v| v.role == 1))
+                        {
+                            let target_uuid = vol.uuid.to_ascii_uppercase();
+                            exp.env("BERINGIA_BOOT_UUID", &target_uuid);
+                            log(&format!("Update target APFS Root UUID (boot-uuid): {target_uuid}"));
+                        }
+                    }
+                }
+                exp.env("BERINGIA_BOOT_ARGS", ramdisk_args.join(" "));
+                exp.env("BERINGIA_OTA_RAMDISK", "1");
+                exp.env("BERINGIA_RAMDISK", &ramdisk);
+                log(&format!(
+                    "Apple OTA Update Ramdisk handoff armed ({marker}): {}",
+                    ramdisk.display()
+                ));
+            }
+            crate::run::ota::OtaAction::NormalBoot => {
+                if let Some(ref dp) = user_disk_path {
+                    maybe_reconcile_post_ota_disk(env, sys, &assets_path, dp);
+                }
+                // Note: Do NOT pass BERINGIA_ROOT_HASH / `/chosen/root-snapshot-name = com.apple.os.update-...`
+                // on hosted x86_64 without an Apple T2 IM4M manifest: `apfs.kext`'s `_is_root_hash_authentication_required`
+                // forces Image4 verification for `com.apple.os.update-*` (type 1) even under CSR=0x86f, whereas
+                // letting APFS mount its blessed `com.apple.bless.*` sealed root snapshot (type 2) satisfies
+                // CSR_ALLOW_UNAUTHENTICATED_ROOT (0x800) with `Sealed: Yes` and full native Software Update!
+            }
+        }
     }
     let system_disk = disk == Some("device");
     exp.args(["experiment", "--note", "desktop", "--keep-running", "--shots", ""]);
@@ -1012,20 +1355,22 @@ fn go(
     } else {
         None
     };
-    exp.args([
-        "--image-patch",
-        &image_patch_unified_ext(
-            bundle,
-            sound,
-            has_unified.then_some(unified_agent.as_str()),
-            chand,
-            agent,
-            share_conf.as_deref(),
-            use_bfs.then_some((fsmount_bin.as_str(), fs_drives.as_slice())),
-            guest_trim,
-            host_tz.as_deref(),
-        ),
-    ]);
+    if !ota_ramdisk_boot {
+        exp.args([
+            "--image-patch",
+            &image_patch_unified_ext(
+                bundle,
+                sound,
+                has_unified.then_some(unified_agent.as_str()),
+                chand,
+                agent,
+                share_conf.as_deref(),
+                use_bfs.then_some((fsmount_bin.as_str(), fs_drives.as_slice())),
+                guest_trim,
+                host_tz.as_deref(),
+            ),
+        ]);
+    }
     log(&format!(
         "booting the desktop (golden {}); logs in {}",
         var(env, "BERINGIA_GOLDEN"),
@@ -1057,41 +1402,51 @@ fn go(
         Side::start(env, &log_dir, "desktop", &options)?
     });
     prep_mark("display side started");
-    // the watcher of the boot's phases: as the tree's owner, whose the console channel's device is (beringia boot)
-    let timeout = match var(env, "DESKTOP_BOOT_TIMEOUT") {
-        "" => "600",
-        t => t,
-    };
-    let mut p = [0i32; 2];
-    // SAFETY: a pipe into an array of two, each end owned from here
-    let (r, w) = unsafe {
-        if libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
-            return Err("pipe failed".into());
-        }
-        (OwnedFd::from_raw_fd(p[0]), OwnedFd::from_raw_fd(p[1]))
-    };
-    let w2 = w.try_clone().map_err(|e| e.to_string())?;
-    let phases = Command::new("runuser")
-        .args(["-u", owner, "--"])
-        .arg(exe())
-        .args(["-i", &run.bi.to_string()])
-        .args(phases_args(
-            timeout,
-            var(env, "BERINGIA_ACCOUNT_MODE"),
-            makes_disk(disk, crate::run::disk::system_path(env).is_file()),
-        ))
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(w))
-        .stderr(Stdio::from(w2))
-        .spawn()
-        .map_err(|e| format!("the phases' watcher did not start: {e}"))?;
-    run.phases = Some(phases);
     let phases_log = log_dir.join("phases.log");
-    let tee = {
-        let phases_log = phases_log.clone();
+    let mut tee = if ota_ramdisk_boot {
+        // Apple's Update Ramdisk runs `ramrod` (no LoginWindow/Desktop) and exits via halt_reason=1 reboot;
+        // do not arm the desktop login phases timeout or trip the pre-desktop reboot loop breaker.
+        run.reached_desktop = true;
+        None
+    } else {
+        // the watcher of the boot's phases: as the tree's owner, whose the console channel's device is (beringia boot)
+        let pending_ota_boot = {
+            let ad = var(env, "BERINGIA_ASSETS");
+            !ad.is_empty() && crate::run::ota::load_state(Path::new(ad)).pending_first_boot
+        };
+        let timeout = match var(env, "DESKTOP_BOOT_TIMEOUT") {
+            "" if pending_ota_boot => "120",
+            "" => "600",
+            t => t,
+        };
+        let mut p = [0i32; 2];
+        // SAFETY: a pipe into an array of two, each end owned from here
+        let (r, w) = unsafe {
+            if libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
+                return Err("pipe failed".into());
+            }
+            (OwnedFd::from_raw_fd(p[0]), OwnedFd::from_raw_fd(p[1]))
+        };
+        let w2 = w.try_clone().map_err(|e| e.to_string())?;
+        let phases = Command::new("runuser")
+            .args(["-u", owner, "--"])
+            .arg(exe())
+            .args(["-i", &run.bi.to_string()])
+            .args(phases_args(
+                timeout,
+                var(env, "BERINGIA_ACCOUNT_MODE"),
+                makes_disk(disk, crate::run::disk::system_path(env).is_file()),
+            ))
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(w))
+            .stderr(Stdio::from(w2))
+            .spawn()
+            .map_err(|e| format!("the phases' watcher did not start: {e}"))?;
+        run.phases = Some(phases);
+        let phases_log_c = phases_log.clone();
         let gpud_log = log_dir.join("gpud-desktop.log");
-        std::thread::spawn(move || {
-            let mut f = std::fs::File::create(&phases_log).ok();
+        Some(std::thread::spawn(move || {
+            let mut f = std::fs::File::create(&phases_log_c).ok();
             for line in BufReader::new(std::fs::File::from(r)).lines().map_while(Result::ok) {
                 let line = phase_line_out(&line, &gpud_log);
                 if let Some(f) = f.as_mut() {
@@ -1101,7 +1456,7 @@ fn go(
                     println!("{line}");
                 }
             }
-        })
+        }))
     };
     let exp_log = log_dir.join("experiment.log");
     let out = to_file(&exp_log);
@@ -1144,7 +1499,6 @@ fn go(
     let prefix = var(env, "BERINGIA_LOG_PREFIX").to_string();
     let seconds: Option<u64> = var(env, "DESKTOP_SECONDS").parse().ok();
     let mut up: Option<Instant> = None;
-    let mut tee = Some(tee);
     loop {
         if signals::caught() {
             return Err(String::new());
@@ -1152,6 +1506,24 @@ fn go(
         let dmesg_panicked = machine::panicked(&prefix, &sys.text("dmesg", [] as [&str; 0]).unwrap_or_default());
         if dmesg_panicked {
             log("XNU panicked");
+            let assets_dir = var(env, "BERINGIA_ASSETS");
+            if !assets_dir.is_empty() {
+                let assets_path = PathBuf::from(assets_dir);
+                let kc_path = PathBuf::from(var(env, "BERINGIA_BUILD")).join("kc/prelinkedkernel");
+                if crate::run::ota::load_state(&assets_path).pending_first_boot {
+                    if let Ok(rolled) = crate::run::ota::rollback_failed_first_boot(
+                        &assets_path,
+                        &kc_path,
+                        "kernel panic on first boot",
+                    ) {
+                        log(&format!(
+                            "OTA first-boot watchdog triggered rollback to {} — rebooting into previous known-good snapshot",
+                            rolled.active_build
+                        ));
+                        return Ok(Outcome::Reboot);
+                    }
+                }
+            }
             break;
         }
         // Check in-guest shutdown / restart BEFORE phases or window_open: an in-guest Restart (`halt_reason=1`, Apple
@@ -1166,6 +1538,17 @@ fn go(
             break;
         }
         if up.is_none() {
+            // Confirm post-OTA first-boot health as soon as WindowServer is up (LoginWindow reached), so waiting on
+            // the user to type their password never trips the post-OTA kernel/kext boot watchdog.
+            let assets_dir = var(env, "BERINGIA_ASSETS");
+            if !assets_dir.is_empty()
+                && crate::run::ota::load_state(Path::new(assets_dir)).pending_first_boot
+                && std::fs::read_to_string(&phases_log)
+                    .is_ok_and(|t| t.contains("windowserver: done") || t.contains("loginwindow: done"))
+            {
+                let _ = crate::run::ota::confirm_first_boot_healthy(Path::new(assets_dir));
+                log("OTA first-boot health confirmed (WindowServer reached)");
+            }
             let ended = run.phases.as_mut().and_then(|p| p.try_wait().ok().flatten());
             if let Some(st) = ended {
                 run.phases = None;
@@ -1188,6 +1571,24 @@ fn go(
                         .and_then(|l| l.split_once(' '))
                         .map_or("", |(_, rest)| rest)
                         .to_string();
+                    let assets_dir = var(env, "BERINGIA_ASSETS");
+                    if !assets_dir.is_empty() {
+                        let assets_path = PathBuf::from(assets_dir);
+                        let kc_path = PathBuf::from(var(env, "BERINGIA_BUILD")).join("kc/prelinkedkernel");
+                        if crate::run::ota::load_state(&assets_path).pending_first_boot {
+                            if let Ok(rolled) = crate::run::ota::rollback_failed_first_boot(
+                                &assets_path,
+                                &kc_path,
+                                &format!("boot phase failed: {last}"),
+                            ) {
+                                log(&format!(
+                                    "OTA first-boot watchdog triggered rollback to {} — rebooting into previous known-good snapshot",
+                                    rolled.active_build
+                                ));
+                                return Ok(Outcome::Reboot);
+                            }
+                        }
+                    }
                     return Err(format!(
                         "macOS did not reach the desktop: {last} ({})",
                         phases_log.display()
@@ -1195,6 +1596,10 @@ fn go(
                 }
                 up = Some(Instant::now());
                 run.reached_desktop = true;
+                let assets_dir = var(env, "BERINGIA_ASSETS");
+                if !assets_dir.is_empty() {
+                    let _ = crate::run::ota::confirm_first_boot_healthy(Path::new(assets_dir));
+                }
                 let _ = std::fs::copy(&phases_log, run_dir.join("phases.log"));
                 let shot = crate::run::fb::series_shot(sys, num(env, "bi", 0), &run_dir, "fb-desktop.png").is_ok();
                 if !shot {
@@ -1781,10 +2186,10 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
             Some("Asia/Shanghai"),
         );
         assert!(patch.contains(r#"image patch guest-agent --trim --tz Asia/Shanghai "/a/beringia-agent""#));
-        assert!(interop_window_options(true, true, true).is_empty());
+        assert_eq!(interop_window_options(true, true, true), ["--ime-mode", "windows"]);
         assert_eq!(
             interop_window_options(false, false, false),
-            ["--no-clipboard", "--no-clipboard-files", "--no-ime"]
+            ["--no-clipboard", "--no-clipboard-files", "--ime-mode", "macos"]
         );
     }
 

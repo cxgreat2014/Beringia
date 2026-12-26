@@ -510,8 +510,12 @@ fn input_rows(ui: &mut Ui, p: &Palette, s: &Strings, c: &mut Config) {
                 c.scroll_speed = keys[(v * 2.0).round() as usize].into();
             }
         });
-        l.row(s.ime_passthrough, Some(s.ime_passthrough_hint), |r: &mut Row| {
-            r.switch(s.ime_passthrough, &mut c.ime_passthrough);
+        l.row(s.ime_mode, Some(s.ime_mode_hint), |r: &mut Row| {
+            let opts = vec![s.ime_mode_macos.to_string(), s.ime_mode_windows.to_string()];
+            let cur = if c.ime_mode == "windows" { 1 } else { 0 };
+            if let Some(i) = r.popup(s.ime_mode, &opts, cur) {
+                c.ime_mode = if i == 1 { "windows" } else { "macos" }.into();
+            }
         });
         l.row(s.autostart, None, |r: &mut Row| {
             r.switch(s.autostart, &mut c.autostart);

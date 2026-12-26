@@ -39,6 +39,19 @@
 			<key>IOResourceMatch</key>
 			<string>IOBSD</string>
 		</dict>
+		<key>BeringiaTmpfs</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>com.apple.filesystems.tmpfs</string>
+			<key>IOClass</key>
+			<string>IOService</string>
+			<key>IOMatchCategory</key>
+			<string>BeringiaTmpfs</string>
+			<key>IOProviderClass</key>
+			<string>IOResources</string>
+			<key>IOResourceMatch</key>
+			<string>IOBSD</string>
+		</dict>
 	</dict>
 	<key>OSBundleRequired</key>
 	<string>Local-Root</string>

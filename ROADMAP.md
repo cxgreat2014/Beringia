@@ -96,6 +96,52 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
   2. **34/34 workspace unit-test coverage gate & `v1.0.0` GA E2E suite:** every crate in the workspace ships passing
      unit tests (including `guest-probes`, `m2v-bridge`, and `testdata`), plus `crates/app/tests/v100_ga.rs` covering
      all 3 modes at 144 Hz, warm suspend/resume, USB passthrough, and bilingual Control Panel rendering.
+- **`v1.1.0`–`v1.1.2` Zero-touch OTA / Static TrustCache, Real-Hardware E2E Gate & Stability (shipped):**
+  1. **Zero-KDK clean-room XNU build, Static TrustCache & persistent NVRAM (`v1.1.0`–`v1.1.1`):** clean-room ABI
+     stand-ins ([ADR 0014](docs/adr/0014-distribution.md)), automatic in-guest reboot/shutdown lifecycle, DWM rounded
+     acrylic Control Panel, and full Apps icon + search UI.
+  2. **Real-hardware Tier A/B E2E gate & critical fixes (`v1.1.2`):** unified `cargo xtask deploy-local` SHA-256
+     manifest, pure-Rust `cargo xtask e2e --tier core|full [--headless]` (`E2E-01`..`E2E-07`), enforced
+     `target/e2e-receipt.json` release gate, 10 s post-fullscreen mouse freeze fix (`CGVirtualDisplayDescriptor` serial
+     GCD queue + AppKit event pumping in `displays-agent`), and fast clean shutdown (skipping 120 s / 1 GiB
+     `unifiedlog` harvest on normal exit).
+- **`v1.2.0` — Single-Owner Mutually Exclusive IME + Default `Sealed: Yes` SSV & Native Built-In Apple Software Update (shipped):**
+  1. **Single-Owner Mutually Exclusive IME (Option A):** replaced the dual-active `input.ime_passthrough` toggle with a
+     strictly mutually exclusive `input.ime_mode` setting (`macos` default | `windows`, live hot-switchable in
+     Settings → Input with zero double-IME collisions):
+     - **`macos` (default, macOS native IME):** all Beringia desktop/borderless/coherence windows force
+       `ImmAssociateContextEx(hwnd, NULL, 0)` on creation and focus (`WM_SETFOCUS`) so Windows IME never activates
+       inside macOS windows (automatically restoring host Windows IME when returning to Windows apps).
+     - **`windows` (optional, Windows IME only):** `beringia-agent` locks macOS to an ASCII-capable input source
+       (`ABC` / `U.S.`) on connect, focus, and periodic 250 ms enforcement, so only Windows IME composes and macOS never
+       pops a second candidate box.
+  2. **Real Apple Built-In Software Update (Native OTA `26.5.1 / 25F80 -> 26.7.5 / 25G450` + Default `Sealed: Yes` SSV End-to-End):**
+     - **Apple Intel VMM DeviceTree identity (`VMM-x86_64`):** advertise `model = "x86_64"`, `board-id = "VMM-x86_64"`,
+       and `/rom@0` in `native/linux/loader/boot.c` (keeping `compatible = "Beringia1,1"` for `BeringiaPlatform`) with
+       default `csrActiveConfig = 0x86f` (non-internal, `CSR_ALLOW_UNAUTHENTICATED_ROOT` enabled) + kernel-only
+       `kern_csr.c` exemption (`0084`) so `softwareupdate -l` and System Settings → Software Update natively query
+       public `gdmf.apple.com` and discover official macOS Tahoe 26.x releases (`26.7.5 / 25G450`).
+     - **True Apple Sealed System Volume (`Sealed: Yes`) & bit-exact SSV root hashes by default:** eliminated all
+       post-extract `/System` mutations (`BTAudioHALPlugin.driver`), raised default sparse container size to `128G`,
+       normalized Linux `mkapfs` hidden `private-dir` (`inode 3`) mode (`0o40755 -> 0o40644`, matching Apple
+       `newfs_apfs` so `apfs_sealvolume` produces bit-exact Apple SSV root hashes), and wired Apple's `apfs_sealvolume`
+       (extracted at runtime from Apple's `x86_64SURamDisk.dmg`, zero Apple bytes shipped per ADR 0014) + `Recovery`
+       volume + `bless --create-snapshot` into `beringia setup`.
+     - **Legacy disk migration (`beringia image reseal`):** migrates existing `Sealed: No` macOS disks in-place into
+       `Sealed: Yes` + `Recovery` + `128G` sparse while preserving 100% of the `Data` volume user data, including
+       automatic Pallas ZIP64 HTTP-Range fetch of `x86_64SURamDisk.dmg` (~260 MiB) when the legacy install no longer
+       keeps the full 18 GB update archive locally.
+     - **16 KiB × 2-bank Persistent NV3 NVRAM, `BeringiaRamDisk` (`IOMedia`), Split `root-matching`/`boot-uuid` & Post-OTA Reconciliation:**
+       upgraded persistent NV3 NVRAM to 16 KiB × 2 banks (`0083`); `beringia desktop` detects active Apple OTA boot
+       markers (`nvram_requests_ota_ramdisk` / `Preboot/.../com.apple.installer/com.apple.Boot.plist`), stages
+       `Data/com.apple.installer/x86_64SURamDisk.dmg`, and boots it through `BeringiaRamDisk` (`IOBlockStorageDevice` →
+       real `IOMedia`) + `tmpfs.kext` with split `/chosen/root-matching` (ramdisk UUID) vs `/chosen/boot-uuid` (target
+       Data volume UUID) so Apple's `ramrod`, `patchd`, `mtree`, and `apfs_sealvolume` complete cleanly
+       (`CHECKPOINT FINAL-MONITOR:(SUCCESS)`). On reboot, `beringia desktop` automatically arms `apfs_root_to_xid` on
+       the newly sealed `com.apple.os.update-<HASH>` snapshot (`ensure_sealed_root_snapshot_xid`), runs
+       `beringia kc ota-reconcile` (static KPI ABI verification + automatic Apple-signed build-matched KDK extensions
+       relink with XNU patch `0085-mac-vnode-notify-end-rename-swap.patch` for macOS 26.7+ `Sandbox.kext`), and confirms
+       first-boot health on WindowServer with instant previous-KC rollback on panic or pre-desktop failure.
 - **Next-gen roadmap (`v2.0.0`):**
   - **`v2.0.0` (Next-gen platform epoch):** ARM64 world-switch (`fki_arm64` / `kclink`) + Windows on ARM64 + macOS 27
     (Golden Gate) on a dedicated next-gen track.

@@ -44,6 +44,12 @@ pub struct OtaState {
     pub status: String,
     #[serde(default)]
     pub rollback_notice: Option<String>,
+    /// Armed to `true` after a post-OTA KC relink until the new build reaches WindowServer cleanly within 90s.
+    #[serde(default)]
+    pub pending_first_boot: bool,
+    /// Path to the backed-up previous known-good `prelinkedkernel` for instant rollback.
+    #[serde(default)]
+    pub previous_kc: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -66,6 +72,8 @@ impl Default for OtaState {
             previous_root_hash: None,
             status: "ok".to_string(),
             rollback_notice: None,
+            pending_first_boot: false,
+            previous_kc: None,
         }
     }
 }
@@ -120,19 +128,58 @@ pub fn parse_nv3_bank(bank: &[u8]) -> Vec<NvramVar> {
     vars
 }
 
-/// Whether the NVRAM bank contains an active Apple Software Update / OTA boot marker.
-pub fn nvram_has_pending_ota(bank: &[u8]) -> Option<String> {
+/// Whether the NVRAM bank contains an active EFI boot-into-Update-Ramdisk request (strictly excluding post-OTA
+/// telemetry variables like `ota-uuid`, `ota-outcome`, `ota-result`, or `msu-*` which persist after `ramrod` finishes
+/// and resets `efi-boot-device` back to `\System\Library\CoreServices\boot.efi`).
+pub fn nvram_requests_ota_ramdisk(bank: &[u8]) -> Option<String> {
     for v in parse_nv3_bank(bank) {
-        if (v.name == "efi-boot-next"
-            || v.name == "boot-image"
-            || v.name.starts_with("msu-")
-            || v.name.starts_with("ota-"))
-            && !v.data.is_empty()
-        {
+        if (v.name == "efi-boot-next" || v.name == "boot-image") && !v.data.is_empty() {
+            return Some(v.name);
+        }
+        if v.name == "efi-boot-device" {
+            let s = String::from_utf8_lossy(&v.data);
+            if s.contains("com.apple.installer") {
+                return Some("efi-boot-device(com.apple.installer)".to_string());
+            }
+        }
+        if v.name == "boot-args" {
+            let s = String::from_utf8_lossy(&v.data);
+            if s.contains("-rootdmg-ramdisk") || s.contains("auth-root-dmg=") {
+                return Some("boot-args(-rootdmg-ramdisk)".to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Whether the NVRAM bank contains an active Apple Software Update / OTA boot marker or OTA telemetry variable.
+pub fn nvram_has_pending_ota(bank: &[u8]) -> Option<String> {
+    if let Some(boot) = nvram_requests_ota_ramdisk(bank) {
+        return Some(boot);
+    }
+    for v in parse_nv3_bank(bank) {
+        if (v.name == "ota-uuid" || v.name.starts_with("msu-") || v.name.starts_with("ota-")) && !v.data.is_empty() {
             return Some(v.name);
         }
     }
     None
+}
+
+/// Parse `ProductBuildVersion` from a macOS `SystemVersion.plist` XML file (e.g. `"25F80"` or `"25G450"`).
+pub fn parse_system_version_build(xml: &str) -> Option<String> {
+    let key = "<key>ProductBuildVersion</key>";
+    let rest = xml.split_once(key)?.1;
+    let start = rest.find("<string>")? + "<string>".len();
+    let end = rest[start..].find("</string>")?;
+    let val = rest[start..start + end].trim();
+    (!val.is_empty()).then(|| val.to_string())
+}
+
+/// Read `ProductBuildVersion` from `<system_root>/System/Library/CoreServices/SystemVersion.plist`.
+pub fn read_system_build(system_root: &Path) -> Option<String> {
+    let plist = system_root.join("System/Library/CoreServices/SystemVersion.plist");
+    let raw = fs::read_to_string(plist).ok()?;
+    parse_system_version_build(&raw)
 }
 
 /// Boot-time OTA action decided before starting XNU.
@@ -142,8 +189,8 @@ pub enum OtaAction {
     BootUpdateRamdisk { ramdisk: PathBuf, marker: String },
 }
 
-/// Inspect `<assets>/nvram.bin` and `<assets>/ota-ramdisk/` before boot to determine whether macOS requested a
-/// one-shot Apple Update Ramdisk boot.
+/// Inspect `<assets>/nvram.bin` and staged Update Ramdisk paths before boot to determine whether macOS requested a
+/// one-shot Apple Update Ramdisk boot (`x86_64SURamDisk.dmg` / `BaseSystem.dmg`).
 pub fn detect_pending_ota(assets_dir: &Path, nvram_path: &Path) -> OtaAction {
     let Ok(bank) = fs::read(nvram_path) else {
         return OtaAction::NormalBoot;
@@ -152,9 +199,11 @@ pub fn detect_pending_ota(assets_dir: &Path, nvram_path: &Path) -> OtaAction {
         return OtaAction::NormalBoot;
     };
     for rel in [
+        "ota-ramdisk/x86_64SURamDisk.dmg",
         "ota-ramdisk/BaseSystem.dmg",
         "ota-ramdisk/UpdateRamdisk.dmg",
         "preboot/BaseSystem.dmg",
+        "ota/AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg",
     ] {
         let cand = assets_dir.join(rel);
         if cand.is_file() {
@@ -215,6 +264,7 @@ pub fn reconcile_post_ota(
                 state.active_root_hash = Some(h.to_string());
             }
             state.status = "relinked".to_string();
+            state.pending_first_boot = true;
             state.rollback_notice = None;
             save_state(assets_dir, &state)?;
             Ok(state)
@@ -222,6 +272,7 @@ pub fn reconcile_post_ota(
         Err(err) => {
             let prev = state.active_build.clone();
             state.status = "rolled_back".to_string();
+            state.pending_first_boot = false;
             state.rollback_notice = Some(format!(
                 "macOS {new_build} is incompatible with the current Beringia XNU KPI ({err}); automatically rolled back to {prev}. Update Beringia before upgrading."
             ));
@@ -229,6 +280,64 @@ pub fn reconcile_post_ota(
             Ok(state)
         }
     }
+}
+
+/// Back up the current known-good `prelinkedkernel` before relinking a post-OTA KC so first-boot watchdog rollback
+/// can restore it instantaneously.
+pub fn backup_known_good_kc(assets_dir: &Path, kc_path: &Path) -> Result<Option<PathBuf>, String> {
+    if !kc_path.is_file() {
+        return Ok(None);
+    }
+    let backup = kc_path.with_extension("prev");
+    fs::copy(kc_path, &backup).map_err(|e| format!("backup {} -> {}: {e}", kc_path.display(), backup.display()))?;
+    let mut state = load_state(assets_dir);
+    state.previous_kc = Some(backup.display().to_string());
+    save_state(assets_dir, &state)?;
+    Ok(Some(backup))
+}
+
+/// Confirm the post-OTA first boot reached WindowServer cleanly within the 90s watchdog window, clearing
+/// `pending_first_boot` and promoting status to `"ok"`.
+pub fn confirm_first_boot_healthy(assets_dir: &Path) -> Result<OtaState, String> {
+    let mut state = load_state(assets_dir);
+    if state.pending_first_boot || state.status == "relinked" {
+        state.pending_first_boot = false;
+        state.status = "ok".to_string();
+        state.rollback_notice = None;
+        save_state(assets_dir, &state)?;
+    }
+    Ok(state)
+}
+
+/// Second-layer runtime rollback: when a newly relinked post-OTA build panics or fails to reach WindowServer within
+/// 90s on its first boot, restore the previous known-good KC and Sealed Snapshot metadata in `ota-state.json`.
+pub fn rollback_failed_first_boot(assets_dir: &Path, kc_path: &Path, reason: &str) -> Result<OtaState, String> {
+    let mut state = load_state(assets_dir);
+    if !state.pending_first_boot {
+        return Ok(state);
+    }
+    let failed_build = state.active_build.clone();
+    if let Some(prev_kc) = state.previous_kc.as_deref() {
+        let src = Path::new(prev_kc);
+        if src.is_file() {
+            fs::copy(src, kc_path)
+                .map_err(|e| format!("restore KC {} -> {}: {e}", src.display(), kc_path.display()))?;
+        }
+    }
+    if let Some(prev) = state.previous_build.clone() {
+        state.active_build = prev;
+    }
+    if let Some(prev_rh) = state.previous_root_hash.clone() {
+        state.active_root_hash = Some(prev_rh);
+    }
+    state.pending_first_boot = false;
+    state.status = "rolled_back".to_string();
+    state.rollback_notice = Some(format!(
+        "macOS {failed_build} failed first-boot health check ({reason}); automatically rolled back to {}.",
+        state.active_build
+    ));
+    save_state(assets_dir, &state)?;
+    Ok(state)
 }
 
 #[cfg(test)]
@@ -317,5 +426,111 @@ mod tests {
         assert!(notice.contains("26A100") && notice.contains("25G12"), "{notice}");
 
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parses_system_version_build_and_boot_args_ramdisk_marker() {
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>ProductBuildVersion</key>
+  <string>25G450</string>
+  <key>ProductVersion</key>
+  <string>26.7.5</string>
+</dict></plist>"#;
+        assert_eq!(parse_system_version_build(plist).as_deref(), Some("25G450"));
+
+        let d = std::env::temp_dir().join(format!("beringia-ota-surd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let surd = d.join("ota/AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg");
+        fs::create_dir_all(surd.parent().unwrap()).unwrap();
+        fs::write(&surd, b"surd").unwrap();
+        let nvram = d.join("nvram.bin");
+        let bank = make_nv3_bank(&[(
+            "boot-args",
+            b"-no_panic_dialog -restore -rootdmg-ramdisk auth-root-dmg=file:///x86_64SURamDisk.dmg",
+        )]);
+        fs::write(&nvram, &bank).unwrap();
+        assert_eq!(
+            detect_pending_ota(&d, &nvram),
+            OtaAction::BootUpdateRamdisk {
+                ramdisk: surd,
+                marker: "boot-args(-rootdmg-ramdisk)".into(),
+            }
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn first_boot_watchdog_confirms_or_rolls_back_kc_and_snapshot() {
+        let d = std::env::temp_dir().join(format!("beringia-ota-wd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let kc = d.join("prelinkedkernel");
+        fs::write(&kc, b"old-kc-25F80").unwrap();
+
+        reconcile_post_ota(&d, "25F80", Some(&"11".repeat(32)), Ok(())).unwrap();
+        backup_known_good_kc(&d, &kc).unwrap();
+        fs::write(&kc, b"new-kc-25G450").unwrap();
+        let relinked = reconcile_post_ota(&d, "25G450", Some(&"22".repeat(32)), Ok(())).unwrap();
+        assert!(relinked.pending_first_boot);
+        assert_eq!(relinked.status, "relinked");
+
+        // Failure on first boot restores old KC and old build/root_hash automatically.
+        let rolled = rollback_failed_first_boot(&d, &kc, "kernel panic").unwrap();
+        assert!(!rolled.pending_first_boot);
+        assert_eq!(rolled.active_build, "25F80");
+        assert_eq!(rolled.active_root_hash.as_deref(), Some("11".repeat(32).as_str()));
+        assert_eq!(rolled.status, "rolled_back");
+        assert_eq!(fs::read(&kc).unwrap(), b"old-kc-25F80");
+
+        // Healthy first boot clears pending_first_boot and promotes status to ok.
+        let _ = reconcile_post_ota(&d, "25G450", Some(&"22".repeat(32)), Ok(())).unwrap();
+        let ok = confirm_first_boot_healthy(&d).unwrap();
+        assert!(!ok.pending_first_boot);
+        assert_eq!(ok.status, "ok");
+        assert_eq!(ok.active_build, "25G450");
+
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn detects_efi_boot_device_installer_marker_in_16k_bank() {
+        let mut bank = vec![0u8; 16384];
+        bank[0..4].copy_from_slice(&NV3_MAGIC.to_le_bytes());
+        bank[4..8].copy_from_slice(&16384u32.to_le_bytes());
+        bank[8..12].copy_from_slice(&3u32.to_le_bytes());
+        bank[14] = 1;
+        bank[20..24].copy_from_slice(&16384u32.to_le_bytes());
+        let name = b"efi-boot-device\0";
+        let val =
+            b"<array><dict><key>Path</key><string>\\F7412AA3\\com.apple.installer\\boot.efi</string></dict></array>";
+        let off = NV3_HEADER_SIZE;
+        bank[off..off + 2].copy_from_slice(&NV3_START_ID.to_le_bytes());
+        bank[off + 2] = NV3_STATE_VALID;
+        bank[off + 8..off + 12].copy_from_slice(&(name.len() as u32).to_le_bytes());
+        bank[off + 12..off + 16].copy_from_slice(&(val.len() as u32).to_le_bytes());
+        bank[off + NV3_VAR_SIZE..off + NV3_VAR_SIZE + name.len()].copy_from_slice(name);
+        bank[off + NV3_VAR_SIZE + name.len()..off + NV3_VAR_SIZE + name.len() + val.len()].copy_from_slice(val);
+        assert_eq!(
+            nvram_has_pending_ota(&bank).as_deref(),
+            Some("efi-boot-device(com.apple.installer)")
+        );
+        assert_eq!(
+            nvram_requests_ota_ramdisk(&bank).as_deref(),
+            Some("efi-boot-device(com.apple.installer)")
+        );
+
+        // Post-ramrod NVRAM: telemetry vars remain, boot-image is deleted, efi-boot-device points back to boot.efi.
+        let post_ramrod = make_nv3_bank(&[
+            ("ota-uuid", b"C6BE07A9-48F8-5D23-BA5E-84209C2F4595"),
+            ("ota-os-version", b"25G450"),
+            ("ota-outcome", b"success"),
+            ("IASCurrentInstallPhase", b"Boot 2"),
+            (
+                "efi-boot-device",
+                b"<array><dict><key>Path</key><string>\\F7412AA3\\System\\Library\\CoreServices\\boot.efi</string></dict></array>",
+            ),
+        ]);
+        assert_eq!(nvram_requests_ota_ramdisk(&post_ramrod), None);
     }
 }

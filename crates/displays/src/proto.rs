@@ -91,6 +91,9 @@ pub enum Msg {
         y: f64,
         paths: Vec<String>,
     },
+    /// Mutually exclusive IME ownership mode (v1.2.0 Option A): `true` = Windows host owns IME (lock macOS to ASCII);
+    /// `false` = macOS owns IME (never override macOS input source).
+    ImeWindows(bool),
     Display {
         w: u32,
         h: u32,
@@ -237,6 +240,7 @@ pub fn format(m: &Msg) -> String {
             s.push('\n');
             s
         }
+        Msg::ImeWindows(win) => format!("ime {}\n", if *win { "windows" } else { "macos" }),
         Msg::Display { w, h, x, y, id } => format!("display {w} {h} {x} {y} {id}\n"),
         Msg::Clock { hz } => format!("clock {hz}\n"),
         Msg::Tick { time } => format!("tick {time}\n"),
@@ -438,6 +442,14 @@ impl Reader {
                     paths.push(unescape(item)?);
                 }
                 Msg::DropFiles { x, y, paths }
+            }
+            "ime" => {
+                fields(line, &f, 2)?;
+                match f[1] {
+                    "windows" => Msg::ImeWindows(true),
+                    "macos" => Msg::ImeWindows(false),
+                    _ => return Err(ProtoError(format!("ime macos|windows: {line:?}"))),
+                }
             }
             "display" => {
                 fields(line, &f, 6)?;
@@ -741,6 +753,8 @@ mod tests {
             },
             Msg::Resize { w: 1440, h: 900 },
             Msg::Release,
+            Msg::ImeWindows(true),
+            Msg::ImeWindows(false),
         ];
         let wire: String = msgs.iter().map(format).collect();
         assert_eq!(feed(&wire), msgs);

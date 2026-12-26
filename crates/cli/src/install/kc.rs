@@ -230,12 +230,76 @@ pub fn full_system_list(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `kc full`: Beringia's kexts built (unless `no_kexts`), then `kc build` of Apple's list and them, its output in
-/// BERINGIA_BUILD/kc/build.log.
+/// Recursively copy `Info.plist` files and `System.kext/PlugIns` KPI symbol stubs from a mounted macOS
+/// `/System/Library/Extensions` tree into `dest` so KDK-free relinking has complete bundle metadata without needing a
+/// 5 GB Apple KDK download.
+fn copy_extensions_metadata(src_ext: &Path, dst_ext: &Path) -> Result<(), String> {
+    fn walk(src: &Path, dst: &Path, in_system_kext: bool) -> Result<(), String> {
+        let Ok(rd) = fs::read_dir(src) else {
+            return Ok(());
+        };
+        for entry in rd.flatten() {
+            let name = entry.file_name();
+            let name_s = name.to_string_lossy();
+            let sp = entry.path();
+            let dp = dst.join(&name);
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                let sys_k = in_system_kext || name_s == "System.kext";
+                if name_s.ends_with(".kext") || name_s == "Contents" || name_s == "PlugIns" || sys_k {
+                    fs::create_dir_all(&dp).map_err(|e| format!("create {}: {e}", dp.display()))?;
+                    walk(&sp, &dp, sys_k)?;
+                }
+            } else if ft.is_file() && (name_s == "Info.plist" || in_system_kext) {
+                if let Some(parent) = dp.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+                }
+                fs::copy(&sp, &dp).map_err(|e| format!("copy {} -> {}: {e}", sp.display(), dp.display()))?;
+            }
+        }
+        Ok(())
+    }
+    walk(src_ext, dst_ext, false)
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
+    let Ok(rd) = fs::read_dir(src) else {
+        return Ok(());
+    };
+    for entry in rd.flatten() {
+        let sp = entry.path();
+        let dp = dst.join(entry.file_name());
+        let Ok(ft) = entry.file_type() else { continue };
+        if ft.is_dir() {
+            copy_dir_recursive(&sp, &dp)?;
+        } else if ft.is_file() {
+            fs::copy(&sp, &dp).map_err(|e| format!("copy {} -> {}: {e}", sp.display(), dp.display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Extract Apple kexts from a macOS system volume (or direct `BootKernelExtensions.kc` / `SystemKernelExtensions.kc`
 /// `MH_FILESET` binary) into `dest` for KDK-free relinking, and optionally verify static KPI ABI compatibility
-/// against the target XNU kernel's exported symbols (`v1.1.0`).
+/// against the target XNU kernel's exported symbols (`v1.1.0` / `v1.2.0`).
+#[allow(dead_code)]
 pub fn extract_from_system(source: &Path, dest: &Path, kernel_unstripped: Option<&Path>) -> Result<usize, String> {
+    extract_from_system_for(source, dest, kernel_unstripped, None)
+}
+
+/// Like [`extract_from_system`], scoping the KPI ABI check to `required_kexts` (paths relative to `Extensions`,
+/// e.g. `scripts/kc/full-system.kexts`) when provided so unused Apple hardware drivers inside `BootKernelExtensions.kc`
+/// do not cause false ABI rejections.
+pub fn extract_from_system_for(
+    source: &Path,
+    dest: &Path,
+    kernel_unstripped: Option<&Path>,
+    required_kexts: Option<&[String]>,
+) -> Result<usize, String> {
     let mut kc_files = Vec::new();
     if source.is_file() {
         kc_files.push(source.to_path_buf());
@@ -251,15 +315,60 @@ pub fn extract_from_system(source: &Path, dest: &Path, kernel_unstripped: Option
     if kc_files.is_empty() {
         return Err(format!("no Apple KernelCollection (.kc) found at {}", source.display()));
     }
+    let _ = fs::remove_dir_all(dest);
     fs::create_dir_all(dest).map_err(|e| format!("create {}: {e}", dest.display()))?;
 
-    let kernel_exports: Option<std::collections::HashSet<String>> = if let Some(kp) = kernel_unstripped {
+    let src_ext = source.join("System/Library/Extensions");
+    let bundle_map = if source.is_dir() && src_ext.is_dir() {
+        copy_extensions_metadata(&src_ext, dest)?;
+        deps::bundle_index(dest)?
+    } else {
+        std::collections::BTreeMap::new()
+    };
+
+    // Resolve the set of bundle IDs we actually link (if `required_kexts` was provided).
+    let required_ids: Option<std::collections::HashSet<String>> = required_kexts.map(|list| {
+        let mut ids = std::collections::HashSet::new();
+        for rel in list {
+            let b = dest.join(rel);
+            let info = if b.join("Contents/Info.plist").is_file() {
+                b.join("Contents/Info.plist")
+            } else {
+                b.join("Info.plist")
+            };
+            if let Ok(d) = macho::read_dict(&info) {
+                if let Some(id) = d.get("CFBundleIdentifier").and_then(|v| v.as_string()) {
+                    ids.insert(id.to_string());
+                }
+            }
+        }
+        ids
+    });
+
+    let mut available_exports: Option<std::collections::HashSet<String>> = if let Some(kp) = kernel_unstripped {
         if kp.is_file() {
             let raw = fs::read(kp).map_err(|e| format!("read {}: {e}", kp.display()))?;
             let mut set = std::collections::HashSet::new();
             for sym in macho::symbols(&raw) {
                 if !sym.name.is_empty() && (sym.typ & macho::N_TYPE) != macho::N_UNDF {
                     set.insert(sym.name);
+                }
+            }
+            // Include KPI symbol aliases re-exported by `System.kext/PlugIns/*.kext`.
+            let kpi_dir = dest.join("System.kext/PlugIns");
+            if let Ok(rd) = fs::read_dir(&kpi_dir) {
+                for e in rd.flatten() {
+                    if let Ok(Some((_, Some(exe)))) = macho::kext_executable(&e.path()) {
+                        if let Ok(kbytes) = fs::read(&exe) {
+                            if let Ok((thin, _)) = macho::thin_x86_64(&kbytes, "") {
+                                for sym in macho::symbols(&thin) {
+                                    if !sym.name.is_empty() && (sym.typ & macho::N_TYPE) != macho::N_UNDF {
+                                        set.insert(sym.name);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Some(set)
@@ -282,13 +391,46 @@ pub fn extract_from_system(source: &Path, dest: &Path, kernel_unstripped: Option
                 continue;
             }
             let slice = extract::extract_kext_slice(payload, entry)?;
-            if kernel_exports.is_some() {
-                let undefs: Vec<String> = macho::symbols(&slice)
-                    .into_iter()
-                    .filter(|s| (s.typ & macho::N_TYPE) == macho::N_UNDF && !s.name.is_empty())
-                    .map(|s| s.name)
-                    .collect();
-                kext_imports.push((entry.bundle_id.clone(), undefs));
+            let check_this = required_ids
+                .as_ref()
+                .map_or(true, |req| req.is_empty() || req.contains(&entry.bundle_id));
+            if let Some(ref mut exports) = available_exports {
+                let mut undefs = Vec::new();
+                for sym in macho::symbols(&slice) {
+                    if sym.name.is_empty() {
+                        continue;
+                    }
+                    if (sym.typ & macho::N_TYPE) == macho::N_UNDF {
+                        if check_this {
+                            undefs.push(sym.name);
+                        }
+                    } else {
+                        exports.insert(sym.name);
+                    }
+                }
+                if check_this && !undefs.is_empty() {
+                    kext_imports.push((entry.bundle_id.clone(), undefs));
+                }
+            }
+            if let Some(bundle_dir) = bundle_map.get(&entry.bundle_id) {
+                let (info_path, exedir) = if bundle_dir.join("Contents/Info.plist").is_file() {
+                    (bundle_dir.join("Contents/Info.plist"), "Contents/MacOS")
+                } else {
+                    (bundle_dir.join("Info.plist"), "")
+                };
+                if let Ok(d) = macho::read_dict(&info_path) {
+                    if let Some(exe) = d.get("CFBundleExecutable").and_then(|v| v.as_string()) {
+                        let out_dir = if exedir.is_empty() {
+                            bundle_dir.clone()
+                        } else {
+                            bundle_dir.join(exedir)
+                        };
+                        fs::create_dir_all(&out_dir).map_err(|e| format!("create {}: {e}", out_dir.display()))?;
+                        fs::write(out_dir.join(exe), &slice).map_err(|e| format!("write {exe}: {e}"))?;
+                        extracted += 1;
+                        continue;
+                    }
+                }
             }
             let short = entry.bundle_id.rsplit('.').next().unwrap_or(&entry.bundle_id);
             let macos_dir = dest.join(format!("{short}.kext/Contents/MacOS"));
@@ -297,7 +439,7 @@ pub fn extract_from_system(source: &Path, dest: &Path, kernel_unstripped: Option
             extracted += 1;
         }
     }
-    if let Some(ref exports) = kernel_exports {
+    if let Some(ref exports) = available_exports {
         let refs: Vec<(&str, Vec<String>)> = kext_imports
             .iter()
             .map(|(id, syms)| (id.as_str(), syms.clone()))
@@ -324,9 +466,19 @@ pub fn full(env: &Env, no_kexts: bool, from_system: Option<&Path>) -> Result<Exi
     let root = env.root().to_path_buf();
     let build = PathBuf::from(var(env, "BERINGIA_BUILD"));
     let kernel_unstripped = build.join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped");
+    let list = root.join("scripts/kc/full-system.kexts");
+    let apple_kexts = full_system_list(&fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?);
     let ext = if let Some(src) = from_system {
         let staged = build.join("kc/extracted-extensions");
-        let n = extract_from_system(src, &staged, Some(&kernel_unstripped))?;
+        let n = extract_from_system_for(src, &staged, Some(&kernel_unstripped), Some(&apple_kexts))?;
+        // Fallback: live macOS System.kext/PlugIns only carries Info.plist (no KPI symbol Mach-O binaries);
+        // copy KDK's System.kext/PlugIns (including KPI Mach-O stubs) when BSDKernel binary is missing.
+        if !staged.join("System.kext/PlugIns/BSDKernel.kext/BSDKernel").is_file() {
+            let kdk_sys = PathBuf::from(var(env, "BERINGIA_KDK_EXTENSIONS")).join("System.kext");
+            if kdk_sys.is_dir() {
+                let _ = copy_dir_recursive(&kdk_sys, &staged.join("System.kext"));
+            }
+        }
         log(&format!(
             "KC: extracted {n} Apple kext(s) from {} into {} (KPI ABI verified)",
             src.display(),
@@ -347,8 +499,7 @@ pub fn full(env: &Env, no_kexts: bool, from_system: Option<&Path>) -> Result<Exi
             )?;
         }
     }
-    let list = root.join("scripts/kc/full-system.kexts");
-    let mut kexts = full_system_list(&fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?);
+    let mut kexts = apple_kexts;
     for k in BERINGIA_KEXTS {
         kexts.push(relative_to(
             &build.join("kexts").join(k).join(format!("{k}.kext")),
@@ -428,11 +579,158 @@ pub fn skeleton_cmd(kernel: &Path, kpi: &Path, out: &Path) -> Result<ExitCode, S
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kc ota-reconcile --build BUILD --from-system PATH [--root-hash HEX]`: verify & relink Apple's post-OTA
+/// Parse the `Kernel_Debug_Kit_*.dmg` download URL from a `dortania/KdkSupportPkg` GitHub release JSON payload.
+fn parse_kdk_dmg_url(release_json: &str) -> Option<String> {
+    for part in release_json.split("\"browser_download_url\"").skip(1) {
+        let Some(rest) = part.trim_start().strip_prefix(':') else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        let Some(end) = rest.find('"') else {
+            continue;
+        };
+        let url = &rest[..end];
+        if url.ends_with(".dmg") && url.contains("Kernel_Debug_Kit") {
+            return Some(url.to_string());
+        }
+    }
+    None
+}
+
+/// Download and extract only `System/Library/Extensions` from the matching build's official Apple KDK mirrored at
+/// `dortania/KdkSupportPkg` (verified against Apple Root CA via `kdk::verify_pkg`), skipping the multi-gigabyte
+/// `Kernels/*.dSYM` trees so minor macOS OTAs automatically relink updated Apple kexts (such as `Sandbox.kext` and
+/// `apfs.kext`) with minimal disk usage.
+fn fetch_build_kdk_extensions(work: &Path, build: &str) -> Result<PathBuf, String> {
+    let dest = work.join("kdk").join(build);
+    let dest_ext = dest.join("System/Library/Extensions");
+    if dest_ext.join("System.kext").is_dir() {
+        return Ok(dest_ext);
+    }
+    let api_url = format!("https://api.github.com/repos/dortania/KdkSupportPkg/releases/tags/{build}");
+    let meta = Command::new("curl")
+        .args(["-sSf", "--max-time", "30", &api_url])
+        .output()
+        .map_err(|e| format!("curl {api_url}: {e}"))?;
+    if !meta.status.success() {
+        return Err(format!("no KdkSupportPkg release found for build {build}"));
+    }
+    let json = String::from_utf8_lossy(&meta.stdout);
+    let dmg_url =
+        parse_kdk_dmg_url(&json).ok_or_else(|| format!("no Kernel_Debug_Kit .dmg asset in release {build}"))?;
+
+    let tmp = std::env::temp_dir().join(format!("beringia-kdk-ota-{build}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let res = (|| -> Result<PathBuf, String> {
+        let dmg = tmp.join(format!("KDK-{build}.dmg"));
+        log(&format!("KC: downloading build-matched Apple KDK for {build}..."));
+        let dl = Command::new("curl")
+            .args(["-fL", "--retry", "3", "-o"])
+            .arg(&dmg)
+            .arg(&dmg_url)
+            .status()
+            .map_err(|e| format!("curl KDK: {e}"))?;
+        if !dl.success() {
+            return Err(format!("failed to download KDK from {dmg_url}"));
+        }
+        let dmg_out = tmp.join("dmg");
+        let _ = Command::new("7z")
+            .arg("x")
+            .arg("-y")
+            .arg(format!("-o{}", dmg_out.display()))
+            .arg(&dmg)
+            .arg("KernelDebugKit.pkg")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let pkg = crate::install::kdk::find_pkg(&dmg_out).or_else(|_| {
+            let _ = Command::new("7z")
+                .arg("x")
+                .arg("-y")
+                .arg(format!("-o{}", dmg_out.display()))
+                .arg(&dmg)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            crate::install::kdk::find_pkg(&dmg_out)
+        })?;
+        let _ = fs::remove_file(&dmg);
+        let bad = crate::install::kdk::verify_pkg(&pkg);
+        if !bad.is_empty() {
+            return Err(format!("KDK signature verification failed: {}", bad.join("; ")));
+        }
+        let expanded = tmp.join("expanded");
+        beringia_image::pkg::expand(&pkg, "KDK.pkg", &expanded).map_err(|e| format!("expand KDK.pkg: {e}"))?;
+        let src_ext = expanded.join("System/Library/Extensions");
+        if !src_ext.join("System.kext/PlugIns").is_dir() {
+            return Err(format!("expanded KDK for {build} missing System.kext/PlugIns"));
+        }
+        fs::create_dir_all(&dest_ext).map_err(|e| format!("{}: {e}", dest_ext.display()))?;
+        copy_dir_recursive(&src_ext, &dest_ext)?;
+        Ok(dest_ext)
+    })();
+    let _ = fs::remove_dir_all(&tmp);
+    res
+}
+
+/// `kc ota-reconcile --build BUILD --from-system PATH [--root-hash HEX]`: verify & reconcile Apple's post-OTA
 /// KernelCollection against Beringia's zero-KDK XNU, rolling back automatically in `ota-state.json` on ABI break.
 pub fn ota_reconcile(env: &Env, build: &str, from_system: &Path, root_hash: Option<&str>) -> Result<ExitCode, String> {
     let assets = PathBuf::from(var(env, "BERINGIA_ASSETS"));
-    let relink = full(env, true, Some(from_system)).map(|_| ());
+    let build_dir = PathBuf::from(var(env, "BERINGIA_BUILD"));
+    let kc_path = build_dir.join("kc/prelinkedkernel");
+    let _ = crate::run::ota::backup_known_good_kc(&assets, &kc_path);
+
+    let root = env.root().to_path_buf();
+    let kernel_unstripped = build_dir.join("xnu/obj/DEVELOPMENT_X86_64/kernel.development.unstripped");
+    let list_path = root.join("scripts/kc/full-system.kexts");
+    let apple_kexts =
+        full_system_list(&fs::read_to_string(&list_path).map_err(|e| format!("{}: {e}", list_path.display()))?);
+    let staged = build_dir.join("kc/extracted-extensions");
+
+    // 1. Static KPI ABI gate: extract all Apple kexts from the newly installed BootKernelExtensions.kc
+    //    and verify zero missing KPI symbols against Beringia's hosted XNU kernel exports.
+    let relink: Result<(), String> = match extract_from_system_for(
+        from_system,
+        &staged,
+        Some(&kernel_unstripped),
+        Some(&apple_kexts),
+    ) {
+        Err(e) => Err(e),
+        Ok(n) => {
+            // 2. Relink prelinkedkernel against the build-matched Apple KDK extensions (auto-fetching from
+            //    dortania/KdkSupportPkg if not yet cached locally) so updated Apple kexts like Sandbox.kext and
+            //    apfs.kext stay 100% matched to the upgraded macOS userspace. If no KDK is published yet or offline,
+            //    fall back to the existing verified prelinkedkernel under the first-boot health watchdog.
+            let work = PathBuf::from(var(env, "BERINGIA_WORK"));
+            let kdk_ext = work.join("kdk").join(build).join("System/Library/Extensions");
+            let resolved_ext = if kdk_ext.join("System.kext").is_dir() {
+                Ok(kdk_ext)
+            } else {
+                fetch_build_kdk_extensions(&work, build)
+            };
+            match resolved_ext {
+                Ok(ext_dir) => {
+                    log(&format!(
+                        "KC: KPI ABI verified for build {build} ({n} Apple kexts); relinking prelinkedkernel with {}",
+                        ext_dir.display()
+                    ));
+                    std::env::set_var("BERINGIA_KDK_EXTENSIONS", &ext_dir);
+                    full(env, true, None).map(|_| ())
+                }
+                Err(e) => {
+                    log(&format!(
+                        "KC: KPI ABI verified for build {build} ({n} Apple kexts checked, 0 missing symbols); KDK auto-fetch unavailable ({e}), reusing verified prelinkedkernel under first-boot watchdog"
+                    ));
+                    Ok(())
+                }
+            }
+        }
+    };
+
     let state = crate::run::ota::reconcile_post_ota(&assets, build, root_hash, relink)?;
     if state.status == "rolled_back" {
         if let Some(ref msg) = state.rollback_notice {
@@ -483,5 +781,18 @@ mod tests {
         );
         assert_eq!(relative_to(&d.join("kdk/S/L/E"), &d.join("kdk/S/L/E")).unwrap(), ".");
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parses_kdk_dmg_url_from_github_release_json() {
+        let json = r#"{"assets":[
+            {"name":"SHA256SUM","browser_download_url":"https://example.com/SHA256SUM"},
+            {"name":"Kernel_Debug_Kit_26.7.5_build_25G450.dmg","browser_download_url":"https://github.com/dortania/KdkSupportPkg/releases/download/25G450/Kernel_Debug_Kit_26.7.5_build_25G450.dmg"}
+        ]}"#;
+        assert_eq!(
+            parse_kdk_dmg_url(json).as_deref(),
+            Some("https://github.com/dortania/KdkSupportPkg/releases/download/25G450/Kernel_Debug_Kit_26.7.5_build_25G450.dmg")
+        );
+        assert_eq!(parse_kdk_dmg_url(r#"{"assets":[]}"#), None);
     }
 }

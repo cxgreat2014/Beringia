@@ -102,7 +102,8 @@ static u8 *dt_debug_walk(struct ldr *l, u8 *p, int depth)
 
 /* ---- NVRAM bank ---- */
 
-#define NVRAM_BANK 4096
+#define DT_ROOM    32768
+#define NVRAM_BANK 16384
 
 struct nv3_store {
 	u32 name, size, generation;
@@ -176,7 +177,7 @@ static const u8 base_system_id[16] = {
 	0x9e, 0x7c, 0x5a, 0x7d, 0x3f, 0x90, 0xc8, 0x26,
 };
 
-static u64 build_dt(struct ldr *l, u8 *base, u64 room)
+static u64 build_dt(struct ldr *l, u8 *base, u64 room, const char *cmdline)
 {
 	struct dt_builder b = { base, base, base + room };
 	u8 *nvram_bank;
@@ -189,18 +190,37 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 	/* Instance 0 keeps base_system_id unchanged; instances 1..63 get distinct platform UUIDs. */
 	sys_id[15] ^= (u8)bh_inst_id(l->inst);
 
-	dt_node(&b, l->fb_size ? 5 : 3, l->fb_size ? 4 : 3);
+	dt_node(&b, 6, l->fb_size ? 5 : 4);
 	dt_str(&b, "name", "device-tree");
 	dt_str(&b, "compatible", "Beringia1,1");
-	dt_str(&b, "model", "Beringia1,1");
-	if (l->fb_size) {
-		dt_u32(&b, "#address-cells", 2);
-		dt_u32(&b, "#size-cells", 1);
-	}
+	/* Advertise Apple's Intel VMM identity ("x86_64" + kern.hv_vmm_present=1 -> "VMM-x86_64") so macOS's
+	 * SUCoreDevice / softwareupdated natively discovers and personalizes Apple macOS Tahoe 26.x updates
+	 * using x86legacyap (no T2/BridgeOS required), while compatible="Beringia1,1" keeps BeringiaPlatform matched. */
+	dt_str(&b, "model", "x86_64");
+	dt_str(&b, "board-id", "VMM-x86_64");
+	dt_u32(&b, "#address-cells", 2);
+	dt_u32(&b, "#size-cells", 1);
 	{
 		u8 seed[64];
 		u32 chosen_props = 7;
 		bool loaded_nvram = false;
+		char rd_uuid[64];
+		const char *rd_arg;
+
+		rd_uuid[0] = '\0';
+		if (l->ota_ramdisk && cmdline) {
+			rd_arg = strstr(cmdline, "beringia_rd_uuid=");
+			if (rd_arg) {
+				size_t j = 0;
+
+				rd_arg += strlen("beringia_rd_uuid=");
+				while (j < sizeof(rd_uuid) - 1 && rd_arg[j] && rd_arg[j] != ' ') {
+					char c = rd_arg[j];
+					rd_uuid[j++] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
+				}
+				rd_uuid[j] = '\0';
+			}
+		}
 
 		bh_random(seed, sizeof(seed));
 		if (l->nvram_file) {
@@ -220,27 +240,61 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 			}
 		}
 		if (l->boot_uuid[0])
-			chosen_props += 2;
+			chosen_props += l->ota_ramdisk ? 1 : 2;
+		if (rd_uuid[0])
+			chosen_props += 1;
 		if (l->have_root_hash)
-			chosen_props += 1;
+			chosen_props += 2;
 		if (l->ota_ramdisk)
-			chosen_props += 1;
+			chosen_props += l->ramdisk_size ? 2 : 1;
 		dt_node(&b, chosen_props, 1);
 		dt_str(&b, "name", "chosen");
 		dt_prop(&b, "random-seed", seed, sizeof(seed));
 		dt_u32(&b, "nvram-bank-size", NVRAM_BANK);
-		dt_u32(&b, "nvram-bank-count", 1);
+		dt_u32(&b, "nvram-bank-count", 2);
 		dt_u32(&b, "nvram-current-bank", 0);
 		dt_u32(&b, "nvram-raw", 0);
 		dt_prop(&b, "nvram-proxy-data", nvram_bank, NVRAM_BANK);
+		if (rd_uuid[0]) {
+			char rm[256];
+
+			/*
+			 * Mount BeringiaRamDisk's APFS volume as / via /chosen/root-matching so /chosen/boot-uuid
+			 * remains free to carry the target macOS disk's Root UUID for Apple's patchd/ramrod.
+			 */
+			snprintf(rm, sizeof(rm),
+				"<dict><key>IOProviderClass</key><string>IOMedia</string>"
+				"<key>IOPropertyMatch</key><dict><key>UUID</key><string>%s</string></dict></dict>",
+				rd_uuid);
+			dt_str(&b, "root-matching", rm);
+		}
 		if (l->boot_uuid[0]) {
 			dt_str(&b, "boot-uuid", l->boot_uuid);
-			dt_str(&b, "apfs-preboot-uuid", l->boot_uuid);
+			if (!l->ota_ramdisk)
+				dt_str(&b, "apfs-preboot-uuid", l->boot_uuid);
 		}
-		if (l->have_root_hash)
+		if (l->have_root_hash) {
+			static const char hex[] = "0123456789ABCDEF";
+			char snap_name[20 + 64 + 1];
+			int i;
+
+			memcpy(snap_name, "com.apple.os.update-", 20);
+			for (i = 0; i < 32; i++) {
+				snap_name[20 + i * 2] = hex[(l->root_hash[i] >> 4) & 0xf];
+				snap_name[20 + i * 2 + 1] = hex[l->root_hash[i] & 0xf];
+			}
+			snap_name[84] = '\0';
 			dt_prop(&b, "ar-root-hash", l->root_hash, sizeof(l->root_hash));
-		if (l->ota_ramdisk)
+			dt_str(&b, "root-snapshot-name", snap_name);
+		}
+		if (l->ota_ramdisk) {
 			dt_u32(&b, "beringia-ota-ramdisk", 1);
+			if (l->ramdisk_size) {
+				u64 rdrange[2] = { l->ramdisk_pa, l->ramdisk_size };
+
+				dt_prop(&b, "beringia-ramdisk", rdrange, sizeof(rdrange));
+			}
+		}
 		{
 			/*
 			 * Store DeviceTree as 64-bit {pa, len} (16 bytes): Apple's IODeviceTreeAlloc() on x86_64
@@ -254,7 +308,7 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 			dt_node(&b, l->trust_cache_size ? 3 : 2, 0);
 			dt_str(&b, "name", "memory-map");
 			dtmap[0] = l->dt_pa;
-			dtmap[1] = 16384;
+			dtmap[1] = DT_ROOM;
 			dt_prop(&b, "DeviceTree", dtmap, sizeof(dtmap));
 			if (l->trust_cache_size) {
 				u64 tcrange[2] = { l->trust_cache_pa, l->trust_cache_size };
@@ -280,6 +334,16 @@ static u64 build_dt(struct ldr *l, u8 *base, u64 room)
 		dt_node(&b, 2, 0);
 		dt_str(&b, "name", "options");
 		dt_str(&b, "boot-args", "");
+	}
+	{
+		/* Minimal /rom@0 node so macOS distribution scripts querying IODeviceTree:/rom@0.version succeed. */
+		u32 rom_reg[3] = { 0, 0, 0 };
+
+		dt_node(&b, 4, 0);
+		dt_str(&b, "name", "rom");
+		dt_prop(&b, "reg", rom_reg, sizeof(rom_reg));
+		dt_str(&b, "version", "2020.0.0.0.0");
+		dt_str(&b, "release-date", "01/01/2026");
 	}
 	if (l->fb_size) {
 		u32 reg[3] = { (u32)(l->fb_pa >> 32), (u32)l->fb_pa, (u32)l->fb_size };
@@ -514,11 +578,11 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 	l->boot_args_pa = pa;
 	l->memmap_pa = pa + 4096;
 	l->dt_pa = pa + 8192;
-	l->pml4_pa = pa + 8192 + 16384;
+	l->pml4_pa = pa + 8192 + DT_ROOM;
 	l->physfree = l->pml4_pa + 3 * 4096;
 	ba = bh_phys(l->inst, l->boot_args_pa, 4096);
 	mm = bh_phys(l->inst, l->memmap_pa, 4096);
-	if (!ba || !mm || !bh_phys(l->inst, l->dt_pa, 16384) || l->physfree > l->low.pa + l->low.size)
+	if (!ba || !mm || !bh_phys(l->inst, l->dt_pa, DT_ROOM) || l->physfree > l->low.pa + l->low.size)
 		return -ENOSPC;
 	err = reserve_fb(l);
 	if (err)
@@ -547,7 +611,7 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 		total += l->ranges[i].size;
 		n++;
 	}
-	l->dt_len = build_dt(l, bh_phys(l->inst, l->dt_pa, 16384), 16384);
+	l->dt_len = build_dt(l, bh_phys(l->inst, l->dt_pa, DT_ROOM), DT_ROOM, cmdline);
 	if (!l->dt_len)
 		return -ENOMEM;
 
@@ -558,7 +622,7 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 		size_t room = sizeof(ba->CommandLine), used = 0;
 		int added = 0;
 
-		if (l->ramdisk_size)
+		if (l->ramdisk_size && !l->ota_ramdisk)
 			added = snprintf(ba->CommandLine, room, "pmd0=%#llx.%#llx ", l->ramdisk_pa, l->ramdisk_size);
 		if (added < 0 || (size_t)added >= room)
 			return -E2BIG;
@@ -572,7 +636,8 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 		}
 		if (added >= 0 && (size_t)added < room - used) {
 			used += added;
-			added = snprintf(ba->CommandLine + used, room - used, "%s", l->ramdisk_size ? " rd=md0" : "");
+			added = snprintf(ba->CommandLine + used, room - used, "%s",
+					 (l->ramdisk_size && !l->ota_ramdisk) ? " rd=md0" : "");
 		}
 		if (added < 0 || (size_t)added >= room - used) {
 			bh_logf(l->inst, "xnu: boot-args too long (%zu bytes available)", room);
@@ -615,10 +680,14 @@ int ldr_boot_build(struct ldr *l, const char *cmdline)
 	ba->PhysicalMemorySize = total;
 	ba->FSBFrequency = bh_tsc_hz();
 	ba->flags |= kBootArgsFlagCSRActiveConfig;
-	/* Keep default csrActiveConfig = 0x6f unless overridden via BERINGIA_CSR_CONFIG:
-	 * Apple WindowServer enforces CS_REQUIRE_LV and ignores amfi_get_out_of_my_way=1 when
-	 * csrActiveConfig == 0x0, causing dlopen(XnuCpuMetal.bundle) to fail with a black screen. */
-	ba->csrActiveConfig = l->have_csr ? l->csr_config : 0x6fu;
+	if (l->ota_ramdisk)
+		ba->flags |= kBootArgsFlagCSRBoot | kBootArgsFlagCSRConfigMode;
+	/* Default csrActiveConfig = 0x86f (0x6f | CSR_ALLOW_UNAUTHENTICATED_ROOT=0x800, without 0x10 Apple Internal)
+	 * unless overridden via BERINGIA_CSR_CONFIG:
+	 * - Keeps 0x6f so WindowServer allows XnuCpuMetal.bundle under amfi_get_out_of_my_way=1;
+	 * - Adds 0x800 so Sealed:Yes APFS volumes booted via root_to_xid snapshot mount cleanly without Apple IM4M;
+	 * - Excludes 0x10 (CSR_ALLOW_APPLE_INTERNAL) so mobileassetd queries public gdmf.apple.com for Software Update. */
+	ba->csrActiveConfig = l->have_csr ? l->csr_config : 0x86fu;
 	ba->KC_hdrs_vaddr = 0;
 
 	err = build_page_tables(l, l->pml4_pa);

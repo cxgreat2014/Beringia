@@ -299,6 +299,9 @@ pub struct Mac {
     dock_saved: Option<bool>,
     /// Last observed `NSPasteboard.generalPasteboard.changeCount` (used to detect external copies without echoing).
     pb_change_count: isize,
+    /// When `true` (`input.ime_mode = "windows"`), keep macOS locked to an ASCII layout (`ABC`/`U.S.`) so only the
+    /// Windows host IME composes; when `false` (`input.ime_mode = "macos"`), never touch macOS's input source.
+    ime_lock_ascii: bool,
 }
 
 impl Mac {
@@ -1088,6 +1091,19 @@ impl Platform for Mac {
         }
         Ok(())
     }
+
+    fn set_ime_lock_ascii(&mut self, lock: bool) {
+        self.ime_lock_ascii = lock;
+        if lock {
+            ensure_ascii_input_source();
+        }
+    }
+
+    fn enforce_ime_lock(&mut self) {
+        if self.ime_lock_ascii {
+            ensure_ascii_input_source();
+        }
+    }
 }
 
 /// Render the macOS icon of an `.app` bundle (supporting `.icns`, `Assets.car`, and macOS Tahoe Liquid Glass
@@ -1370,6 +1386,7 @@ pub fn run() -> ExitCode {
         max: (0, 0),
         dock_saved: None,
         pb_change_count,
+        ime_lock_ascii: false,
     });
     server::run(&mut srv, &mut agent, &STOP, Duration::from_millis(100), pump, |l| {
         println!("beringia-displays-agent: {l}")

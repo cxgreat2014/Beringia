@@ -147,8 +147,9 @@ thread_local! {
     static TRACKING_NC: Cell<bool> = const { Cell::new(false) };
     /// Pending UTF-16 high surrogate from `WM_CHAR` (for Emoji / astral-plane IME commits).
     static HIGH_SURROGATE: Cell<u16> = const { Cell::new(0) };
-    /// Whether host Windows IME passthrough is enabled (synced with `input.ime_passthrough`).
-    static IME_PASSTHROUGH: Cell<bool> = const { Cell::new(true) };
+    /// Whether host Windows IME owns composition (`input.ime_mode == "windows"`).
+    /// Defaults to `false` (`"macos"` mode: Windows IME is detached from all Beringia windows so macOS owns IME).
+    static IME_PASSTHROUGH: Cell<bool> = const { Cell::new(false) };
     /// Tracks active Windows IME composition and suppressed physical scan codes.
     static IME_GUARD: RefCell<ImeGuard> = RefCell::new(ImeGuard::default());
 }
@@ -505,7 +506,11 @@ fn input(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             }
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
-            if msg == WM_KILLFOCUS {
+            if msg == WM_SETFOCUS {
+                // Re-enforce mutually exclusive Windows IME detachment/attachment whenever any Beringia window
+                // gains focus so switching from a Chinese Windows app never leaks an active Windows IME into macOS.
+                apply_ime_policy(hwnd);
+            } else {
                 IME_GUARD.with(|g| g.borrow_mut().reset());
                 HIGH_SURROGATE.set(0);
             }

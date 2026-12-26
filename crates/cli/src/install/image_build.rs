@@ -243,11 +243,15 @@ pub fn run(a: &Args, env: &Env, sys: &Sys) -> Result<ExitCode, String> {
             log(&apfs_write::inode_flags_from(&target, v, f)?);
         }
     }
-    // the firmlink attribute is the file system's: FILE_SYSTEM_OWNED as well as DATA_EMBEDDED
-    log(&apfs_write::xattr_flags(&target, 0, "com.apple.fs.firmlink", 0x4)?);
+    // Leave com.apple.fs.firmlink with XATTR_DATA_EMBEDDED (0x2) only — do NOT set XATTR_FILE_SYSTEM_OWNED (0x4).
+    // Apple's apfs.kext _handle_firmlink_ctl(SET) writes 0x2 only; setting 0x4 causes _handle_firmlink_ctl(CLEAR)
+    // -> fs_remove_xattr(..., 0) to return EINVAL during macOS Software Update's eraseVolumeWithError:.
     for v in 0..4 {
         log(&apfs_write::dirs_internal_flags(&target, v, 0x8000)?);
     }
+    // Match Apple newfs_apfs's private-dir (inode 3) mode 0o40644 so native OTA apfs_sealvolume computes the exact
+    // Apple SSV Merkle root hash.
+    log(&apfs_write::fix_private_dir_mode(&target, 0)?);
     let listing = |p: &Path| apfs::read(p).map(|c| apfs::listing(&c));
     if update {
         print!("{}", listing(&target)?);

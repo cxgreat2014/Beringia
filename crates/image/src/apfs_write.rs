@@ -259,6 +259,206 @@ pub fn xattr_flags(path: &Path, vol: usize, name: &str, flags: u16) -> Result<St
     ))
 }
 
+/// Clear `mask` bits from the flags word of every extended attribute record named `name` (`j_xattr_val_t`).
+///
+/// Apple's `apfs.kext` `_handle_firmlink_ctl(SET)` writes `com.apple.fs.firmlink` with `XATTR_DATA_EMBEDDED` (`0x2`)
+/// only — never `XATTR_FILE_SYSTEM_OWNED` (`0x4`). When `0x4` is erroneously set, `apfs.kext`'s own
+/// `_handle_firmlink_ctl(CLEAR)` calls `fs_remove_xattr(..., allow_fs_owned=0)` which returns `EINVAL`, aborting
+/// Apple `UpdateBrainService`'s `[LPStaticAPFSVolume eraseVolumeWithError:]` during native macOS Software Updates.
+pub fn clear_xattr_flags(path: &Path, vol: usize, name: &str, mask: u16) -> Result<String, String> {
+    let mut c = Catalog::open(path, vol)?;
+    let (mut seen, mut cleared) = (0, 0);
+    let nodes = c.walk(|n, bs| {
+        let mut dirty = false;
+        for (k, _, v) in records(n, bs) {
+            if key_type(n, k).1 != TYPE_XATTR {
+                continue;
+            }
+            let nl = u16_at(n, k + 8) as usize;
+            let Some(raw) = n.get(k + 10..k + 10 + nl) else {
+                continue;
+            };
+            let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+            if &raw[..end] != name.as_bytes() {
+                continue;
+            }
+            seen += 1;
+            let old = u16_at(n, v);
+            let next = old & !mask;
+            if next != old {
+                n[v..v + 2].copy_from_slice(&next.to_le_bytes());
+                cleared += 1;
+                dirty = true;
+            }
+        }
+        dirty
+    })?;
+    c.write(&nodes)?;
+    Ok(format!(
+        "volume {}: {name} flags {mask:#x} cleared on {cleared} of {seen} records",
+        c.vol
+    ))
+}
+
+/// Normalize hidden `private-dir` (inode 3) mode from Linux `mkapfs`'s `0o40755` to Apple `newfs_apfs`'s `0o40644`.
+///
+/// Apple's `apfs_sealvolume` hashes inode 3 into the Sealed System Volume Merkle root hash, and neither
+/// `UpdateBrainService` nor `mtree` ever touches inode 3. Matching Apple's `0o40644` mode makes Beringia APFS System
+/// volumes produce bit-exact Apple SSV root hashes during native macOS Software Updates.
+pub fn fix_private_dir_mode(path: &Path, vol: usize) -> Result<String, String> {
+    const PRIV_DIR_INO_NUM: u64 = 3;
+    const MKAPFS_MODE: u16 = 0o40755;
+    const APPLE_MODE: u16 = 0o40644;
+    let mut c = Catalog::open(path, vol)?;
+    let mut changed = false;
+    let mut seen_mode = None;
+    let nodes = c.walk(|n, bs| {
+        let mut dirty = false;
+        for (k, _, v) in records(n, bs) {
+            if key_type(n, k) != (PRIV_DIR_INO_NUM, TYPE_INODE) {
+                continue;
+            }
+            let old = u16_at(n, v + MODE);
+            seen_mode = Some(old);
+            if old == MKAPFS_MODE {
+                n[v + MODE..v + MODE + 2].copy_from_slice(&APPLE_MODE.to_le_bytes());
+                changed = true;
+                dirty = true;
+            }
+        }
+        dirty
+    })?;
+    c.write(&nodes)?;
+    Ok(if changed {
+        format!(
+            "volume {}: private-dir (inode 3) mode {:#o} -> {:#o} ({} node written)",
+            c.vol,
+            MKAPFS_MODE,
+            APPLE_MODE,
+            nodes.len()
+        )
+    } else {
+        format!(
+            "volume {}: private-dir (inode 3) mode already {} (unchanged)",
+            c.vol,
+            seen_mode.map_or_else(|| "missing".into(), |m| format!("{m:#o}"))
+        )
+    })
+}
+
+/// If APFS volume `vol` is a Sealed System Volume (`APFS_INCOMPAT_SEALED_VOLUME = 0x20`) whose `apfs_root_to_xid`
+/// (superblock offset 968) was cleared to `0` (as Apple's `ramrod` `macos_clear_root_snapshot` does at the end of a
+/// native Software Update), point `apfs_root_to_xid` at the newest `com.apple.os.update-<64HEX>` snapshot in
+/// `apfs_snap_meta_tree_oid` and recompute the volume superblock's Fletcher-64 checksum.
+///
+/// Returns `Ok(Some((snap_xid, root_hash_lower_hex, updated)))` when a `com.apple.os.update-<64HEX>` snapshot exists
+/// on a sealed volume, or `Ok(None)` if the volume is unsealed or has no sealed update snapshot.
+pub fn ensure_sealed_root_snapshot_xid(path: &Path, vol: usize) -> Result<Option<(u64, String, bool)>, String> {
+    const APFS_INCOMPAT_SEALED_VOLUME: u64 = 0x20;
+    const APFS_ROOT_TO_XID_OFF: usize = 968;
+    const APFS_SNAP_META_OID_OFF: usize = 152;
+    const TYPE_SNAP_NAME: u64 = 11;
+    const PREFIX: &str = "com.apple.os.update-";
+
+    let f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let (mut r, c) = open(f)?;
+    let v = c
+        .volumes
+        .get(vol)
+        .ok_or_else(|| format!("no volume {vol} (the container has {})", c.volumes.len()))?;
+    let mut sb = r.block(v.block)?;
+    if !valid(&sb) {
+        return Err(format!("bad checksum in volume {vol} superblock {}", v.block));
+    }
+    let incompat = u64_at(&sb, 56);
+    if incompat & APFS_INCOMPAT_SEALED_VOLUME == 0 {
+        return Ok(None);
+    }
+    let snap_tree_oid = u64_at(&sb, APFS_SNAP_META_OID_OFF);
+    if snap_tree_oid == 0 {
+        return Ok(None);
+    }
+
+    // Walk the physical snap_meta_tree B-tree leaves to locate the newest `com.apple.os.update-<64HEX>` snapshot.
+    fn collect_snap_leaves(r: &mut Reader, addr: u64, depth: u32, out: &mut Vec<u64>) -> Result<(), String> {
+        if depth > 16 {
+            return Err("snap_meta_tree deeper than 16 levels".into());
+        }
+        let n = r.block(addr)?;
+        if u16_at(&n, 34) == 0 {
+            out.push(addr);
+            return Ok(());
+        }
+        let bs = r.bs as usize;
+        for (_, _, v_off) in records(&n, bs) {
+            let child_pa = u64_at(&n, v_off);
+            if child_pa != 0 {
+                collect_snap_leaves(r, child_pa, depth + 1, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut leaves = Vec::new();
+    collect_snap_leaves(&mut r, snap_tree_oid, 0, &mut leaves)?;
+    let bs = r.bs as usize;
+    let mut best: Option<(u64, String)> = None;
+    for leaf_addr in leaves {
+        let n = r.block(leaf_addr)?;
+        for (k, kl, v_off) in records(&n, bs) {
+            if kl < 10 || k + kl > n.len() || v_off + 8 > n.len() {
+                continue;
+            }
+            if key_type(&n, k).1 != TYPE_SNAP_NAME {
+                continue;
+            }
+            let nlen = u16_at(&n, k + 8) as usize;
+            let Some(raw_name) = n.get(k + 10..k + 10 + nlen) else {
+                continue;
+            };
+            let end = raw_name.iter().position(|&b| b == 0).unwrap_or(raw_name.len());
+            let Ok(name) = std::str::from_utf8(&raw_name[..end]) else {
+                continue;
+            };
+            let Some(hex_part) = name.strip_prefix(PREFIX) else {
+                continue;
+            };
+            if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                continue;
+            }
+            let sxid = u64_at(&n, v_off);
+            if best.as_ref().is_none_or(|(bx, _)| sxid > *bx) {
+                best = Some((sxid, hex_part.to_ascii_lowercase()));
+            }
+        }
+    }
+
+    let Some((sxid, hash)) = best else {
+        return Ok(None);
+    };
+    let cur = u64_at(&sb, APFS_ROOT_TO_XID_OFF);
+    if cur == sxid {
+        return Ok(Some((sxid, hash, false)));
+    }
+    if cur != 0 {
+        // Keep an already-blessed non-zero root snapshot xid (e.g. `com.apple.bless.*`), only updating when cleared.
+        return Ok(Some((cur, hash, false)));
+    }
+    sb[APFS_ROOT_TO_XID_OFF..APFS_ROOT_TO_XID_OFF + 8].copy_from_slice(&sxid.to_le_bytes());
+    let sum = fletcher64(&sb);
+    sb[..8].copy_from_slice(&sum.to_le_bytes());
+    let f: &mut File = &mut r.f;
+    f.seek(SeekFrom::Start(v.block * r.bs))
+        .and_then(|_| f.write_all(&sb))
+        .and_then(|_| f.sync_all())
+        .map_err(|e| format!("write vol {vol} superblock {}: {e}", v.block))?;
+    Ok(Some((sxid, hash, true)))
+}
+
 /// The bsd_flags and internal_flags of inode `ino` in volume `vol`, if the catalog has it (for checks).
 pub fn inode_fields(path: &Path, vol: usize, ino: u64) -> Result<Option<(u32, u64)>, String> {
     let mut c = Catalog::open(path, vol)?;
@@ -267,6 +467,21 @@ pub fn inode_fields(path: &Path, vol: usize, ino: u64) -> Result<Option<(u32, u6
         for (k, _, v) in records(n, bs) {
             if key_type(n, k) == (ino, TYPE_INODE) {
                 got = Some((u32_at(n, v + BSD_FLAGS), u64_at(n, v + INTERNAL_FLAGS)));
+            }
+        }
+        false
+    })?;
+    Ok(got)
+}
+
+/// The POSIX mode (`j_inode_val_t.mode`) of inode `ino` in volume `vol`, if present (for checks).
+pub fn inode_mode(path: &Path, vol: usize, ino: u64) -> Result<Option<u16>, String> {
+    let mut c = Catalog::open(path, vol)?;
+    let mut got = None;
+    c.walk(|n, bs| {
+        for (k, _, v) in records(n, bs) {
+            if key_type(n, k) == (ino, TYPE_INODE) {
+                got = Some(u16_at(n, v + MODE));
             }
         }
         false

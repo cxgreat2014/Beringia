@@ -69,6 +69,13 @@ pub trait Platform {
     fn drop_files(&mut self, _x: f64, _y: f64, _paths: &[String]) -> Result<(), String> {
         Ok(())
     }
+    /// Configure mutually exclusive IME ASCII lock (v1.2.0 Option A): when `true` (Windows IME mode), immediately
+    /// lock macOS to an ASCII-capable layout (`ABC`/`U.S.`) and keep it locked; when `false` (macOS IME mode), leave
+    /// macOS's input source untouched.
+    fn set_ime_lock_ascii(&mut self, _lock: bool) {}
+    /// Periodic enforcement hook called while a presenter is connected so accidental macOS IME switches in Windows
+    /// IME mode snap back to ASCII immediately.
+    fn enforce_ime_lock(&mut self) {}
 }
 
 /// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
@@ -455,6 +462,10 @@ impl<P: Platform> Agent<P> {
                 if let Err(e) = self.p.drop_files(x, y, &paths) {
                     self.errors.push(format!("drop-files: {e}"));
                 }
+                vec![]
+            }
+            Msg::ImeWindows(lock) => {
+                self.p.set_ime_lock_ascii(lock);
                 vec![]
             }
             Msg::Display { .. }

@@ -67,7 +67,7 @@ fn poke_moves_the_pointer_through_the_letterbox() {
     let app = App::start(&p, e.port, &["--view-only"]); // poke reaches a window that takes nothing from the user
     p.publish(0, 0x1000, &surface(0, 1, 640, 360, (0, 0)), 1);
     wait("the desktop's first ACK", 10, || e.acks(0).contains(&(1, 1)));
-    let poke = std::env::current_exe().unwrap().with_file_name("poke.exe");
+    let poke = common::bin_exe("poke.exe");
     let st = std::process::Command::new(&poke)
         .args(["move", "320", "180"])
         .status()
@@ -175,7 +175,7 @@ fn close_window_flag_closes_target_instance() {
     let e = Endpoint::new();
     let mut app = App::start(&p, e.port, &["--instance", "7"]);
     wait("the desktop window", 10, || desktop_window(app.pid()).is_some());
-    let ui = std::env::current_exe().unwrap().with_file_name("beringia-ui.exe");
+    let ui = common::ui_exe();
     let st = std::process::Command::new(&ui)
         .args(["--close-window", "7"])
         .status()
@@ -446,6 +446,8 @@ fn live_config_wm_copydata_updates_settings_without_restarting_window() {
         ("input.win_as_cmd", "false"),
         ("input.natural_scroll", "false"),
         ("input.scroll_speed", "fast"),
+        ("input.ime_mode", "windows"),
+        ("input.ime_mode", "macos"),
         ("input.ime_passthrough", "false"),
         ("share.clipboard", "false"),
         ("share.clipboard_files", "false"),
@@ -559,11 +561,7 @@ fn acrylic_glass_shows_red_vs_blue_backdrop_through_window() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 
-    let exe = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("beringia-ui.exe");
+    let exe = common::ui_exe();
     assert!(exe.is_file(), "missing {}", exe.display());
 
     let log_path = std::env::temp_dir().join(format!("beringia-glass-test-{}.log", std::process::id()));

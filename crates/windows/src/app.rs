@@ -113,7 +113,7 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
         refresh: 60,
         clipboard: true,
         clipboard_files: true,
-        ime_passthrough: true,
+        ime_passthrough: false,
         agent_cli: "beringia".into(),
         agent_user: String::new(),
         agent_instance: 0,
@@ -136,6 +136,13 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
             "--no-clipboard" => o.clipboard = false,
             "--no-clipboard-files" => o.clipboard_files = false,
             "--no-ime" => o.ime_passthrough = false,
+            "--ime-mode" => {
+                o.ime_passthrough = match val()?.as_str() {
+                    "windows" => true,
+                    "macos" => false,
+                    v => return Err(format!("--ime-mode {v}: macos or windows")),
+                };
+            }
             "--control-tcp" => o.control_tcp = Some(val()?),
             "--section" => o.section = Some(val()?),
             "--window-cap" => o.window_cap = num(val()?)? as usize,
@@ -590,6 +597,8 @@ impl Side {
                 self.geom = None;
                 self.asked = None;
                 self.last_sent_resize = None;
+                // Sync mutually exclusive IME ownership immediately on agent connect (v1.2.0 Option A).
+                self.send(&Msg::ImeWindows(self.ime_passthrough));
                 if self.pending_resize.is_none() {
                     self.queue_resize(desktop);
                 }
@@ -1407,6 +1416,15 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                                 _ => 1.0,
                             };
                         }
+                        "input.ime_mode" => {
+                            let win_mode = value == "windows";
+                            side.ime_passthrough = win_mode;
+                            let mut hwnds = vec![desktop.hwnd];
+                            hwnds.extend(side.pieces.hwnds());
+                            hwnds.extend(side.pieces1.hwnds());
+                            events::set_ime_passthrough(win_mode, &hwnds);
+                            side.send(&Msg::ImeWindows(win_mode));
+                        }
                         "input.ime_passthrough" => {
                             let on = value == "true";
                             side.ime_passthrough = on;
@@ -1414,6 +1432,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                             hwnds.extend(side.pieces.hwnds());
                             hwnds.extend(side.pieces1.hwnds());
                             events::set_ime_passthrough(on, &hwnds);
+                            side.send(&Msg::ImeWindows(on));
                         }
                         "share.clipboard" => {
                             side.clipboard.set_enabled(value == "true");
@@ -1451,6 +1470,11 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
                     }
                 }
                 _ => {
+                    if let Ev::Focus { on: true, .. } = &e {
+                        if side.ime_passthrough {
+                            side.send(&Msg::ImeWindows(true));
+                        }
+                    }
                     for (s, r) in inp.event(&e, &desktop, &mut surfaces) {
                         control.input(s, r);
                     }

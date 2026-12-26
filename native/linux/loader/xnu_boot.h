@@ -30,6 +30,8 @@ typedef uint64_t u64;
 #define kBootArgsVersion2       2
 #define kBootArgsEfiMode64      64
 #define kBootArgsFlagCSRActiveConfig (1 << 3)
+#define kBootArgsFlagCSRConfigMode   (1 << 4)
+#define kBootArgsFlagCSRBoot         (1 << 5)
 
 #define kEfiReservedMemoryType  0
 #define kEfiLoaderData          2

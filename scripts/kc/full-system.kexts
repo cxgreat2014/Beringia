@@ -100,3 +100,6 @@ EndpointSecurity.kext
 Compression.kext
 triggers.kext
 smbfs.kext
+# tmpfs: Apple's Update Ramdisk (ramrod) runs `mount_tmpfs /mnt5` to create its read-write scratch
+# ramdisk during native macOS Software Update; BeringiaSMB/Info.plist starts it once IOBSD is up.
+tmpfs.kext

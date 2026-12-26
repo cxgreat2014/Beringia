@@ -703,6 +703,34 @@ pub fn execute_step(step: &str, p: &Paths, inputs: &Inputs, emit: Emit) -> Resul
                 ]),
                 emit,
             )?;
+            // v1.2.0: Seal the freshly built System volume into a genuine Apple `Sealed: Yes` SSV with a `Recovery`
+            // volume so new installs support macOS built-in Software Update out of the box.
+            if super::reseal::find_or_extract_ramdisk(&p.assets, &p.work).is_ok() {
+                emit(Event::new(
+                    step,
+                    "running",
+                    0.75,
+                    "sealing fresh System volume (Sealed: Yes) and adding Recovery volume",
+                ));
+                run(
+                    as_root(vec![
+                        cli.clone(),
+                        "image".into(),
+                        "reseal".into(),
+                        "--disk".into(),
+                        s(&out),
+                        "--assets".into(),
+                        s(&p.assets),
+                        "--no-backup".into(),
+                    ]),
+                    emit,
+                )?;
+                let lock = r#"chattr +i "$1" 2>/dev/null || true"#;
+                let _ = run(
+                    as_root(vec!["bash".into(), "-c".into(), lock.into(), "_".into(), s(&out)]),
+                    emit,
+                );
+            }
             Ok(Some(out))
         }
         "image.prepare" => {

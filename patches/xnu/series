@@ -86,3 +86,5 @@ hosted/0080-yield-to-host-in-inter-cpu-spin-barriers.patch
 hosted/0081-scrub-leaked-user-ptes-before-pmap-destroy-frees.patch
 hosted/0082-batched-ipi-mask-and-polling-mask-wakeup-abi-6.patch
 hosted/0083-persistent-nvram-controller.patch
+hosted/0084-ssv-root-to-xid-pre-rootvp-csr.patch
+hosted/0085-mac-vnode-notify-end-rename-swap.patch

@@ -16,6 +16,7 @@
 #define TARGET_OS_OSX 1
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -415,6 +416,251 @@ BeringiaDisk::doUnmap(IOBlockStorageDeviceExtent *extents, UInt32 count,
 	}
 	IOLockUnlock(fLock);
 	return status;
+}
+
+/*
+ * BeringiaRamDisk: exposes the host-staged Apple OTA Update Ramdisk (physical memory range
+ * advertised in /chosen/beringia-ramdisk = {pa, size}) as a real IOKit IOBlockStorageDevice -> IOMedia.
+ *
+ * Unlike BSD memdev (pmd0 / rd=md0), which has no IOMedia registry node and causes Sandbox.kext's
+ * _rootless_protect_device() to fail every /dev/null open with EIO (5), publishing the RAM disk through
+ * IOBlockStorageDevice gives apfs.kext and Sandbox.kext a first-class IOMedia for the Update Ramdisk
+ * alongside the target macOS system disk (BeringiaDisk).
+ */
+class BeringiaRamDisk : public IOBlockStorageDevice {
+	OSDeclareDefaultStructors(BeringiaRamDisk)
+
+	UInt64 fBlocks = 0;
+	IOMemoryDescriptor *fRamdisk = nullptr;
+	IOBufferMemoryDescriptor *fBounceBuf = nullptr;
+	UInt8 *fBounce = nullptr;
+	IOLock *fLock = nullptr;
+
+	char fVendor[9] = "Beringia";
+	char fProduct[24] = "Beringia Update RamDisk";
+	char fRevision[8] = "1.0";
+	char fInfo[4] = "";
+
+public:
+	bool start(IOService *provider) override;
+	void free() override;
+
+	IOReturn doEjectMedia() override { return kIOReturnUnsupported; }
+	IOReturn doFormatMedia(UInt64) override { return kIOReturnUnsupported; }
+	UInt32 doGetFormatCapacities(UInt64 *capacities, UInt32 maxCount) const override
+	{
+		if (capacities && maxCount)
+			capacities[0] = fBlocks * BERINGIA_BLOCK_SIZE;
+		return 1;
+	}
+	char *getVendorString() override { return fVendor; }
+	char *getProductString() override { return fProduct; }
+	char *getRevisionString() override { return fRevision; }
+	char *getAdditionalDeviceInfoString() override { return fInfo; }
+	IOReturn reportBlockSize(UInt64 *size) override
+	{
+		*size = BERINGIA_BLOCK_SIZE;
+		return kIOReturnSuccess;
+	}
+	IOReturn reportEjectability(bool *ejectable) override
+	{
+		*ejectable = false;
+		return kIOReturnSuccess;
+	}
+	IOReturn reportMaxValidBlock(UInt64 *block) override
+	{
+		*block = fBlocks - 1;
+		return kIOReturnSuccess;
+	}
+	IOReturn reportMediaState(bool *present, bool *changed) override
+	{
+		*present = true;
+		if (changed)
+			*changed = false;
+		return kIOReturnSuccess;
+	}
+	IOReturn reportRemovability(bool *removable) override
+	{
+		*removable = false;
+		return kIOReturnSuccess;
+	}
+	IOReturn reportWriteProtection(bool *protect) override
+	{
+		*protect = false;
+		return kIOReturnSuccess;
+	}
+	IOReturn getWriteCacheState(bool *enabled) override
+	{
+		*enabled = false;
+		return kIOReturnSuccess;
+	}
+	IOReturn setWriteCacheState(bool) override { return kIOReturnSuccess; }
+	IOReturn doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions) override
+	{
+		return kIOReturnSuccess;
+	}
+	IOReturn doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
+	    UInt64 nblks, IOStorageAttributes *attributes,
+	    IOStorageCompletion *completion) override;
+
+private:
+	static void publishAfterBSD(void *self, wait_result_t result);
+};
+
+OSDefineMetaClassAndStructors(BeringiaRamDisk, IOBlockStorageDevice)
+
+bool
+BeringiaRamDisk::start(IOService *provider)
+{
+	UInt64 range[2] = { 0, 0 };
+
+	if (!IOBlockStorageDevice::start(provider))
+		return false;
+
+	IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+	if (!chosen)
+		return false;
+	OSData *prop = OSDynamicCast(OSData, chosen->getProperty("beringia-ramdisk"));
+	if (!prop || prop->getLength() != sizeof(range)) {
+		chosen->release();
+		return false;
+	}
+	memcpy(range, prop->getBytesNoCopy(), sizeof(range));
+	chosen->release();
+
+	if (!range[0] || range[1] < BERINGIA_BLOCK_SIZE || (range[1] % BERINGIA_BLOCK_SIZE) != 0)
+		return false;
+
+	fBlocks = range[1] / BERINGIA_BLOCK_SIZE;
+	fRamdisk = IOMemoryDescriptor::withPhysicalAddress(
+	    static_cast<IOPhysicalAddress>(range[0]),
+	    static_cast<IOByteCount>(range[1]),
+	    kIODirectionInOut);
+	if (!fRamdisk || fRamdisk->prepare() != kIOReturnSuccess)
+		return false;
+
+	fBounceBuf = IOBufferMemoryDescriptor::withCapacity(kBounceBytes, kIODirectionOutIn);
+	if (!fBounceBuf)
+		return false;
+	fBounce = static_cast<UInt8 *>(fBounceBuf->getBytesNoCopy());
+	fLock = IOLockAlloc();
+	if (!fBounce || !fLock)
+		return false;
+
+	OSDictionary *protocol = OSDictionary::withCapacity(1);
+	OSDictionary *device = OSDictionary::withCapacity(2);
+	if (protocol && device) {
+		OSString *internal = OSString::withCString(kIOPropertyInternalKey);
+		OSString *product = OSString::withCString(fProduct);
+		OSString *vendor = OSString::withCString(fVendor);
+		if (internal && product && vendor) {
+			protocol->setObject(kIOPropertyPhysicalInterconnectLocationKey, internal);
+			device->setObject(kIOPropertyProductNameKey, product);
+			device->setObject(kIOPropertyVendorNameKey, vendor);
+			setProperty(kIOPropertyProtocolCharacteristicsKey, protocol);
+			setProperty(kIOPropertyDeviceCharacteristicsKey, device);
+		}
+		OSSafeReleaseNULL(internal);
+		OSSafeReleaseNULL(product);
+		OSSafeReleaseNULL(vendor);
+	}
+	OSSafeReleaseNULL(protocol);
+	OSSafeReleaseNULL(device);
+
+	thread_t thread;
+	retain();
+	if (kernel_thread_start(&BeringiaRamDisk::publishAfterBSD, this, &thread) == KERN_SUCCESS) {
+		thread_deallocate(thread);
+	} else {
+		release();
+		registerService();
+	}
+
+	IOLog("BeringiaRamDisk: %llu blocks of %u bytes (%llu MiB) at PA 0x%llx\n",
+	    (unsigned long long)fBlocks, BERINGIA_BLOCK_SIZE,
+	    (unsigned long long)(range[1] >> 20), (unsigned long long)range[0]);
+	return true;
+}
+
+void
+BeringiaRamDisk::publishAfterBSD(void *arg, wait_result_t)
+{
+	BeringiaRamDisk *self = static_cast<BeringiaRamDisk *>(arg);
+	OSDictionary *match = IOService::resourceMatching("IOBSD");
+	IOService *bsd = match ? IOService::waitForMatchingService(match) : nullptr;
+
+	OSSafeReleaseNULL(match);
+	OSSafeReleaseNULL(bsd);
+	self->registerService();
+	self->release();
+	thread_terminate(current_thread());
+}
+
+void
+BeringiaRamDisk::free()
+{
+	if (fRamdisk) {
+		fRamdisk->complete();
+		OSSafeReleaseNULL(fRamdisk);
+	}
+	OSSafeReleaseNULL(fBounceBuf);
+	if (fLock) {
+		IOLockFree(fLock);
+		fLock = nullptr;
+	}
+	IOBlockStorageDevice::free();
+}
+
+IOReturn
+BeringiaRamDisk::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block,
+    UInt64 nblks, IOStorageAttributes *, IOStorageCompletion *completion)
+{
+	IOByteCount total;
+	IOByteCount done = 0;
+	IOReturn status;
+	bool write;
+
+	if (!buffer || block > fBlocks || nblks > fBlocks - block)
+		return kIOReturnBadArgument;
+	write = buffer->getDirection() == kIODirectionOut;
+	if (!write && buffer->getDirection() != kIODirectionIn)
+		return kIOReturnBadArgument;
+	total = nblks * BERINGIA_BLOCK_SIZE;
+	if (total == 0) {
+		IOStorage::complete(completion, kIOReturnSuccess, 0);
+		return kIOReturnSuccess;
+	}
+
+	status = buffer->prepare();
+	if (status == kIOReturnSuccess) {
+		IOLockLock(fLock);
+		while (done < total) {
+			IOByteCount piece = total - done;
+			IOByteCount off = static_cast<IOByteCount>(block * BERINGIA_BLOCK_SIZE + done);
+
+			if (piece > kBounceBytes)
+				piece = kBounceBytes;
+			if (write) {
+				if (buffer->readBytes(done, fBounce, piece) != piece ||
+				    fRamdisk->writeBytes(off, fBounce, piece) != piece) {
+					status = kIOReturnIOError;
+					break;
+				}
+			} else {
+				if (fRamdisk->readBytes(off, fBounce, piece) != piece ||
+				    buffer->writeBytes(done, fBounce, piece) != piece) {
+					status = kIOReturnIOError;
+					break;
+				}
+			}
+			done += piece;
+		}
+		IOLockUnlock(fLock);
+		buffer->complete();
+	}
+	IOStorage::complete(completion, status,
+	    status == kIOReturnSuccess ? total : done);
+	return kIOReturnSuccess;
 }
 
 extern "C" {

@@ -236,13 +236,42 @@ pub struct App {
     pub out: Arc<Mutex<Vec<String>>>,
 }
 
+pub fn bin_exe(name: &str) -> std::path::PathBuf {
+    let cur = std::env::current_exe().unwrap();
+    let beside = cur.with_file_name(name);
+    if beside.is_file() {
+        return beside;
+    }
+    for anc in cur.ancestors().skip(1) {
+        let cand = anc.join(name);
+        if cand.is_file() {
+            return cand;
+        }
+        let ex = anc.join("examples").join(name);
+        if ex.is_file() {
+            return ex;
+        }
+    }
+    beside
+}
+
+pub fn ui_exe() -> std::path::PathBuf {
+    if let Ok(p) = std::env::var("BERINGIA_UI_EXE") {
+        let pb = std::path::PathBuf::from(p);
+        if pb.is_file() {
+            return pb;
+        }
+    }
+    bin_exe("beringia-ui.exe")
+}
+
 impl App {
     pub fn start(p: &Producer, port: u16, extra: &[&str]) -> App {
         App::start_env(p, port, extra, &[])
     }
 
     pub fn start_env(p: &Producer, port: u16, extra: &[&str], env: &[(&str, &str)]) -> App {
-        let exe = std::env::current_exe().unwrap().with_file_name("beringia-ui.exe");
+        let exe = ui_exe();
         let mut child = Command::new(&exe)
             .envs(env.iter().copied())
             .args([

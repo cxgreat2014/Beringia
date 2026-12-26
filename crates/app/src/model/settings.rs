@@ -40,9 +40,9 @@ pub struct Config {
     pub natural_scroll: bool,
     /// the wheel in the desktop window: "slow", "medium" or "fast" (×0.5, ×1, ×2; questions.md Q-G4a)
     pub scroll_speed: String,
-    /// Host Windows CJK IME text injection (`input.ime_passthrough`, v0.4.0)
-    #[serde(default = "default_true")]
-    pub ime_passthrough: bool,
+    /// Single-owner mutually exclusive IME mode (`input.ime_mode`, v1.2.0): `"macos"` (default) or `"windows"`.
+    #[serde(default = "ime_macos")]
+    pub ime_mode: String,
     pub autostart: bool,
     /// closing the desktop window puts macOS to sleep (else it keeps running)
     pub on_close_sleep: bool,
@@ -87,6 +87,10 @@ fn gpu_auto() -> String {
     "auto".into()
 }
 
+fn ime_macos() -> String {
+    "macos".into()
+}
+
 /// The low carve below 4 GiB that memory.low_gib takes first (docs/config.md: 1–3, default 3).
 const LOW_GIB: u32 = 3;
 
@@ -128,7 +132,10 @@ impl Config {
             win_as_cmd: b(&v["input"]["win_as_cmd"], true),
             natural_scroll: b(&v["input"]["natural_scroll"], true),
             scroll_speed: st(&v["input"]["scroll_speed"], "medium"),
-            ime_passthrough: b(&v["input"]["ime_passthrough"], true),
+            ime_mode: match v["input"]["ime_mode"].as_str() {
+                Some("windows") => "windows".into(),
+                _ => "macos".into(),
+            },
             autostart: b(&v["startup"]["autostart"], false),
             on_close_sleep: v["startup"]["on_close"].as_str() == Some("sleep"),
             idle_suspend_mins: n(&v["startup"]["idle_suspend_mins"]).unwrap_or(0),
@@ -194,11 +201,7 @@ impl Config {
             "input.scroll_speed",
             new.scroll_speed.clone(),
         );
-        put(
-            self.ime_passthrough != new.ime_passthrough,
-            "input.ime_passthrough",
-            new.ime_passthrough.to_string(),
-        );
+        put(self.ime_mode != new.ime_mode, "input.ime_mode", new.ime_mode.clone());
         put(
             self.autostart != new.autostart,
             "startup.autostart",
@@ -288,9 +291,8 @@ impl Config {
         if !self.clipboard_files {
             out.push("--no-clipboard-files".into());
         }
-        if !self.ime_passthrough {
-            out.push("--no-ime".into());
-        }
+        out.push("--ime-mode".into());
+        out.push(if self.ime_mode == "windows" { "windows" } else { "macos" }.into());
         out
     }
 

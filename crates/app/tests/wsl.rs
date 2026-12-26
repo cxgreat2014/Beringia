@@ -294,7 +294,9 @@ fn the_configuration_from_the_cli() {
             "--scroll-speed",
             "medium",
             "--redock",
-            "full"
+            "full",
+            "--ime-mode",
+            "macos"
         ]
     );
     let mut d = c.clone();
@@ -302,6 +304,7 @@ fn the_configuration_from_the_cli() {
     d.natural_scroll = false;
     d.scroll_speed = "fast".into();
     d.redock = "explicit".into();
+    d.ime_mode = "windows".into();
     d.audio_out = Some("扬声器 (Realtek Audio)".into());
     assert_eq!(
         d.desktop_args(),
@@ -315,7 +318,9 @@ fn the_configuration_from_the_cli() {
             "--redock",
             "explicit",
             "--sound-output",
-            "扬声器 (Realtek Audio)"
+            "扬声器 (Realtek Audio)",
+            "--ime-mode",
+            "windows"
         ]
     );
 }
