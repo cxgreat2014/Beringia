@@ -120,6 +120,12 @@ pub enum Msg {
         seq: u64,
         list: Vec<Win>,
     },
+    /// Base64-encoded 64x64 RGBA PNG icon for a macOS app process (`pid`) so Windows displays each detached macOS
+    /// window's own app icon on the Windows taskbar instead of Beringia's generic icon.
+    AppIcon {
+        pid: i32,
+        png_b64: String,
+    },
     Gone,
 }
 
@@ -255,6 +261,7 @@ pub fn format(m: &Msg) -> String {
             }
             s
         }
+        Msg::AppIcon { pid, png_b64 } => format!("appicon {pid} {png_b64}\n"),
         Msg::Gone => "gone\n".into(),
     }
 }
@@ -477,6 +484,13 @@ impl Reader {
             "clock" => {
                 fields(line, &f, 2)?;
                 Msg::Clock { hz: num(f[1], line)? }
+            }
+            "appicon" => {
+                fields(line, &f, 3)?;
+                Msg::AppIcon {
+                    pid: num(f[1], line)?,
+                    png_b64: f[2].to_string(),
+                }
             }
             "tick" => {
                 fields(line, &f, 2)?;
@@ -770,5 +784,16 @@ mod tests {
         let msgs = vec![Msg::ClipText(big_text), Msg::ClipImage(big_img)];
         let wire: String = msgs.iter().map(format).collect();
         assert_eq!(feed(&wire), msgs);
+    }
+
+    #[test]
+    fn appicon_message_round_trips() {
+        let m = Msg::AppIcon {
+            pid: 4242,
+            png_b64: "iVBORw0KGgo=".into(),
+        };
+        let wire = format(&m);
+        assert_eq!(wire, "appicon 4242 iVBORw0KGgo=\n");
+        assert_eq!(feed(&wire), vec![m]);
     }
 }

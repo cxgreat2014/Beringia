@@ -55,7 +55,8 @@ VOut main(uint id : SV_VertexID) {
     VOut o; o.pos = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0); o.uv = uv; return o;
 }";
 
-/// Crisp 5-tap Catmull-Rom bicubic sampling when scaled + pure Gamma 2.2 -> linear scRGB output on HDR monitors.
+/// Crisp 5-tap Catmull-Rom bicubic sampling when scaled + pure Gamma 2.2 -> linear scRGB output on HDR monitors
+/// + subpixel anti-aliased premultiplied-alpha rounded corner masking for detached DirectComposition macOS windows.
 const PS: &str = "Texture2D image : register(t0);
 SamplerState smp : register(s0);
 cbuffer Params : register(b0) {
@@ -63,7 +64,10 @@ cbuffer Params : register(b0) {
     float2 inv_tex;
     float sdr_scale;
     float use_bicubic;
-    float2 _pad;
+    float corner_radius;
+    float _pad0;
+    float2 dst_size;
+    float2 _pad1;
 };
 float3 sample_catmull_rom(float2 uv) {
     float2 pos = uv * tex_size;
@@ -94,7 +98,16 @@ float4 main(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     if (sdr_scale > 0.0) {
         rgb = pow(max(rgb, 0.0), 2.2) * sdr_scale;
     }
-    return float4(rgb, 1.0);
+    float alpha = 1.0;
+    if (corner_radius > 0.5) {
+        float2 half_sz = dst_size * 0.5;
+        float inset = 0.75;
+        float r = min(corner_radius, max(0.0, min(half_sz.x, half_sz.y) - inset));
+        float2 q = abs(pos.xy - half_sz) - (half_sz - inset - r);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+        alpha = saturate(0.5 - d);
+    }
+    return float4(rgb * alpha, alpha);
 }";
 
 #[repr(C)]
@@ -104,7 +117,10 @@ struct ShaderParams {
     inv_tex: [f32; 2],
     sdr_scale: f32,
     use_bicubic: f32,
-    _pad: [f32; 2],
+    corner_radius: f32,
+    _pad0: f32,
+    dst_size: [f32; 2],
+    _pad1: [f32; 2],
 }
 
 fn compile(src: &str, target: PCSTR) -> Result<ID3DBlob, String> {
@@ -352,6 +368,19 @@ impl Gpu {
             })
         }
     }
+    /// Flush queued D3D11 rendering/present commands to the GPU immediately.
+    pub fn flush(&self) {
+        // SAFETY: immediate context flush on the UI thread
+        unsafe { self.context.Flush() };
+    }
+
+    /// Commit any pending DirectComposition visual/clip updates atomically to DWM.
+    pub fn commit_composition(&self) {
+        if let Some(dcomp) = self.dcomp.as_ref() {
+            // SAFETY: commit DirectComposition batch on the UI thread
+            let _ = unsafe { dcomp.Commit() };
+        }
+    }
 }
 
 /// DirectComposition visual tree for rounded-corner clipping of detached macOS windows.
@@ -386,8 +415,9 @@ impl Target {
         want_hdr: bool,
         for_comp: bool,
     ) -> Result<(IDXGISwapChain1, DXGI_FORMAT, bool, bool), String> {
-        // DXGI forbids ALLOW_TEARING on CreateSwapChainForComposition; use triple-buffering on both paths so 120/144 Hz
-        // monitors sustain full frame rate without back-buffer stalls across Window, Hybrid, and Coherence modes.
+        // DXGI forbids ALLOW_TEARING on CreateSwapChainForComposition. Keep triple-buffering on both paths so neither
+        // the desktop window nor DirectComposition piece windows stall the UI thread waiting for DWM to release buffer
+        // 0 during Present(0, 0); FLIP_DISCARD always displays the newest presented frame without queueing lag.
         let tearing = !for_comp && gpu.allow_tearing;
         let flags = if tearing {
             DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 as u32
@@ -704,17 +734,26 @@ impl Target {
         let Some(rtv) = self.rtv.as_ref() else {
             return false;
         };
+        let corner_radius = self.comp.as_ref().map(|c| c.radius_px).unwrap_or(0.0);
+        let clear = if self.comp.is_some() {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
         // SAFETY: drawing into this window's back buffer
         unsafe {
             gpu.context.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
-            gpu.context.ClearRenderTargetView(rtv, &[0.0, 0.0, 0.0, 1.0]);
+            gpu.context.ClearRenderTargetView(rtv, &clear);
             if let Some((_, srv, tw, th)) = self.tex.as_ref() {
                 let params = ShaderParams {
                     tex_size: [*tw as f32, *th as f32],
                     inv_tex: [1.0 / (*tw).max(1) as f32, 1.0 / (*th).max(1) as f32],
                     sdr_scale: if self.hdr { self.sdr_scale } else { 0.0 },
                     use_bicubic: if dst.2 != *tw || dst.3 != *th { 1.0 } else { 0.0 },
-                    _pad: [0.0, 0.0],
+                    corner_radius,
+                    _pad0: 0.0,
+                    dst_size: [dst.2.max(1) as f32, dst.3.max(1) as f32],
+                    _pad1: [0.0, 0.0],
                 };
                 gpu.context
                     .UpdateSubresource(&gpu.cbuf, 0, None, &params as *const ShaderParams as *const _, 0, 0);

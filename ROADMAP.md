@@ -142,6 +142,44 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
        `beringia kc ota-reconcile` (static KPI ABI verification + automatic Apple-signed build-matched KDK extensions
        relink with XNU patch `0085-mac-vnode-notify-end-rename-swap.patch` for macOS 26.7+ `Sandbox.kext`), and confirms
        first-boot health on WindowServer with instant previous-KC rollback on panic or pre-desktop failure.
+- **`v1.2.1` — Desktop Polish, Native Icons & Control Panel UX (in progress):**
+  1. **Apps list & taskbar polish (implemented):** macOS Tahoe `Assets.car` (`CoreUI` `CUICatalog`) icon extraction for
+     `Books.app` + blank-PNG rejection, in-process `InfoPlist.loctable` / `.lproj` i18n app names, MSVC Windows SDK
+     `rc.exe` icon embedding + explicit `Beringia.App` `AppUserModelID` taskbar icon binding, per-app macOS taskbar
+     icons (`Msg::AppIcon` + `Beringia.MacApp.<pid>`), and GPU premultiplied-alpha rounded-corner SDF masking (22.5 pt
+     Tahoe radius) eliminating macOS desktop wallpaper bleed at all 4 corners of detached windows.
+  2. **Control Panel live-preview state accuracy (scheduled):** track `preview_live: bool` in `Model` (resetting on
+     `Off`/`Starting`/`Stopping` and VAIL disconnect; set true only after receiving a real frame from the current boot)
+     so pre-boot / waiting-for-macOS states dim the previous shutdown's `last-screen.png` with a "Waiting for display"
+     badge instead of displaying a false green `实时` ("Live") tag.
+  3. **Plan B — `com.apple.WebKit.GPU` Metal Sandbox Fix & `XnuCpuMetal.bundle` Sync Parity (implemented & verified):**
+     - **XNU narrow `file-map-executable` allow-list (`0086-allow-beringia-metal-bundle-mmap.patch`):** permit
+       `VM_PROT_EXECUTE` `mmap()` in `mac_file_check_mmap` specifically for `/Library/GPUBundles/XnuCpuMetal.bundle/`
+       (preserving Sealed SSV, SIP, AMFI/TrustCache, and all other Sandbox.kext restrictions) so Safari's
+       `com.apple.WebKit.GPU` process loads Beringia's GPU-accelerated Metal driver instead of hitting
+       `file system sandbox blocked mmap()` and falling back to software rasterization.
+     - **Single-source `XnuCpuMetal.bundle` staging (`crates/cli/src/desktop/desktop.rs`):** fix
+       `image_patch_unified_ext` to sync the built `XnuCpuMetal.bundle` directly to
+       `/Library/GPUBundles/XnuCpuMetal.bundle` (where `Metal.framework` actually loads it), eliminating silent stale
+       bundle drift between `/Library/Application Support/Beringia/XnuCpuMetal.bundle` and `/Library/GPUBundles/`.
+- **`v1.3.0` — Plan A: Host GPU Hardware Video Decode Passthrough (Native VideoToolbox Paravirtualization, implemented & verified):**
+  1. **Clean-room `BeringiaVideoDecoder.kext` (`AppleVideoToolboxParavirtualizationDriver`):** implements macOS 26.7.5's
+     native x86_64 `VideoToolboxParavirtualizationSupport` 5-method `AppleVideoToolboxParavirtualizationUserClient`
+     interface (already whitelisted in `VTDecoderSandboxProfile.sb` — zero `/System` changes, zero `/Library/Video`
+     plugins, 100% `Sealed: Yes` APFS SSV + SIP + Apple OTA compatible) with kernel `IOSurface` physical page-list
+     extraction and `IOSurface::lockSurface`/`unlockSurface` seed invalidation before frame emission (`Demt`).
+  2. **Dedicated `BERINGIA_GPU_OPEN_VDEC` ring & `beringia-gpud` VDEC engine (`native/include/beringia/vdec.h`, `native/linux/host/gpu.c`, `crates/gpud/src/vdec/`):**
+     reuses Beringia's existing `BERINGIA_GPU_GUEST_MAP_BASE` scatter-gather guest `IOSurface` `mmap` path to serve
+     Apple's `'vtpv'` v6 Atom TLV wire protocol (`decs`, `+dec`, `dsta`, `Dpba`, `dfrm`, `Dbuf`, `Demt`, `dfin`, `dinv`,
+     `-dec`), backed by runtime-`dlopen` NVIDIA NVDEC (`libcuda.so.1` + `libnvcuvid.so.1`) with FIFO `CurrPicIdx` B-frame
+     tracking, AUD access-unit termination, non-blocking session cancel on `dinv`/`-dec`, and `BERINGIA_VDEC=0` /
+     `beringia_vdec=0` software fallback toggles (D3D12 VA-API / FFmpeg multi-core fallback tracked for non-NVIDIA hosts).
+  3. **Full hardware codec coverage & Bilibili green-screen fix (real-hardware verified on macOS 26.7.5):** advertises
+     `VTIsHardwareDecodeSupported = 1` and `IsHardwareAccelerated = 1` for H.264 (`avc1`), HEVC 8/10-bit (`hvc1`), VP9
+     (`vp09`), and AV1 8/10-bit (`av01`); Bilibili `BV1ppSYzgERX` broken H.264 (`ram_avc.mp4`, previously 50/60 green
+     all-zero frames on `AppleH264SW`) now decodes 60/60 frames with 0 all-zero frames and bit-exact ground-truth luma
+     (`avgY=58.3 -> 59.6`), and live dual-window Safari playback of `BV1ppSYzgERX` runs smoothly at 61 fps with 0 crashes
+     and `Sealed: Yes`.
 - **Next-gen roadmap (`v2.0.0`):**
   - **`v2.0.0` (Next-gen platform epoch):** ARM64 world-switch (`fki_arm64` / `kclink`) + Windows on ARM64 + macOS 27
     (Golden Gate) on a dedicated next-gen track.

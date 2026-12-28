@@ -53,6 +53,7 @@ impl Geometry {
 pub struct Piece {
     pub display: u8,
     pub wid: u32,
+    pub pid: i32,
     pub src: (u32, u32, u32, u32),
     pub dst: Rect,
     pub order: u32,
@@ -109,6 +110,7 @@ fn cut(
             Some(Piece {
                 display,
                 wid: w.wid,
+                pid: w.pid,
                 src: (px(x0, sx), px(y0, sy), px(x1, sx) - px(x0, sx), px(y1, sy) - px(y0, sy)),
                 dst: Rect {
                     x: a.0,
@@ -206,6 +208,14 @@ impl Pointer {
 
     pub fn policy(&self) -> RedockPolicy {
         self.policy
+    }
+
+    /// Window ID of the detached display 2 piece currently being dragged, if any.
+    pub fn dragged_wid(&self) -> Option<u32> {
+        match self.origin {
+            Over::Piece(wid) if self.held & LEFT != 0 => Some(wid),
+            _ => None,
+        }
     }
 
     /// Find the display 2 window currently being dragged (and confirm it actually moved, not a click or resize).

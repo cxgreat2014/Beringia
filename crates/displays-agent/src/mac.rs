@@ -666,45 +666,56 @@ impl Platform for Mac {
 
     fn set_dock_autohide(&mut self, enable: bool) {
         use std::process::Command;
-        let read_autohide = || -> bool {
-            Command::new("/usr/bin/defaults")
-                .args(["read", "com.apple.dock", "autohide"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| {
-                    let s = String::from_utf8_lossy(&o.stdout);
-                    let t = s.trim();
-                    t == "1" || t.eq_ignore_ascii_case("true")
-                })
-                .unwrap_or(false)
-        };
-        let apply = |on: bool| {
-            let val = if on { "true" } else { "false" };
-            let _ = Command::new("/usr/bin/defaults")
-                .args(["write", "com.apple.dock", "autohide", "-bool", val])
-                .status();
-            if on {
+        // Never block the main CFRunLoop thread on synchronous `defaults` / `killall Dock` subprocesses:
+        // this process owns CGVirtualDisplay, and blocking its run loop right after a display topology change
+        // stalls WindowServer for seconds.
+        let spawn_apply = |on: bool| {
+            std::thread::spawn(move || {
+                let val = if on { "true" } else { "false" };
                 let _ = Command::new("/usr/bin/defaults")
-                    .args(["write", "com.apple.dock", "autohide-delay", "-float", "0.05"])
+                    .args(["write", "com.apple.dock", "autohide", "-bool", val])
                     .status();
-                let _ = Command::new("/usr/bin/defaults")
-                    .args(["write", "com.apple.dock", "autohide-time-modifier", "-float", "0.25"])
-                    .status();
-            }
-            let _ = Command::new("/usr/bin/killall").arg("Dock").status();
+                if on {
+                    let _ = Command::new("/usr/bin/defaults")
+                        .args(["write", "com.apple.dock", "autohide-delay", "-float", "0.05"])
+                        .status();
+                    let _ = Command::new("/usr/bin/defaults")
+                        .args(["write", "com.apple.dock", "autohide-time-modifier", "-float", "0.25"])
+                        .status();
+                }
+                let _ = Command::new("/usr/bin/killall").arg("Dock").status();
+            });
         };
         if enable {
             if self.dock_saved.is_none() {
-                let was = read_autohide();
+                let was = objc2::rc::autoreleasepool(|_| unsafe {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    let p_cf = CfStr::new(&format!("{home}/Library/Preferences/com.apple.dock.plist"));
+                    let dict: *mut AnyObject =
+                        msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
+                    if dict.is_null() {
+                        return false;
+                    }
+                    let k = CfStr::new("autohide");
+                    let v: *mut AnyObject = msg_send![dict, objectForKey: k.0];
+                    if v.is_null() {
+                        return false;
+                    }
+                    let is_num: bool = msg_send![v, isKindOfClass: class!(NSNumber)];
+                    if is_num {
+                        msg_send![v, boolValue]
+                    } else {
+                        false
+                    }
+                });
                 self.dock_saved = Some(was);
                 if !was {
-                    apply(true);
+                    spawn_apply(true);
                 }
             }
         } else if let Some(was) = self.dock_saved.take() {
             if !was {
-                apply(false);
+                spawn_apply(false);
             }
         }
     }
@@ -1104,12 +1115,224 @@ impl Platform for Mac {
             ensure_ascii_input_source();
         }
     }
+
+    fn app_icon(&mut self, pid: i32) -> Option<String> {
+        running_app_icon_png_b64(pid, 64)
+    }
 }
 
-/// Render the macOS icon of an `.app` bundle (supporting `.icns`, `Assets.car`, and macOS Tahoe Liquid Glass
-/// icons via `NSWorkspace.iconForFile:`) into a square `size x size` PNG encoded as RFC-4648 base64.
-pub fn app_icon_png_b64(app_path: &str, size: u32) -> Option<String> {
+/// Check whether an encoded PNG contains at least 16 visibly non-transparent pixels (`alpha > 8`).
+/// Rejects dummy all-transparent `.icns` placeholders shipped by macOS Tahoe apps like `Books.app`.
+pub fn png_has_visible_pixels(png: &[u8]) -> bool {
+    if png.len() < 32 {
+        return false;
+    }
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let data: *mut AnyObject = msg_send![
+            class!(NSData),
+            dataWithBytes: png.as_ptr() as *const c_void,
+            length: png.len()
+        ];
+        if data.is_null() {
+            return false;
+        }
+        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), imageRepWithData: data];
+        if rep.is_null() {
+            return false;
+        }
+        let has_alpha: bool = msg_send![rep, hasAlpha];
+        if !has_alpha {
+            return true;
+        }
+        let w: isize = msg_send![rep, pixelsWide];
+        let h: isize = msg_send![rep, pixelsHigh];
+        let spp: isize = msg_send![rep, samplesPerPixel];
+        let bps: isize = msg_send![rep, bitsPerSample];
+        let bpr: isize = msg_send![rep, bytesPerRow];
+        let ptr: *const u8 = msg_send![rep, bitmapData];
+        if w <= 0 || h <= 0 || spp < 4 || bps != 8 || bpr <= 0 || ptr.is_null() {
+            return png.len() >= 2000;
+        }
+        let step_x = (w / 32).max(1) as usize;
+        let step_y = (h / 32).max(1) as usize;
+        let mut visible = 0usize;
+        let mut y = 0usize;
+        while y < h as usize {
+            let row = ptr.add(y * bpr as usize);
+            let mut x = 0usize;
+            while x < w as usize {
+                let a = *row.add(x * spp as usize + (spp as usize - 1));
+                if a > 8 {
+                    visible += 1;
+                    if visible >= 16 {
+                        return true;
+                    }
+                }
+                x += step_x;
+            }
+            y += step_y;
+        }
+        false
+    })
+}
+
+/// Render an `NSImage` into a square `size x size` RGBA PNG byte buffer (returning `None` if blank).
+unsafe fn render_nsimage_to_png(img: *mut AnyObject, size: u32) -> Option<Vec<u8>> {
+    if img.is_null() {
+        return None;
+    }
     let sz = size.clamp(16, 256) as isize;
+    let cs = CfStr::new("NSCalibratedRGBColorSpace");
+    let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
+    let rep: *mut AnyObject = msg_send![
+        rep,
+        initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
+        pixelsWide: sz,
+        pixelsHigh: sz,
+        bitsPerSample: 8isize,
+        samplesPerPixel: 4isize,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: cs.0,
+        bytesPerRow: 0isize,
+        bitsPerPixel: 0isize
+    ];
+    if rep.is_null() {
+        return None;
+    }
+    let target_size = CGSize {
+        width: sz as f64,
+        height: sz as f64,
+    };
+    let _: () = msg_send![rep, setSize: target_size];
+    let ctx: *mut AnyObject = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: rep];
+    if ctx.is_null() {
+        objc2::ffi::objc_release(rep.cast());
+        return None;
+    }
+    let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
+    let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: ctx];
+    // NSImageInterpolationHigh = 3
+    let _: () = msg_send![ctx, setImageInterpolation: 3usize];
+    let dst = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: target_size,
+    };
+    let src = CGRect::default();
+    // NSCompositingOperationCopy = 1
+    let _: () = msg_send![img, drawInRect: dst, fromRect: src, operation: 1usize, fraction: 1.0f64];
+    let _: () = msg_send![ctx, flushGraphics];
+    let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+
+    let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+    // NSBitmapImageFileTypePNG = 4
+    let png_data: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: empty];
+    objc2::ffi::objc_release(rep.cast());
+    if png_data.is_null() {
+        return None;
+    }
+    let len: usize = msg_send![png_data, length];
+    if len == 0 || len > 4 * 1024 * 1024 {
+        return None;
+    }
+    let bytes_ptr: *const u8 = msg_send![png_data, bytes];
+    if bytes_ptr.is_null() {
+        return None;
+    }
+    let out = std::slice::from_raw_parts(bytes_ptr, len).to_vec();
+    png_has_visible_pixels(&out).then_some(out)
+}
+
+/// Extract a rendered app icon from `<app_path>/Contents/Resources/Assets.car` via macOS `CoreUI.framework`'s
+/// `CUICatalog` (`CUINamedImage`), working both in root CLI exec and inside the Aqua GUI session. Essential for
+/// macOS Tahoe apps like `Books.app` whose legacy `.icns` is an all-transparent dummy placeholder.
+pub fn extract_assets_car_icon_png(app_path: &str, icon_name: &str, size: u32) -> Option<Vec<u8>> {
+    let car_path = format!("{app_path}/Contents/Resources/Assets.car");
+    if !std::path::Path::new(&car_path).is_file() {
+        return None;
+    }
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let fw_path = CfStr::new("/System/Library/PrivateFrameworks/CoreUI.framework");
+        let bundle: *mut AnyObject = msg_send![class!(NSBundle), bundleWithPath: fw_path.0];
+        if !bundle.is_null() {
+            let _: bool = msg_send![bundle, load];
+        }
+        let Some(cui_cls) = objc2::runtime::AnyClass::get(c"CUICatalog") else {
+            return None;
+        };
+        let Some(named_img_cls) = objc2::runtime::AnyClass::get(c"CUINamedImage") else {
+            return None;
+        };
+        let car_cf = CfStr::new(&car_path);
+        let url: *mut AnyObject = msg_send![class!(NSURL), fileURLWithPath: car_cf.0];
+        if url.is_null() {
+            return None;
+        }
+        let mut err: *mut AnyObject = std::ptr::null_mut();
+        let cat_alloc: *mut AnyObject = msg_send![cui_cls, alloc];
+        let cat: *mut AnyObject = msg_send![cat_alloc, initWithURL: url, error: &mut err];
+        if cat.is_null() {
+            return None;
+        }
+        let mut names = Vec::new();
+        if !icon_name.is_empty() {
+            names.push(icon_name);
+        }
+        if icon_name != "AppIcon" {
+            names.push("AppIcon");
+        }
+        let mut chosen_cg: *mut c_void = std::ptr::null_mut();
+        let mut chosen_w: f64 = 0.0;
+        for name in names {
+            let nm = CfStr::new(name);
+            let imgs: *mut AnyObject = msg_send![cat, imagesWithName: nm.0];
+            if imgs.is_null() {
+                continue;
+            }
+            let cnt: usize = msg_send![imgs, count];
+            for i in 0..cnt {
+                let obj: *mut AnyObject = msg_send![imgs, objectAtIndex: i];
+                if obj.is_null() {
+                    continue;
+                }
+                let is_named: bool = msg_send![obj, isKindOfClass: named_img_cls];
+                if !is_named {
+                    continue;
+                }
+                let cg: *mut c_void = msg_send![obj, image];
+                if cg.is_null() {
+                    continue;
+                }
+                let sz: CGSize = msg_send![obj, size];
+                if chosen_cg.is_null() || sz.width > chosen_w {
+                    chosen_cg = cg;
+                    chosen_w = sz.width;
+                }
+            }
+            if !chosen_cg.is_null() {
+                break;
+            }
+        }
+        let res = if !chosen_cg.is_null() {
+            let sz_f = size.clamp(16, 256) as f64;
+            let ns_alloc: *mut AnyObject = msg_send![class!(NSImage), alloc];
+            let ns_img: *mut AnyObject =
+                msg_send![ns_alloc, initWithCGImage: chosen_cg, size: CGSize { width: sz_f, height: sz_f }];
+            let png = render_nsimage_to_png(ns_img, size);
+            if !ns_img.is_null() {
+                objc2::ffi::objc_release(ns_img.cast());
+            }
+            png
+        } else {
+            None
+        };
+        objc2::ffi::objc_release(cat.cast());
+        res
+    })
+}
+
+/// Render the macOS icon of an `.app` bundle via `NSWorkspace.iconForFile:` (returning `None` if blank).
+pub fn app_icon_png_b64(app_path: &str, size: u32) -> Option<String> {
     objc2::rc::autoreleasepool(|_| unsafe {
         let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
         if ws.is_null() {
@@ -1117,66 +1340,185 @@ pub fn app_icon_png_b64(app_path: &str, size: u32) -> Option<String> {
         }
         let path_cf = CfStr::new(app_path);
         let img: *mut AnyObject = msg_send![ws, iconForFile: path_cf.0];
-        if img.is_null() {
-            return None;
-        }
-        let cs = CfStr::new("NSCalibratedRGBColorSpace");
-        let rep: *mut AnyObject = msg_send![class!(NSBitmapImageRep), alloc];
-        let rep: *mut AnyObject = msg_send![
-            rep,
-            initWithBitmapDataPlanes: std::ptr::null_mut::<*mut u8>(),
-            pixelsWide: sz,
-            pixelsHigh: sz,
-            bitsPerSample: 8isize,
-            samplesPerPixel: 4isize,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: cs.0,
-            bytesPerRow: 0isize,
-            bitsPerPixel: 0isize
-        ];
-        if rep.is_null() {
-            return None;
-        }
-        let target_size = CGSize {
-            width: sz as f64,
-            height: sz as f64,
-        };
-        let _: () = msg_send![rep, setSize: target_size];
-        let ctx: *mut AnyObject = msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: rep];
-        if ctx.is_null() {
-            objc2::ffi::objc_release(rep.cast());
-            return None;
-        }
-        let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
-        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: ctx];
-        let dst = CGRect {
-            origin: CGPoint { x: 0.0, y: 0.0 },
-            size: target_size,
-        };
-        let src = CGRect::default();
-        // NSCompositingOperationCopy = 1
-        let _: () = msg_send![img, drawInRect: dst, fromRect: src, operation: 1usize, fraction: 1.0f64];
-        let _: () = msg_send![ctx, flushGraphics];
-        let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
+        let png = render_nsimage_to_png(img, size)?;
+        png_to_b64(&png)
+    })
+}
 
-        let empty: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
-        // NSBitmapImageFileTypePNG = 4
-        let png_data: *mut AnyObject = msg_send![rep, representationUsingType: 4usize, properties: empty];
-        objc2::ffi::objc_release(rep.cast());
-        if png_data.is_null() {
+/// Render a crisp 64x64 RGBA PNG (base64) for the running macOS app owning `pid` (trying `Assets.car` / `.icns`
+/// bundle resources and `NSRunningApplication.icon` so every detached macOS window gets its own Windows taskbar icon).
+pub fn running_app_icon_png_b64(pid: i32, size: u32) -> Option<String> {
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let app: *mut AnyObject =
+            msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        if app.is_null() {
             return None;
         }
-        let len: usize = msg_send![png_data, length];
-        if len == 0 || len > 4 * 1024 * 1024 {
-            return None;
+        // 1. Try NSRunningApplication.icon directly inside the live Aqua GUI session (fast, covers Tahoe Liquid Glass
+        //    icons, Assets.car apps like Books, and third-party Electron/Chrome/VS Code apps uniformly).
+        let img: *mut AnyObject = msg_send![app, icon];
+        if let Some(png) = render_nsimage_to_png(img, size) {
+            return png_to_b64(&png);
         }
-        let b64_ns: *mut AnyObject = msg_send![png_data, base64EncodedStringWithOptions: 0usize];
-        if b64_ns.is_null() {
-            return None;
+        // 2. Fallback to Assets.car via bundleURL.path if NSRunningApplication.icon was empty.
+        let url: *mut AnyObject = msg_send![app, bundleURL];
+        if !url.is_null() {
+            let p_ns: *mut AnyObject = msg_send![url, path];
+            if !p_ns.is_null() {
+                let bundle_path = string(p_ns.cast());
+                if let Some(png) = extract_assets_car_icon_png(&bundle_path, "AppIcon", size) {
+                    return png_to_b64(&png);
+                }
+            }
         }
-        let b64 = string(b64_ns.cast());
-        (!b64.is_empty()).then_some(b64)
+        None
+    })
+}
+
+unsafe fn png_to_b64(png: &[u8]) -> Option<String> {
+    let data: *mut AnyObject = msg_send![
+        class!(NSData),
+        dataWithBytes: png.as_ptr() as *const c_void,
+        length: png.len()
+    ];
+    if data.is_null() {
+        return None;
+    }
+    let b64_ns: *mut AnyObject = msg_send![data, base64EncodedStringWithOptions: 0usize];
+    if b64_ns.is_null() {
+        return None;
+    }
+    let b64 = string(b64_ns.cast());
+    (!b64.is_empty()).then_some(b64)
+}
+
+/// Read the active macOS console user's preferred `AppleLanguages` (e.g. `["zh-Hans-CN", "en-US"]`) in-process via
+/// Foundation `NSDictionary` (zero subprocesses, works when invoked as root via `beringia exec`).
+pub fn console_user_languages() -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut plist_paths: Vec<String> = Vec::new();
+    if let Ok(meta) = std::fs::metadata("/dev/console") {
+        let uid = meta.uid();
+        if uid >= 500 {
+            unsafe {
+                let pw = libc::getpwuid(uid);
+                if !pw.is_null() && !(*pw).pw_dir.is_null() {
+                    if let Ok(home) = std::ffi::CStr::from_ptr((*pw).pw_dir).to_str() {
+                        plist_paths.push(format!("{home}/Library/Preferences/.GlobalPreferences.plist"));
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let cand = format!("{home}/Library/Preferences/.GlobalPreferences.plist");
+        if !plist_paths.contains(&cand) {
+            plist_paths.push(cand);
+        }
+    }
+    plist_paths.push("/Library/Preferences/.GlobalPreferences.plist".into());
+
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let key = CfStr::new("AppleLanguages");
+        for path in plist_paths {
+            let p_cf = CfStr::new(&path);
+            let dict: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
+            if dict.is_null() {
+                continue;
+            }
+            let arr: *mut AnyObject = msg_send![dict, objectForKey: key.0];
+            if arr.is_null() {
+                continue;
+            }
+            let is_arr: bool = msg_send![arr, isKindOfClass: class!(NSArray)];
+            if !is_arr {
+                continue;
+            }
+            let cnt: usize = msg_send![arr, count];
+            let mut langs = Vec::new();
+            for i in 0..cnt {
+                let item: *mut AnyObject = msg_send![arr, objectAtIndex: i];
+                if !item.is_null() {
+                    let is_str: bool = msg_send![item, isKindOfClass: class!(NSString)];
+                    if is_str {
+                        let s = string(item.cast());
+                        if !s.is_empty() {
+                            langs.push(s);
+                        }
+                    }
+                }
+            }
+            if !langs.is_empty() {
+                return langs;
+            }
+        }
+        Vec::new()
+    })
+}
+
+/// Resolve the localized macOS display name of an `.app` bundle for the given ordered locale candidate keys
+/// (e.g. `["zh_CN", "zh-Hans", "zh"]`) by reading `Contents/Resources/InfoPlist.loctable` and
+/// `Contents/Resources/<lang>.lproj/InfoPlist.strings` in-process via Foundation `NSDictionary`.
+pub fn localized_app_name(bundle_path: &str, locale_candidates: &[String]) -> Option<String> {
+    if locale_candidates.is_empty() {
+        return None;
+    }
+    objc2::rc::autoreleasepool(|_| unsafe {
+        let k_disp = CfStr::new("CFBundleDisplayName");
+        let k_name = CfStr::new("CFBundleName");
+        let read_name = |dict: *mut AnyObject| -> Option<String> {
+            if dict.is_null() {
+                return None;
+            }
+            let is_dict: bool = msg_send![dict, isKindOfClass: class!(NSDictionary)];
+            if !is_dict {
+                return None;
+            }
+            for k in [k_disp.0, k_name.0] {
+                let v: *mut AnyObject = msg_send![dict, objectForKey: k];
+                if !v.is_null() {
+                    let is_str: bool = msg_send![v, isKindOfClass: class!(NSString)];
+                    if is_str {
+                        let s = string(v.cast());
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty() {
+                            return Some(trimmed.to_string());
+                        }
+                    }
+                }
+            }
+            None
+        };
+
+        // 1. Modern macOS compiled InfoPlist.loctable (Books, Calculator, Notes, System Settings, Safari, etc.)
+        let loctable = format!("{bundle_path}/Contents/Resources/InfoPlist.loctable");
+        if std::path::Path::new(&loctable).is_file() {
+            let p_cf = CfStr::new(&loctable);
+            let root: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
+            if !root.is_null() {
+                for loc in locale_candidates {
+                    let l_cf = CfStr::new(loc);
+                    let sub: *mut AnyObject = msg_send![root, objectForKey: l_cf.0];
+                    if let Some(name) = read_name(sub) {
+                        return Some(name);
+                    }
+                }
+            }
+        }
+
+        // 2. Classic <lang>.lproj/InfoPlist.strings (third-party & older macOS apps)
+        for loc in locale_candidates {
+            let strings_path = format!("{bundle_path}/Contents/Resources/{loc}.lproj/InfoPlist.strings");
+            if !std::path::Path::new(&strings_path).is_file() {
+                continue;
+            }
+            let p_cf = CfStr::new(&strings_path);
+            let dict: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
+            if let Some(name) = read_name(dict) {
+                return Some(name);
+            }
+        }
+        None
     })
 }
 

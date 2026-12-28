@@ -18,7 +18,8 @@ use crate::loopdev::{ioc, recv_msg, send_msg, LoopMsg, GPULOOP_CLOSE, GPULOOP_CL
 use crate::ring::{data_size, HDR_PAGE};
 use beringia_abi::{
     beringia_gpu_ring_hdr, BERINGIA_GPU_CLOSED, BERINGIA_GPU_GUEST_MAP_BASE, BERINGIA_GPU_OPEN_CAPTURE,
-    BERINGIA_GPU_OPEN_DISPLAY, BERINGIA_GPU_OPEN_STATE, BERINGIA_GPU_RING_MAGIC, BERINGIA_GPU_RING_VERSION,
+    BERINGIA_GPU_OPEN_DISPLAY, BERINGIA_GPU_OPEN_STATE, BERINGIA_GPU_OPEN_VDEC, BERINGIA_GPU_RING_MAGIC,
+    BERINGIA_GPU_RING_VERSION,
 };
 use beringia_wire::{
     beringia_gpu_eventfd, beringia_gpu_rec, beringia_gpu_rec_type_BERINGIA_GPU_REC_CLOSE as REC_CLOSE,
@@ -264,7 +265,10 @@ impl Device {
         {
             // the host's rule (native/linux/host/gpu.c): a flag it does not know is -EINVAL, the known ones go to the
             // record
-            let mut err = if m.flags & !(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE) != 0 {
+            let mut err = if m.flags
+                & !(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE | BERINGIA_GPU_OPEN_VDEC)
+                != 0
+            {
                 -libc::EINVAL
             } else {
                 check_ring(fds[0], m.ring_size)

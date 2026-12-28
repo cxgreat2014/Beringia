@@ -69,6 +69,8 @@ impl Window {
         }
         // the last picture of macOS, for the off state
         app.model.preview = beringia_app::preview::last_screen_path().and_then(|p| beringia_app::preview::load_png(&p));
+        #[cfg(windows)]
+        configure_win32_taskbar_icon(cc);
         app.state.backdrop = backdrop(cc);
         #[cfg(windows)]
         let tray = {
@@ -117,6 +119,43 @@ impl Window {
                 TrayCmd::Quit => ctx.send_viewport_cmd(ViewportCommand::Close),
             }
         }
+    }
+}
+
+/// Bind the Control Panel HWND to explicit `Beringia.App` AppUserModelID and apply the embedded `beringia.ico`
+/// (with PNG fallback) via `WM_SETICON` + `GCLP_HICON` so Windows 11 Taskbar always displays the crisp Beringia icon
+/// directly instead of any stale Explorer `.exe` icon cache entry.
+#[cfg(windows)]
+fn configure_win32_taskbar_icon(cc: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{HINSTANCE, HWND};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM};
+
+    let Ok(handle) = cc.window_handle() else { return };
+    let RawWindowHandle::Win32(w) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = HWND(w.hwnd.get() as *mut _);
+    beringia_windows::pieces::set_window_app_user_model_id(hwnd, "Beringia.App");
+    // SAFETY: load our embedded resource icon (id 1) or decode WINDOW_PNG and bind it to our own HWND/class.
+    unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
+        let hicon = match LoadIconW(Some(inst), PCWSTR(1 as _)) {
+            Ok(h) if !h.is_invalid() => h,
+            _ => match beringia_windows::pieces::hicon_from_png(beringia_icon::WINDOW_PNG) {
+                Some(owned) => {
+                    let h = owned.0;
+                    std::mem::forget(owned); // process-lifetime window icon
+                    h
+                }
+                None => return,
+            },
+        };
+        beringia_windows::pieces::apply_window_icon(hwnd, hicon);
+        SetClassLongPtrW(hwnd, GCLP_HICON, hicon.0 as isize);
+        SetClassLongPtrW(hwnd, GCLP_HICONSM, hicon.0 as isize);
     }
 }
 

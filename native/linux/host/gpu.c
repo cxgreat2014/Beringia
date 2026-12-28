@@ -108,7 +108,8 @@ long bh_gpu_open(struct bh_instance *inst, bh_u64 ring_pa, unsigned int ring_siz
 
 	if (!g)
 		return -ENODEV;
-	if ((flags & ~(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE)) || !d || !PAGE_ALIGNED(ring_pa))
+	if ((flags & ~(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE | BERINGIA_GPU_OPEN_VDEC)) ||
+	    !d || !PAGE_ALIGNED(ring_pa))
 		return -EINVAL;
 	hdr = bh_phys(inst, ring_pa, ring_size);
 	if (!hdr)

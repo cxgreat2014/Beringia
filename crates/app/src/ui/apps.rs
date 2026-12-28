@@ -98,7 +98,13 @@ pub fn decode_icon_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         }
         png::ColorType::Indexed => return None,
     };
-    (rgba.len() == w * h * 4).then_some((w, h, rgba))
+    if rgba.len() != w * h * 4 {
+        return None;
+    }
+    // Reject completely blank/transparent dummy icons (such as Books.app's legacy 256x256 all-zero .icns).
+    let min_vis = (w * h).min(16).max(1);
+    let visible = rgba.chunks_exact(4).filter(|px| px[3] > 8).take(min_vis).count();
+    (visible >= min_vis).then_some((w, h, rgba))
 }
 
 fn ensure_app_icon<'a>(
@@ -156,10 +162,10 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         app.act(Action::RefreshApps);
     }
 
-    // When a background icon export finishes, drop negative cache entries so fresh PNGs load immediately.
+    // When a background icon export finishes, reload all cached icon textures so newly fixed PNGs replace stale blanks.
     if app.app_icons_gen != app.model.app_icons_gen {
         app.app_icons_gen = app.model.app_icons_gen;
-        app.app_icons.retain(|_, v| v.is_some());
+        app.app_icons.clear();
     }
 
     let mut want_refresh = false;

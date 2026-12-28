@@ -227,21 +227,27 @@ unsafe fn cmd_buf_flush_iosurfaces_once(this: *mut AnyObject, may_skip: bool) {
                 ));
             }
             let mut skip_flush = false;
-            if may_skip && !had_shared_event {
+            if may_skip {
                 let is_d2 = texture_is_display2_canvas(tex.as_ptr());
                 let is_cd = texture_is_coredisplay_surface(tex.as_ptr());
                 if let Some(tst) = xcm_texture_state(tex.as_ptr()) {
                     if let Some(sync_st) = xcm_surface_sync_state(tst.sync.as_ptr()) {
                         // 1. A later command buffer on the same remote texture already supersedes these pixels.
-                        //    Display 2 canvases never leave two copies in a row to prevent starving frames.
-                        let allow_later =
-                            !had_handlers || (is_d2 && !sync_st.left_to_later.swap(true, Ordering::SeqCst));
-                        if allow_later && xcm_later_writer_copies(tst.iosurface, this, tst.sync.as_ptr()) {
+                        //    Display 2 canvases always defer CB1 -> CB2 (even when MTLSharedEvent is encoded on the
+                        //    compositor CB) and never skip twice in a row to prevent starving frames.
+                        let later_exists = xcm_later_writer_copies(tst.iosurface, this, tst.sync.as_ptr());
+                        let allow_later = if is_d2 {
+                            later_exists && !sync_st.left_to_later.swap(true, Ordering::SeqCst)
+                        } else {
+                            !had_shared_event && !had_handlers && later_exists
+                        };
+                        if allow_later {
                             sync_st.left_to_later.store(true, Ordering::SeqCst);
                             st.skipped_iosurface_textures.push(WeakObj::new(tex.as_ptr()));
                             skip_flush = true;
-                        } else if sync_st.gpu_consumed_seq.load(Ordering::Acquire) == this_cb_seq
-                            || sync_st.ever_gpu_consumed.load(Ordering::Acquire)
+                        } else if !had_shared_event
+                            && (sync_st.gpu_consumed_seq.load(Ordering::Acquire) == this_cb_seq
+                                || sync_st.ever_gpu_consumed.load(Ordering::Acquire))
                         {
                             // 2. This surface is consumed on the GPU by a later pass in this process
                             //    (writer_same): skip async readback for Display 1 compositor back-buffers under
@@ -647,6 +653,8 @@ unsafe extern "C" fn cb_wait_until_completed(this: *mut AnyObject, _cmd: Sel) {
                         );
                         if ok {
                             perf_record(PerfKind::WaitExplicit, perf_elapsed(perf));
+                            let is_d2 = texture_is_display2_canvas(tex.as_ptr());
+                            let mut defer_d2_note = false;
                             let mut composed = 0u64;
                             if !tst.sync.is_null() {
                                 let _sl = ObjCSync::lock(tst.sync.as_ptr());
@@ -654,12 +662,22 @@ unsafe extern "C" fn cb_wait_until_completed(this: *mut AnyObject, _cmd: Sel) {
                                     IOSurfaceUnlock(tst.iosurface, 0, ptr::null_mut());
                                 }
                                 if let Some(sync_st) = xcm_surface_sync_state_mut(tst.sync.as_ptr()) {
-                                    let c = sync_st.composed_at.swap(0, Ordering::SeqCst);
-                                    if c != 0 {
-                                        sync_st.composed_last = c;
+                                    // If a later CB is already rendering into this Display 2 canvas (CB1 -> CB2),
+                                    // preserve `composed_at` and let CB2 publish the complete frame instead of
+                                    // emitting a half-rendered / 2-frame-old Display 2 canvas.
+                                    if is_d2
+                                        && xcm_later_writer_copies(tst.iosurface, this, tst.sync.as_ptr())
+                                        && !sync_st.left_to_later.swap(true, Ordering::SeqCst)
+                                    {
+                                        defer_d2_note = true;
+                                    } else {
+                                        let c = sync_st.composed_at.swap(0, Ordering::SeqCst);
+                                        if c != 0 {
+                                            sync_st.composed_last = c;
+                                        }
+                                        composed = sync_st.composed_last;
+                                        sync_st.left_to_later.store(false, Ordering::SeqCst);
                                     }
-                                    composed = sync_st.composed_last;
-                                    sync_st.left_to_later.store(false, Ordering::SeqCst);
                                     sync_st.seed = IOSurfaceGetSeed(tst.iosurface);
                                     sync_st.synced_in = true;
                                 }
@@ -672,7 +690,9 @@ unsafe extern "C" fn cb_wait_until_completed(this: *mut AnyObject, _cmd: Sel) {
                                     st.iosurface_flush_done.store(true, Ordering::SeqCst);
                                 }
                             }
-                            texture_note_display2_frame(tex.as_ptr(), reg_seed, composed);
+                            if !defer_d2_note {
+                                texture_note_display2_frame(tex.as_ptr(), reg_seed, composed);
+                            }
                             cmd_buf_fire_handlers_once(this);
                             cmd_buf_release_retained_once(this);
                             return;

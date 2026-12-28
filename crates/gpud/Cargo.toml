@@ -18,6 +18,7 @@ beringia-abi = { path = "../abi" }
 beringia-shots = { path = "../shots" }
 beringia-wire = { path = "../wire" }
 libc = "0.2"
+plist = { version = "1.7", default-features = false }
 
 [dev-dependencies]
 crc32fast = "1"

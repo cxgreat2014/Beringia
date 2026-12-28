@@ -342,7 +342,57 @@ fn xml_plist_string(xml: &str, key: &str) -> Option<String> {
     )
 }
 
-fn discover_apps() -> Vec<(String, String, String, String, String)> {
+/// Expand macOS `AppleLanguages` BCP-47 tags (e.g. `"zh-Hans-CN"`, `"zh-Hant-TW"`, `"ja-JP"`) into ordered
+/// `InfoPlist.loctable` / `.lproj` lookup keys matching macOS bundle localization rules.
+fn expand_locale_candidates(langs: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        if !s.is_empty() && !out.iter().any(|x| x == s) {
+            out.push(s.to_string());
+        }
+    };
+    for raw in langs {
+        let lang = raw.trim();
+        if lang.is_empty() {
+            continue;
+        }
+        let lower = lang.to_ascii_lowercase();
+        if lower.starts_with("zh-hans") || lower.starts_with("zh_hans") || lower == "zh-cn" || lower == "zh_cn" {
+            for k in ["zh_CN", "zh-Hans", "zh_Hans", "zh-Hans-CN", "zh-CN", "zh"] {
+                push(k);
+            }
+        } else if lower.starts_with("zh-hant") || lower.starts_with("zh_hant") {
+            if lower.ends_with("-hk") || lower.ends_with("_hk") {
+                for k in ["zh_HK", "zh-HK", "zh_TW", "zh-Hant", "zh_Hant", "zh"] {
+                    push(k);
+                }
+            } else {
+                for k in ["zh_TW", "zh-Hant", "zh_Hant", "zh-TW", "zh_HK", "zh"] {
+                    push(k);
+                }
+            }
+        } else {
+            push(lang);
+            let underscored = lang.replace('-', "_");
+            push(&underscored);
+            if let Some((base, _)) = lang.split_once(['-', '_']) {
+                push(base);
+            }
+        }
+    }
+    out
+}
+
+struct DiscoveredApp {
+    name: String,
+    bundle_id: String,
+    version: String,
+    path: String,
+    icon_path: String,
+    icon_name: String,
+}
+
+fn discover_apps() -> Vec<DiscoveredApp> {
     let mut roots: Vec<std::path::PathBuf> = vec![
         std::path::PathBuf::from("/Applications"),
         std::path::PathBuf::from("/System/Applications"),
@@ -355,7 +405,13 @@ fn discover_apps() -> Vec<(String, String, String, String, String)> {
         }
     }
 
-    let mut items: Vec<(String, String, String, String, String)> = Vec::new();
+    #[cfg(target_os = "macos")]
+    let locale_candidates = expand_locale_candidates(&beringia_displays_agent::mac::console_user_languages());
+    #[cfg(not(target_os = "macos"))]
+    let locale_candidates: Vec<String> = Vec::new();
+    let _ = &locale_candidates;
+
+    let mut items: Vec<DiscoveredApp> = Vec::new();
     for root in roots {
         let Ok(rd) = std::fs::read_dir(&root) else { continue };
         for ent in rd.flatten() {
@@ -366,7 +422,13 @@ fn discover_apps() -> Vec<(String, String, String, String, String)> {
             let plist_path = p.join("Contents/Info.plist");
             let xml = read_plist_as_xml(&plist_path).unwrap_or_default();
             let fallback_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("App").to_string();
-            let name = xml_plist_string(&xml, "CFBundleDisplayName")
+            let path_str = p.display().to_string();
+            #[cfg(target_os = "macos")]
+            let localized = beringia_displays_agent::mac::localized_app_name(&path_str, &locale_candidates);
+            #[cfg(not(target_os = "macos"))]
+            let localized: Option<String> = None;
+            let name = localized
+                .or_else(|| xml_plist_string(&xml, "CFBundleDisplayName"))
                 .or_else(|| xml_plist_string(&xml, "CFBundleName"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or(fallback_name);
@@ -375,14 +437,22 @@ fn discover_apps() -> Vec<(String, String, String, String, String)> {
                 continue;
             }
             let version = xml_plist_string(&xml, "CFBundleShortVersionString").unwrap_or_default();
+            let icon_name = xml_plist_string(&xml, "CFBundleIconName").unwrap_or_else(|| "AppIcon".into());
             let icon_path =
                 resolve_icns_path(&p, xml_plist_string(&xml, "CFBundleIconFile").as_deref()).unwrap_or_default();
-            if !items.iter().any(|(_, bid, _, _, _)| bid == &bundle_id) {
-                items.push((name, bundle_id, version, p.display().to_string(), icon_path));
+            if !items.iter().any(|a| a.bundle_id == bundle_id) {
+                items.push(DiscoveredApp {
+                    name,
+                    bundle_id,
+                    version,
+                    path: path_str,
+                    icon_path,
+                    icon_name,
+                });
             }
         }
     }
-    items.sort_by_key(|a| a.0.to_lowercase());
+    items.sort_by_key(|a| a.name.to_lowercase());
     items
 }
 
@@ -392,17 +462,17 @@ fn discover_apps() -> Vec<(String, String, String, String, String)> {
 fn run_list_apps() -> ExitCode {
     let items = discover_apps();
     print!("[");
-    for (i, (name, bid, ver, path, icon)) in items.iter().enumerate() {
+    for (i, a) in items.iter().enumerate() {
         if i > 0 {
             print!(",");
         }
         print!(
             "{{\"name\":{},\"bundle_id\":{},\"version\":{},\"path\":{},\"icon_path\":{}}}",
-            json_str(name),
-            json_str(bid),
-            json_str(ver),
-            json_str(path),
-            json_str(icon)
+            json_str(&a.name),
+            json_str(&a.bundle_id),
+            json_str(&a.version),
+            json_str(&a.path),
+            json_str(&a.icon_path)
         );
     }
     println!("]");
@@ -473,35 +543,40 @@ fn b64_encode(input: &[u8]) -> String {
 }
 
 /// Export real PNG icons for all discovered macOS `.app` bundles as `<bundle_id> <base64_png>` lines.
-/// Reads embedded PNG chunks directly from each app's `.icns` (fast, works as root without Aqua LaunchServices),
-/// falling back to `sips` for legacy non-PNG `.icns` files and `NSWorkspace` for bundles without `.icns`.
+/// Reads embedded PNG chunks directly from each app's `.icns`, verifies the extracted PNG actually has visible
+/// non-transparent pixels (rejecting macOS Tahoe dummy transparent `.icns` stubs such as `Books.app`), and falls
+/// back cleanly to `Assets.car` (`CoreUI` `CUICatalog`), `sips`, and `NSWorkspace`.
 #[cfg(target_os = "macos")]
 fn run_app_icons() -> ExitCode {
     let items = discover_apps();
-    for (_name, bid, _ver, path, icon_path) in items {
-        let png = if !icon_path.is_empty() {
-            std::fs::read(&icon_path)
+    for app in items {
+        let mut png = if !app.icon_path.is_empty() {
+            std::fs::read(&app.icon_path)
                 .ok()
                 .and_then(|raw| extract_best_icns_png(&raw))
+                .filter(|b| beringia_displays_agent::mac::png_has_visible_pixels(b))
                 .or_else(|| {
                     let tmp = format!("/tmp/beringia-icon-{}.png", std::process::id());
                     let ok = Command::new("/usr/bin/sips")
-                        .args(["-s", "format", "png", "-z", "64", "64", &icon_path, "--out", &tmp])
+                        .args(["-s", "format", "png", "-z", "64", "64", &app.icon_path, "--out", &tmp])
                         .stdout(std::process::Stdio::null())
                         .stderr(std::process::Stdio::null())
                         .status()
                         .is_ok_and(|s| s.success());
                     let data = if ok { std::fs::read(&tmp).ok() } else { None };
                     let _ = std::fs::remove_file(&tmp);
-                    data
+                    data.filter(|b| beringia_displays_agent::mac::png_has_visible_pixels(b))
                 })
         } else {
             None
         };
+        if png.is_none() {
+            png = beringia_displays_agent::mac::extract_assets_car_icon_png(&app.path, &app.icon_name, 64);
+        }
         if let Some(bytes) = png {
-            println!("{bid} {}", b64_encode(&bytes));
-        } else if let Some(b64) = beringia_displays_agent::mac::app_icon_png_b64(&path, 64) {
-            println!("{bid} {b64}");
+            println!("{} {}", app.bundle_id, b64_encode(&bytes));
+        } else if let Some(b64) = beringia_displays_agent::mac::app_icon_png_b64(&app.path, 64) {
+            println!("{} {b64}", app.bundle_id);
         }
     }
     ExitCode::SUCCESS
@@ -818,5 +893,17 @@ mod tests {
         let chosen = extract_best_icns_png(&icns).unwrap();
         assert_eq!(chosen, p128);
         assert!(!b64_encode(&chosen).is_empty());
+    }
+
+    #[test]
+    fn expands_macos_bcp47_locale_tags_to_loctable_keys() {
+        let zh = expand_locale_candidates(&["zh-Hans-CN".into(), "en-US".into()]);
+        assert_eq!(zh[0], "zh_CN");
+        assert!(zh.contains(&"zh-Hans".to_string()));
+        assert!(zh.contains(&"en".to_string()));
+
+        let tw = expand_locale_candidates(&["zh-Hant-TW".into()]);
+        assert_eq!(tw[0], "zh_TW");
+        assert!(tw.contains(&"zh-Hant".to_string()));
     }
 }

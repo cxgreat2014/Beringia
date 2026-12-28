@@ -682,10 +682,10 @@ mod system_disk {
         assert!(!m.p("work/system/macos.img").exists());
     }
 
-    /// Every start reads macOS's System volume from the golden image (the image patch), also once the user's disk
-    /// exists: a start without it says so and how to get it back, and leaves the disk alone.
+    /// Once the user's self-contained `system/macos.img` exists in `file` mode, removing the redundant golden image
+    /// (`system.own.img`, 25+ GiB) to reclaim disk space must NOT prevent subsequent starts from reusing `macos.img`.
     #[test]
-    fn a_start_whose_golden_image_is_gone_says_how_to_get_it_back() {
+    fn a_start_reuses_existing_system_disk_after_golden_image_is_removed() {
         let m = Machine::new("sysdisk-golden-gone");
         let g = golden(&m);
         assert!(m
@@ -695,11 +695,8 @@ mod system_disk {
         let disk = m.p("work/system/macos.img");
         fs::remove_file(&g).unwrap();
         let o = m.run(&["disk", "copy", "20261217-130000"], &env(&g, &[]));
-        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
-        let t = text(&o);
-        assert!(t.contains(&format!("the golden image {g} is gone")), "{t}");
-        assert!(t.contains("your system disk is kept"), "{t}");
-        assert!(t.contains("beringia setup --only image.prepare"), "{t}");
+        assert!(o.status.success(), "{}", text(&o));
+        assert_eq!(text(&o).trim(), disk.display().to_string());
         assert!(disk.exists());
         // what ends a run (the harvest) still finds the disk
         let o = m.run(&["disk", "attach", "20261217-120000"], &env(&g, &[]));

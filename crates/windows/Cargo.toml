@@ -17,6 +17,7 @@ beringia-wire = { path = "../wire" }
 beringia-displays = { path = "../displays" }
 
 [target.'cfg(windows)'.dependencies]
+beringia-icon = { path = "../icon", features = ["bytes"] }
 beringia-shots = { path = "../shots" }
 windows = { version = "0.62", features = [
     "Win32_Devices_Display",

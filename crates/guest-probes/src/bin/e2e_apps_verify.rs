@@ -237,6 +237,65 @@ mod macos {
 
     pub fn run() -> i32 {
         let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) == Some("--detach") {
+            let Some(bid) = args.get(1) else {
+                eprintln!("usage: e2e-apps-verify --detach <bundle_id> [d2_offset_x] [y]");
+                return 2;
+            };
+            let d2_off: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(760.0);
+            let target_y: f64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(90.0);
+            let d1 = unsafe { CGDisplayBounds(CGMainDisplayID()) };
+            let agent_bin = "/Library/Application Support/Beringia/BeringiaAgent.app/Contents/MacOS/beringia-agent";
+            let _ = Command::new(agent_bin)
+                .args(["--launch", bid])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let mut found = None;
+            let mut pid = 0;
+            for _ in 0..32 {
+                std::thread::sleep(Duration::from_millis(200));
+                if let Some(p) = running_pid(bid) {
+                    pid = p;
+                    if let Some(w) = find_app_window(p) {
+                        found = Some(w);
+                        break;
+                    }
+                }
+            }
+            let Some(w) = found else {
+                eprintln!("e2e-apps-verify --detach: window for {bid} did not appear");
+                return 1;
+            };
+            let target_x = d1.size.width + d2_off;
+            std::thread::sleep(Duration::from_millis(300));
+            for _ in 0..5 {
+                send_agent(&format!("raise {}\nmove {} {:.0} {:.0}\n", w.wid, w.wid, target_x, target_y));
+                std::thread::sleep(Duration::from_millis(250));
+                if let Some(cur) = find_app_window(pid) {
+                    if cur.x >= d1.size.width + 40.0 {
+                        println!(
+                            "{{\"wid\":{},\"x\":{:.0},\"y\":{:.0},\"w\":{:.0},\"h\":{:.0},\"d1_w\":{:.0}}}",
+                            cur.wid, cur.x, cur.y, cur.w, cur.h, d1.size.width
+                        );
+                        return 0;
+                    }
+                }
+            }
+            let cur = find_app_window(pid).unwrap_or(w);
+            eprintln!(
+                "e2e-apps-verify --detach: {bid} stayed at x={:.0} (d1_w={:.0})",
+                cur.x, d1.size.width
+            );
+            return 1;
+        }
+        if args.first().map(String::as_str) == Some("--quit") {
+            if let Some(bid) = args.get(1) {
+                quit_bundle(bid);
+                return 0;
+            }
+            return 2;
+        }
         let Some(json_path) = args.first() else {
             eprintln!("usage: e2e-apps-verify <apps.json> [--flagship-only]");
             return 2;

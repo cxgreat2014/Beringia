@@ -267,6 +267,9 @@ pub fn read<P: Platform>(agent: &mut Agent<P>, moving: bool) -> (Vec<Msg>, bool)
     if d2.is_none() && agent.read != 0 && moving {
         out.push(Msg::Tick { time: agent.read });
     }
+    if let Some(Msg::Windows { ref list, .. }) = d2 {
+        out.extend(agent.take_missing_icons(list));
+    }
     out.extend(d2.into_iter().chain(d1));
     (out, changed)
 }

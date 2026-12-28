@@ -383,23 +383,14 @@ pub fn system_file(env: &Env, sys: &Sys) -> Result<String, String> {
     Ok(disk.display().to_string())
 }
 
-/// Why a start of the user's own system cannot go on without the golden image, when that is so: the disk exists and
-/// the image is gone. Every start's image patch reads macOS's System volume from the golden image (the disk's own
-/// cannot be mounted beside its Data volume), so the image stays needed after the disk is made.
-pub fn golden_gone(env: &Env) -> Option<String> {
-    let golden = var(env, "BERINGIA_GOLDEN");
-    if var(env, "BERINGIA_DISK_MODE") != "file"
-        || golden.is_empty()
-        || Path::new(golden).is_file()
-        || !system_path(env).is_file()
-    {
-        return None;
-    }
-    Some(format!(
-        "the golden image {golden} is gone: your system disk is kept ({}), but every start reads macOS's System \
-         volume from the golden image; make it again with beringia setup --only image.prepare",
-        system_path(env).display()
-    ))
+/// Whether a start of the user's own system disk is missing its golden image.
+///
+/// Once `system/macos.img` already exists in `file` mode, it is a self-contained APFS container (System + Data +
+/// Preboot) and normal desktop boots (`copy-into`, `windows-share`, `guest-agent`) only touch the Data volume, so
+/// deleting the redundant 25+ GiB golden image (`system.own.img`) after initial setup must NOT block booting.
+/// Only `system_file()` requires the golden image on first creation when `macos.img` does not yet exist.
+pub fn golden_gone(_env: &Env) -> Option<String> {
+    None
 }
 
 /// Whether `beringia disk reset` must run again through sudo: the disk exists (`owner`, its uid) and is not the

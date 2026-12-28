@@ -21,7 +21,7 @@ use beringia_kc::{deps, extract, kpibind, macho, skeleton};
 use crate::run::common::{log, var};
 
 /// Beringia's kexts in the full-system collection, in link order after Apple's.
-pub const BERINGIA_KEXTS: [&str; 9] = [
+pub const BERINGIA_KEXTS: [&str; 10] = [
     "BeringiaDisk",
     "BeringiaSMC",
     "BeringiaFramebuffer",
@@ -31,6 +31,7 @@ pub const BERINGIA_KEXTS: [&str; 9] = [
     "BeringiaSMB",
     "BeringiaFS",
     "BeringiaAudio",
+    "BeringiaVideoDecoder",
 ];
 
 fn get(env: &Env, name: &str) -> Option<String> {

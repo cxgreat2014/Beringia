@@ -86,24 +86,69 @@ fn windres() -> String {
     }
 }
 
-/// For a build script: when the target is Windows (GNU, as xtask::windows builds), compile the resource script with
-/// windres and link its object into the package's programs (`cargo:rustc-link-arg-bins`), so Explorer, the taskbar
-/// and Alt+Tab show the icon. For other targets it does nothing.
+/// Locate Windows SDK `rc.exe` for MSVC builds (checks `RC`, `PATH`, then standard Windows Kits 10 bin dirs).
+fn find_msvc_rc() -> Option<PathBuf> {
+    if let Ok(rc) = std::env::var("RC") {
+        let p = PathBuf::from(&rc);
+        if !rc.is_empty() && p.is_file() {
+            return Some(p);
+        }
+    }
+    if Command::new("rc.exe")
+        .arg("/?")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+    {
+        return Some(PathBuf::from("rc.exe"));
+    }
+    let kits = Path::new(r"C:\Program Files (x86)\Windows Kits\10\bin");
+    if let Ok(rd) = std::fs::read_dir(kits) {
+        let mut versions: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        versions.sort();
+        for dir in versions.into_iter().rev() {
+            let cand = dir.join("x64").join("rc.exe");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// For a build script: when the target is Windows (GNU via `windres` or MSVC via Windows SDK `rc.exe`), compile the
+/// resource script and link it into the package's programs (`cargo:rustc-link-arg-bins`), so Explorer, the taskbar
+/// and Alt+Tab show the Beringia icon. For other targets it does nothing.
 pub fn embed() {
     let ico = Path::new(ASSETS).join("beringia.ico");
     println!("cargo:rerun-if-changed={}", ico.display());
     println!("cargo:rerun-if-env-changed=WINDRES");
+    println!("cargo:rerun-if-env-changed=RC");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
-        return;
-    }
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        println!("cargo:warning=beringia-icon: no icon for an MSVC build (windres makes a GNU object)");
         return;
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR, set for a build script"));
     let rc = out.join("beringia-icon.rc");
-    let obj = out.join("beringia-icon.o");
     std::fs::write(&rc, rc_text(&ico)).unwrap_or_else(|e| panic!("{}: {e}", rc.display()));
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let Some(rc_exe) = find_msvc_rc() else {
+            println!("cargo:warning=beringia-icon: rc.exe not found; executable will rely on runtime WM_SETICON");
+            return;
+        };
+        let res = out.join("beringia-icon.res");
+        let status = Command::new(&rc_exe)
+            .arg("/nologo")
+            .arg("/fo")
+            .arg(&res)
+            .arg(&rc)
+            .status()
+            .unwrap_or_else(|e| panic!("{}: {e}", rc_exe.display()));
+        assert!(status.success(), "{} {}: {status}", rc_exe.display(), rc.display());
+        println!("cargo:rustc-link-arg-bins={}", res.display());
+        return;
+    }
+    let obj = out.join("beringia-icon.o");
     let windres = windres();
     let status = Command::new(&windres)
         .arg("--input")

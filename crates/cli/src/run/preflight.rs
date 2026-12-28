@@ -162,6 +162,9 @@ pub struct Request<'a> {
     pub host: Host,
     /// BERINGIA_GATE_STRICT_HOST=1: a high load refuses the boot
     pub strict: bool,
+    /// True when `BERINGIA_DISK_MODE=file` already has an existing self-contained `system/macos.img`
+    /// so deleting the redundant 25+ GiB golden image (`system.own.img`) does not block booting.
+    pub system_disk_present: bool,
 }
 
 /// Check the gate; on success write the run's preflight.json and preflight.env. The refusals go to `err`, each line
@@ -201,8 +204,10 @@ pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
             }
         }
     }
-    if let Some(g) = golden.filter(|g| !g.is_file()) {
-        errors.push(format!("golden not found: {}", g.display()));
+    if !q.system_disk_present {
+        if let Some(g) = golden.filter(|g| !g.is_file()) {
+            errors.push(format!("golden not found: {}", g.display()));
+        }
     }
     let (host_errors, host_warnings) = host_problems(&q.host, q.strict);
     errors.extend(host_errors);
@@ -232,8 +237,8 @@ pub fn preflight(q: &Request, err: &mut dyn Write) -> Result<(), String> {
     }
     // computed once per image (kept beside it): reading the 40 GiB image was 29 s of every boot
     let golden_sha = match golden {
-        Some(g) => crate::install::warm::digest(g)?,
-        None => String::new(),
+        Some(g) if g.is_file() => crate::install::warm::digest(g)?,
+        _ => String::new(),
     };
     let golden_text = golden.map(|g| g.display().to_string()).unwrap_or_default();
     let data = json!({
@@ -374,6 +379,7 @@ mod tests {
                 account,
                 host,
                 strict,
+                system_disk_present: false,
             };
             let ok = preflight(&q, &mut err).is_ok();
             (ok, String::from_utf8(err).unwrap())
@@ -526,9 +532,19 @@ mod tests {
             account: Account::Ready,
             host: Host::default(),
             strict: false,
+            system_disk_present: false,
         };
         assert!(preflight(&q, &mut err).is_ok(), "{}", String::from_utf8_lossy(&err));
         assert!(t.read("preflight.env").contains("commit=abc123\ngit_dirty=0\n"));
+
+        // Existing self-contained system/macos.img passes preflight even after golden image is removed.
+        fs::remove_file(&golden).unwrap();
+        let mut err2 = Vec::new();
+        let q2 = Request {
+            system_disk_present: true,
+            ..q
+        };
+        assert!(preflight(&q2, &mut err2).is_ok(), "{}", String::from_utf8_lossy(&err2));
     }
 
     #[test]

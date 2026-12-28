@@ -36,6 +36,10 @@ impl DropZone {
         }
     }
 
+    pub fn hwnd(&self) -> Option<HWND> {
+        self.hwnd
+    }
+
     fn ensure(&mut self) -> Option<HWND> {
         if let Some(h) = self.hwnd {
             return Some(h);

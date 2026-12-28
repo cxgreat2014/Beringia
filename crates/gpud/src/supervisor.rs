@@ -36,9 +36,10 @@ use crate::revoke;
 use crate::ring::HDR_PAGE;
 use crate::ringio::spin_ns_from_env;
 use crate::serving::{self, Config};
+use crate::vdec::VdecRing;
 use beringia_abi::{
     beringia_gpu_ring_hdr, BERINGIA_GPU_DEAD, BERINGIA_GPU_OPEN_CAPTURE, BERINGIA_GPU_OPEN_DISPLAY,
-    BERINGIA_GPU_OPEN_STATE,
+    BERINGIA_GPU_OPEN_STATE, BERINGIA_GPU_OPEN_VDEC,
 };
 use beringia_wire::{
     beringia_gpu_rec_type_BERINGIA_GPU_REC_CLOSE as REC_CLOSE, beringia_gpu_rec_type_BERINGIA_GPU_REC_OPEN as REC_OPEN,
@@ -101,6 +102,7 @@ pub struct Supervisor {
     instance: u32,
     stats_at: u64,
     cap: Vec<Option<CaptureRing>>, // the capture rings mapped and served here
+    vdec: Vec<Option<VdecRing>>,   // paravirtualized VideoToolbox decode rings served on worker threads
     registry: Option<Registry>,    // made at the first capture ring
     link2: Option<Link2Server>,
     test_sink: bool,      // BERINGIA_CAPTURE_SINK
@@ -262,6 +264,39 @@ impl Supervisor {
             );
         } else {
             eprintln!("beringia-gpud: ring {id}: capture ring closed");
+        }
+    }
+
+    fn vdec_open(&mut self, id: u32, ring_size: u32) -> bool {
+        self.vdec_close(id);
+        let Some(bell) = self.dev.bell(id) else {
+            eprintln!("beringia-gpud: ring {id}: vdec ring: no doorbell: {}", last());
+            return false;
+        };
+        let Some(base) = self.dev.map(id, ring_size as usize) else {
+            eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): vdec ring: cannot map it");
+            return false;
+        };
+        // SAFETY: base maps ring_size bytes of the ring; VdecRing owns the mapping from here
+        match unsafe { VdecRing::open(id, base, ring_size as usize, bell, self.dev.fd()) } {
+            Ok(v) => {
+                self.vdec[id as usize] = Some(v);
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): vdec ring open (hardware video decode)");
+                true
+            }
+            Err(why) => {
+                // SAFETY: unmap the mapping just made
+                unsafe { libc::munmap(base as *mut libc::c_void, ring_size as usize) };
+                eprintln!("beringia-gpud: ring {id} ({ring_size} bytes): vdec ring: {why}");
+                false
+            }
+        }
+    }
+
+    fn vdec_close(&mut self, id: u32) {
+        if let Some(v) = self.vdec[id as usize].take() {
+            v.close();
+            eprintln!("beringia-gpud: ring {id}: vdec ring closed");
         }
     }
 
@@ -733,6 +768,24 @@ impl Supervisor {
             return;
         }
         if rec.type_ == REC_OPEN {
+            if rec.flags & BERINGIA_GPU_OPEN_VDEC != 0 {
+                self.capture_close(id);
+                if self.display[i] {
+                    self.display_unmap(id);
+                    self.display[i] = false;
+                }
+                if self.kids[i].pid != 0 {
+                    Self::kill_and_wait(self.kids[i].pid);
+                    self.kids[i].pid = 0;
+                    self.close_image_channel(i);
+                    self.images.drop_ring(id);
+                }
+                if !self.vdec_open(id, rec.ring_size) {
+                    self.mark_dead(id, true);
+                }
+                return;
+            }
+            self.vdec_close(id);
             if rec.flags & BERINGIA_GPU_OPEN_CAPTURE != 0 {
                 // the capture agent's ring: served here, not forked
                 if self.display[i] {
@@ -854,7 +907,10 @@ impl Supervisor {
             );
             self.warm_start(); // the next ring's
         } else if rec.type_ == REC_CLOSE {
-            if self.cap[i].is_some() {
+            if self.vdec[i].is_some() {
+                self.vdec_close(id);
+                self.confirm_close(id);
+            } else if self.cap[i].is_some() {
                 // the supervisor's own: unmap first, then let the host close it
                 self.capture_close(id);
                 self.confirm_close(id);
@@ -898,6 +954,12 @@ impl Supervisor {
         for id in 0..MAX_RINGS {
             if self.disp[id].is_some() {
                 self.display_unmap(id as u32); // the device's release marks the ring DEAD; this ring is never rung
+                d += 1;
+            }
+        }
+        for id in 0..MAX_RINGS {
+            if self.vdec[id].is_some() {
+                self.vdec_close(id as u32);
                 d += 1;
             }
         }
@@ -1208,6 +1270,7 @@ pub fn supervise(spec: &str, instance: u32, cfg: Config) -> i32 {
         instance,
         stats_at: STATS_MS,
         cap: (0..MAX_RINGS).map(|_| None).collect(),
+        vdec: (0..MAX_RINGS).map(|_| None).collect(),
         registry: None,
         link2: relay,
         test_sink,

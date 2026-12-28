@@ -244,23 +244,51 @@ impl Ctx {
     }
 
     fn win_ps(&self, ps_script: &str) -> Result<(i32, String), String> {
-        let mut utf16 = Vec::with_capacity(ps_script.len() * 2);
-        for u in ps_script.encode_utf16() {
-            utf16.extend_from_slice(&u.to_le_bytes());
-        }
-        let encoded = b64_encode(&utf16);
-        let out = Command::new("powershell.exe")
-            .current_dir("/mnt/c")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-EncodedCommand",
-                &encoded,
-            ])
-            .output()
-            .map_err(|e| format!("powershell.exe: {e}"))?;
+        let out = if ps_script.len() > 3000 {
+            let dir = PathBuf::from("/mnt/c/Users/Public/beringia-e2e");
+            let _ = fs::create_dir_all(&dir);
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let name = format!("e2e-ps-{}-{ts}.ps1", std::process::id());
+            let wsl_path = dir.join(&name);
+            let win_path = format!("C:\\Users\\Public\\beringia-e2e\\{name}");
+            let mut bytes = vec![0xEF, 0xBB, 0xBF]; // UTF-8 BOM for Windows PowerShell 5.1
+            bytes.extend_from_slice(ps_script.as_bytes());
+            fs::write(&wsl_path, &bytes).map_err(|e| format!("write {}: {e}", wsl_path.display()))?;
+            let res = Command::new("powershell.exe")
+                .current_dir("/mnt/c")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    &win_path,
+                ])
+                .output();
+            let _ = fs::remove_file(&wsl_path);
+            res.map_err(|e| format!("powershell.exe: {e}"))?
+        } else {
+            let mut utf16 = Vec::with_capacity(ps_script.len() * 2);
+            for u in ps_script.encode_utf16() {
+                utf16.extend_from_slice(&u.to_le_bytes());
+            }
+            let encoded = b64_encode(&utf16);
+            Command::new("powershell.exe")
+                .current_dir("/mnt/c")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    &encoded,
+                ])
+                .output()
+                .map_err(|e| format!("powershell.exe: {e}"))?
+        };
         let code = out.status.code().unwrap_or(1);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         if code == 0 {
@@ -289,11 +317,14 @@ impl Ctx {
     fn ensure_probes_built(&self) -> Result<PathBuf, String> {
         let dir = self.root.join("target/x86_64-apple-darwin/release");
         let names = ["e2e-metal-selftest", "e2e-cursor-bench", "e2e-apps-verify"];
+        let pub_dir = PathBuf::from("/mnt/c/Users/Public/beringia-e2e");
         let env = beringia_core::Env::load(&self.root).map_err(|e| e.to_string())?;
         let build = env.build().map_err(|e| e.to_string())?;
         let tools_dir = build.join("tools/macos");
-        let missing = names.iter().any(|n| !tools_dir.join(n).is_file());
-        if missing {
+        let in_tools = names.iter().all(|n| tools_dir.join(n).is_file());
+        let in_target = names.iter().all(|n| dir.join(n).is_file());
+        let in_pub = names.iter().all(|n| pub_dir.join(n).is_file());
+        if !in_tools && !in_target && !in_pub {
             eprintln!("==> e2e: building macOS native E2E probes via cargo xtask macos");
             let code = crate::macos::build(
                 &self.root,
@@ -307,15 +338,18 @@ impl Ctx {
                 return Err(format!("cargo xtask macos probes failed with exit {code}"));
             }
         }
-        let pub_dir = PathBuf::from("/mnt/c/Users/Public/beringia-e2e");
         fs::create_dir_all(&pub_dir).map_err(|e| format!("mkdir {}: {e}", pub_dir.display()))?;
         for n in names {
             let src = if tools_dir.join(n).is_file() {
-                tools_dir.join(n)
+                Some(tools_dir.join(n))
+            } else if dir.join(n).is_file() {
+                Some(dir.join(n))
             } else {
-                dir.join(n)
+                None
             };
-            fs::copy(&src, pub_dir.join(n)).map_err(|e| format!("copy {} -> pub: {e}", src.display()))?;
+            if let Some(src) = src {
+                fs::copy(&src, pub_dir.join(n)).map_err(|e| format!("copy {} -> pub: {e}", src.display()))?;
+            }
         }
         Ok(pub_dir)
     }
@@ -592,6 +626,7 @@ public static class BeringiaWin32 {
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hWnd, StringBuilder sb, int max);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT p);
@@ -719,6 +754,9 @@ foreach ($p in $procs) {{ [void]$pids.Add([uint32]$p.ProcessId) }}
 if ($pids.Count -eq 0) {{ Write-Output "null"; exit 0 }}
 $best = $null
 foreach ($h in [BeringiaWin32]::WindowsForPids($pids)) {{
+    $sb = New-Object System.Text.StringBuilder 64
+    [void][BeringiaWin32]::GetClassNameW($h, $sb, $sb.Capacity)
+    if ($sb.ToString() -ne "BeringiaDesktop") {{ continue }}
     $cr = New-Object BeringiaWin32+RECT
     [void][BeringiaWin32]::GetClientRect($h, [ref]$cr)
     $w = $cr.Right - $cr.Left; $ht = $cr.Bottom - $cr.Top
@@ -893,8 +931,9 @@ $cds = New-Object BeringiaWin32+COPYDATASTRUCT
 $cds.dwData = [IntPtr]::new(0x42524743)
 $cds.cbData = $bytes.Length
 $cds.lpData = $ptr
-[void][BeringiaWin32]::SendMessage([IntPtr]::new({hwnd}), 0x004A, [IntPtr]::Zero, [ref]$cds)
+$ret = [BeringiaWin32]::SendMessage([IntPtr]::new({hwnd}), 0x004A, [IntPtr]::Zero, [ref]$cds)
 [System.Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
+if ($ret.ToInt64() -eq 0) {{ Write-Error "WM_COPYDATA rejected by hwnd {hwnd} for {key}={value}"; exit 1 }}
 "#
         );
         self.win_ps_ok(&ps)?;
@@ -926,16 +965,24 @@ struct DesktopSession {
 
 impl DesktopSession {
     fn start(ctx: &Ctx) -> Result<Self, String> {
+        let (_, link) = ctx.wsl_sh("readlink /usr/local/bin/beringia 2>/dev/null || true")?;
+        if link.trim() != "/opt/beringia/target/release/beringia" {
+            return Err(format!(
+                "/usr/local/bin/beringia symlink broken (got {:?}, expected /opt/beringia/target/release/beringia)",
+                link.trim()
+            ));
+        }
+        let win_install_dir = wsl_to_win_path(&ctx.install_dir)?;
         let mut child = Command::new("wsl.exe")
             .args([
                 "-d",
                 &ctx.distro,
                 "--cd",
-                "/",
+                &win_install_dir,
                 "--",
                 "bash",
                 "-lc",
-                "BERINGIA_EMIT_PHASES=1 /opt/beringia/target/release/beringia start --json",
+                "BERINGIA_EMIT_PHASES=1 beringia start --json",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1510,7 +1557,8 @@ if ([string]::IsNullOrEmpty($t)) {{ "" }} else {{
 }
 
 // ---------------------------------------------------------------------------
-// E2E-04: Desktop Modes (Window <-> Borderless <-> Coherence) & Dock Autohide
+// E2E-04: Desktop Modes (Window <-> Borderless <-> Coherence) + Real Hybrid
+// Detached-Window Drag 4-Metric Probe & Visual Contact Sheet
 // ---------------------------------------------------------------------------
 
 fn run_e2e_04(ctx: &Ctx) -> Result<String, String> {
@@ -1518,12 +1566,573 @@ fn run_e2e_04(ctx: &Ctx) -> Result<String, String> {
     let win = ctx.wait_desktop_window(Duration::from_secs(15))?;
     let pub_start = ctx.relay_published();
 
-    // Switch Window -> Borderless -> Coherence (windows) -> Borderless -> Window via real WM_COPYDATA live config
-    for mode in ["desktop", "borderless", "windows", "borderless", "desktop"] {
+    // 1. Verify mode switches: Window -> Borderless -> Coherence (windows) -> Borderless
+    for mode in ["desktop", "borderless", "windows", "borderless"] {
         eprintln!("  [E2E-04] switching display.mode -> {mode}");
         ctx.send_live_config(win.hwnd, "display.mode", mode)?;
-        thread::sleep(Duration::from_secs(2));
+        thread::sleep(Duration::from_millis(2500));
     }
+
+    // 2. Real Hybrid Detached-Window Drag 4-Metric Probe + Visual Contact Sheet (interactive desktop)
+    let mut drag_summary = "headless_skip".to_string();
+    if !ctx.headless {
+        // Minimize BeringiaDesktop so Display 1 stays at its clean native resolution (zero Display 1/2 origin
+        // overlap) while leaving the entire Windows primary work area unobstructed for detached-window dragging.
+        ctx.show_window(win.hwnd, 6 /* SW_MINIMIZE */)?;
+        thread::sleep(Duration::from_millis(600));
+
+        // Close any stray leftover utility windows (e.g. Boot Camp Assistant from prior app-launch sweeps)
+        // and launch System Settings (macOS Tahoe Liquid Glass) strictly into the center of Display 2
+        // (d1_w + 400, 100 -> Display 2 x=400..1123, huge margins on all four sides, zero clipping).
+        let _ = ctx.guest_exec("killall 'Boot Camp Assistant' 2>/dev/null || true");
+        let detach_out =
+            ctx.guest_exec_aqua_ok("/tmp/e2e-apps-verify --detach com.apple.systempreferences 400 100")?;
+        eprintln!("  [E2E-04] detach System Settings -> {}", detach_out.trim());
+        thread::sleep(Duration::from_millis(1200));
+
+        eprintln!("  [E2E-04] running real detached-window 4-metric drag & DWM visual audit...");
+        let _ = fs::create_dir_all("/mnt/c/Users/Public/beringia-e2e/visual");
+        let ps_drag = format!(
+            r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -ReferencedAssemblies System.Drawing,System.Windows.Forms -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+public static class BeringiaDragAudit {{
+    [StructLayout(LayoutKind.Sequential)] public struct RECT {{ public int Left, Top, Right, Bottom; }}
+    [StructLayout(LayoutKind.Sequential)] public struct POINT {{ public int X, Y; }}
+    [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT {{ public int dx, dy; public uint mouseData, dwFlags, time; public IntPtr dwExtraInfo; }}
+    [StructLayout(LayoutKind.Sequential)] public struct INPUT {{ public uint type; public MOUSEINPUT mi; }}
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
+    [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")] public static extern int GetSystemMetrics(int nIndex);
+    [DllImport("user32.dll")] public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr val);
+    [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint uPeriod);
+    [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint uPeriod);
+
+    static void SendMouse(int sx, int sy, uint flags) {{
+        int vx = GetSystemMetrics(76); int vy = GetSystemMetrics(77);
+        int vw = Math.Max(1, GetSystemMetrics(78)); int vh = Math.Max(1, GetSystemMetrics(79));
+        int nx = (int)Math.Round(((sx - vx) * 65535.0) / Math.Max(1, vw - 1));
+        int ny = (int)Math.Round(((sy - vy) * 65535.0) / Math.Max(1, vh - 1));
+        var inp = new INPUT[1];
+        inp[0].type = 0;
+        inp[0].mi.dx = nx; inp[0].mi.dy = ny;
+        inp[0].mi.dwFlags = flags | 0x8000 | 0x4000;
+        SendInput(1, inp, Marshal.SizeOf(typeof(INPUT)));
+    }}
+
+    static IntPtr FindTargetSurface(uint targetPid, bool strictNamed) {{
+        IntPtr named = IntPtr.Zero;
+        IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
+        EnumWindows((h, l) => {{
+            if (!IsWindowVisible(h)) return true;
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p != targetPid) return true;
+            var sb = new StringBuilder(64);
+            GetClassNameW(h, sb, sb.Capacity);
+            if (sb.ToString() != "BeringiaSurface") return true;
+            RECT r; GetWindowRect(h, out r);
+            long w = r.Right - r.Left, ht = r.Bottom - r.Top;
+            if (w >= 200 && ht >= 200) {{
+                var tb = new StringBuilder(128);
+                GetWindowTextW(h, tb, tb.Capacity);
+                string title = tb.ToString();
+                if (title.Contains("系统设置") || title.Contains("System Settings") || title.Contains("通用") || title.Contains("General")) {{ named = h; }}
+                if (w * ht > bestArea) {{ bestArea = w * ht; best = h; }}
+            }}
+            return true;
+        }}, IntPtr.Zero);
+        if (named != IntPtr.Zero) return named;
+        return strictNamed ? IntPtr.Zero : best;
+    }}
+
+    static byte[] CaptureRgb(Rectangle area, out int stride) {{
+        using (var bmp = new Bitmap(area.Width, area.Height, PixelFormat.Format24bppRgb)) {{
+            using (var g = Graphics.FromImage(bmp)) {{
+                g.CopyFromScreen(area.Left, area.Top, 0, 0, area.Size, CopyPixelOperation.SourceCopy);
+            }}
+            var bd = bmp.LockBits(new Rectangle(0, 0, area.Width, area.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+            stride = bd.Stride;
+            var buf = new byte[stride * area.Height];
+            Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+            bmp.UnlockBits(bd);
+            return buf;
+        }}
+    }}
+
+    static Bitmap BufferToBitmap(byte[] buf, int w, int h, int stride) {{
+        var bmp = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+        var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+        Marshal.Copy(buf, 0, bd.Scan0, Math.Min(buf.Length, bd.Stride * h));
+        bmp.UnlockBits(bd);
+        return bmp;
+    }}
+
+    struct FrameSnap {{
+        public double tMs;
+        public RECT rect;
+        public byte[] rgb;
+        public int stride;
+    }}
+
+    public static string Run(long deskHwndLong, uint targetPid, string outPng) {{
+        SetProcessDpiAwarenessContext((IntPtr)(-4));
+        timeBeginPeriod(1);
+        try {{
+            IntPtr deskHwnd = new IntPtr(deskHwndLong);
+            RECT deskR; GetWindowRect(deskHwnd, out deskR);
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+
+            IntPtr surf = IntPtr.Zero;
+            for (int i = 0; i < 45; i++) {{
+                surf = FindTargetSurface(targetPid, true);
+                if (surf != IntPtr.Zero) break;
+                Thread.Sleep(250);
+            }}
+            if (surf == IntPtr.Zero) surf = FindTargetSurface(targetPid, false);
+            if (surf == IntPtr.Zero) return "{{\"error\":\"no visible BeringiaSurface HWND found in borderless mode\"}}";
+
+            // Bring detached window cleanly to foreground on both Windows AND macOS (one focus click raises it
+            // above any other open macOS app like Safari on Display 2) BEFORE capturing pre-drag baseline.
+            SetWindowPos(surf, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002); // HWND_TOPMOST
+            SetWindowPos(surf, (IntPtr)(-2), 0, 0, 0, 0, 0x0001 | 0x0002); // HWND_NOTOPMOST
+            SetForegroundWindow(surf);
+            Thread.Sleep(350);
+            RECT focusR; GetWindowRect(surf, out focusR);
+            int fx0 = focusR.Left + ((focusR.Right - focusR.Left) * 2) / 3 - 48, fy0 = focusR.Top + 20;
+            SendMouse(fx0, fy0, 0x0001); Thread.Sleep(30);
+            SendMouse(fx0, fy0, 0x0002); Thread.Sleep(30);
+            SendMouse(fx0, fy0, 0x0004); Thread.Sleep(550);
+
+            RECT sr; GetWindowRect(surf, out sr);
+            int sw = sr.Right - sr.Left, sh = sr.Bottom - sr.Top;
+
+            // Choose drag direction dynamically to stay strictly outside BeringiaDesktop and inside workArea
+            int availRight = (wa.Right - 24) - sr.Right;
+            int minLeftBound = (deskR.Right > wa.Left && deskR.Right < wa.Right) ? (deskR.Right + 24) : (wa.Left + 24);
+            int availLeft = sr.Left - minLeftBound;
+            int availDown = (wa.Bottom - 24) - sr.Bottom;
+            int availUp = sr.Top - (wa.Top + 24);
+            int dx1 = availRight >= 160 ? Math.Min(240, availRight)
+                    : (availLeft >= 160 ? -Math.Min(240, availLeft) : Math.Max(-140, Math.Min(140, availRight - availLeft)));
+            int dy1 = availDown >= 120 ? Math.Min(160, availDown)
+                    : (availUp >= 120 ? -Math.Min(160, availUp) : Math.Max(-100, Math.Min(100, availDown - availUp)));
+            int dx2 = -(int)(dx1 * 0.72);
+            int dy2 = -(int)(dy1 * 0.65);
+
+            int minL = Math.Min(sr.Left, Math.Min(sr.Left + dx1, sr.Left + dx1 + dx2));
+            int maxR = Math.Max(sr.Right, Math.Max(sr.Right + dx1, sr.Right + dx1 + dx2));
+            int minT = Math.Min(sr.Top, Math.Min(sr.Top + dy1, sr.Top + dy1 + dy2));
+            int maxB = Math.Max(sr.Bottom, Math.Max(sr.Bottom + dy1, sr.Bottom + dy1 + dy2));
+            int ax0 = Math.Max(wa.Left, minL - 32);
+            int ay0 = Math.Max(wa.Top, minT - 32);
+            int ax1 = Math.Min(wa.Right, maxR + 32);
+            int ay1 = Math.Min(wa.Bottom, maxB + 32);
+            Rectangle arena = new Rectangle(ax0, ay0, Math.Max(64, ax1 - ax0), Math.Max(64, ay1 - ay0));
+
+            // Capture clean pre-drag arena (still foreground window + untouched clean desktop background)
+            Thread.Sleep(250);
+            int preStride;
+            byte[] preRgb = CaptureRgb(arena, out preStride);
+            RECT preRect; GetWindowRect(surf, out preRect);
+            // Grab the empty right-center titlebar above the detail pane (clear of traffic lights and `< >` nav buttons)
+            int grabX = preRect.Left + (sw * 2) / 3;
+            int grabY = preRect.Top + 20;
+            int offX = preRect.Left - grabX;
+            int offY = preRect.Top - grabY;
+
+            SetForegroundWindow(surf);
+            SendMouse(grabX, grabY, 0x0001); Thread.Sleep(40);
+            SendMouse(grabX, grabY, 0x0002); Thread.Sleep(50);
+
+            var swClock = Stopwatch.StartNew();
+            var snaps = new List<FrameSnap>();
+            var lags = new List<double>();
+            int distinctMoves = 0;
+            double firstMoveMs = -1, lastMoveMs = -1;
+            int prevLx = preRect.Left, prevLy = preRect.Top;
+            bool activeMoved = false;
+
+            int leg1 = 48, leg2 = 52;
+            int totalSteps = leg1 + leg2;
+            for (int s = 1; s <= totalSteps; s++) {{
+                int cx, cy;
+                if (s <= leg1) {{
+                    cx = grabX + dx1 * s / leg1;
+                    cy = grabY + dy1 * s / leg1;
+                }} else {{
+                    int u = s - leg1;
+                    cx = grabX + dx1 + dx2 * u / leg2;
+                    cy = grabY + dy1 + dy2 * u / leg2;
+                }}
+                SendMouse(cx, cy, 0x0001);
+                Thread.Sleep(8);
+                double nowMs = swClock.Elapsed.TotalMilliseconds;
+                RECT curR; GetWindowRect(surf, out curR);
+                POINT curP; GetCursorPos(out curP);
+                if (!activeMoved && (Math.Abs(curR.Left - preRect.Left) >= 8 || Math.Abs(curR.Top - preRect.Top) >= 8)) {{
+                    activeMoved = true;
+                    firstMoveMs = nowMs;
+                }}
+                if (activeMoved) {{
+                    if (curR.Left != prevLx || curR.Top != prevLy) {{
+                        distinctMoves++;
+                        lastMoveMs = nowMs;
+                        prevLx = curR.Left; prevLy = curR.Top;
+                    }}
+                    double lag = Math.Sqrt(Math.Pow((curR.Left - (curP.X + offX)), 2) + Math.Pow((curR.Top - (curP.Y + offY)), 2));
+                    lags.Add(lag);
+                }}
+                if (s % 5 == 0) {{
+                    RECT rBefore; GetWindowRect(surf, out rBefore);
+                    int fStride;
+                    byte[] fRgb = CaptureRgb(arena, out fStride);
+                    RECT rAfter; GetWindowRect(surf, out rAfter);
+                    if (rBefore.Left == rAfter.Left && rBefore.Top == rAfter.Top) {{
+                        snaps.Add(new FrameSnap {{ tMs = nowMs, rect = rBefore, rgb = fRgb, stride = fStride }});
+                    }}
+                }}
+            }}
+
+            int endX = grabX + dx1 + dx2, endY = grabY + dy1 + dy2;
+            RECT releaseR; GetWindowRect(surf, out releaseR);
+            SendMouse(endX, endY, 0x0004);
+
+            // Sample post-release settle for 300ms
+            int maxSettleJump = 0;
+            for (int i = 0; i < 15; i++) {{
+                Thread.Sleep(20);
+                RECT sr2; GetWindowRect(surf, out sr2);
+                int j = Math.Max(Math.Abs(sr2.Left - releaseR.Left), Math.Abs(sr2.Top - releaseR.Top));
+                if (j > maxSettleJump) maxSettleJump = j;
+            }}
+            int postStride;
+            byte[] postRgb = CaptureRgb(arena, out postStride);
+            RECT postRect; GetWindowRect(surf, out postRect);
+
+            double activeSec = (firstMoveMs >= 0 && lastMoveMs > firstMoveMs) ? (lastMoveMs - firstMoveMs) / 1000.0 : 0.0;
+            double moveHz = activeSec > 0.05 ? distinctMoves / activeSec : 0.0;
+            lags.Sort();
+            double lagP95 = lags.Count > 0 ? lags[(int)Math.Min(lags.Count - 1, Math.Floor(lags.Count * 0.95))] : 999.0;
+
+            // Interior shift (2D best-match) + MAE + edge MAE + trail ghosting on captured DWM frames
+            int maxShift = 0;
+            var interiorMaes = new List<double>();
+            var edgeMaes = new List<double>();
+            long trailChecked = 0, trailGhost = 0;
+            int preRx = preRect.Left - arena.Left, preRy = preRect.Top - arena.Top;
+            int maxW = Math.Min(sw, arena.Width - preRx);
+            int maxH = Math.Min(sh, arena.Height - preRy);
+
+            foreach (var sn in snaps) {{
+                int fx = sn.rect.Left - arena.Left, fy = sn.rect.Top - arena.Top;
+                if (fx < 0 || fy < 0 || fx + maxW > arena.Width || fy + maxH > arena.Height) continue;
+                int distFromStart = Math.Max(Math.Abs(sn.rect.Left - preRect.Left), Math.Abs(sn.rect.Top - preRect.Top));
+                if (distFromStart < 12) continue;
+
+                // Zero-shift interior MAE (exclude top 52px titlebar/toolbar hover & outer 18px shadow)
+                double sumZero = 0; int cntZero = 0;
+                for (int y = 56; y < maxH - 22; y += 6) {{
+                    int pRow = (preRy + y) * preStride;
+                    int fRow = (fy + y) * sn.stride;
+                    for (int x = 22; x < maxW - 22; x += 6) {{
+                        int pi = pRow + (preRx + x) * 3;
+                        int fi = fRow + (fx + x) * 3;
+                        sumZero += (Math.Abs(preRgb[pi] - sn.rgb[fi]) + Math.Abs(preRgb[pi+1] - sn.rgb[fi+1]) + Math.Abs(preRgb[pi+2] - sn.rgb[fi+2])) / 3.0;
+                        cntZero++;
+                    }}
+                }}
+                if (cntZero > 0) interiorMaes.Add(sumZero / cntZero);
+
+                // 2D shift search [-18..18] step 2 to detect internal shaking/jitter
+                double bestScore = double.MaxValue;
+                int bestDx = 0, bestDy = 0;
+                for (int sy = -18; sy <= 18; sy += 2) {{
+                    for (int sx = -18; sx <= 18; sx += 2) {{
+                        double sc = 0; int c = 0;
+                        for (int y = 64; y < maxH - 36; y += 12) {{
+                            int py = preRy + y;
+                            int fyy = fy + y + sy;
+                            if (fyy < 0 || fyy >= arena.Height) continue;
+                            int pRow = py * preStride, fRow = fyy * sn.stride;
+                            for (int x = 36; x < maxW - 36; x += 12) {{
+                                int px = preRx + x, fxx = fx + x + sx;
+                                if (fxx < 0 || fxx >= arena.Width) continue;
+                                int pi = pRow + px * 3, fi = fRow + fxx * 3;
+                                sc += Math.Abs(preRgb[pi] - sn.rgb[fi]) + Math.Abs(preRgb[pi+1] - sn.rgb[fi+1]) + Math.Abs(preRgb[pi+2] - sn.rgb[fi+2]);
+                                c++;
+                            }}
+                        }}
+                        if (c > 0 && sc / c < bestScore) {{ bestScore = sc / c; bestDx = sx; bestDy = sy; }}
+                    }}
+                }}
+                int shift = Math.Max(Math.Abs(bestDx), Math.Abs(bestDy));
+                if (shift > maxShift) maxShift = shift;
+
+                // Inner edge strip (8..14px inside left/right/bottom edges) MAE to catch wallpaper strip flashes
+                double eSum = 0; int eCnt = 0;
+                for (int y = 56; y < maxH - 12; y += 6) {{
+                    int pRow = (preRy + y) * preStride, fRow = (fy + y) * sn.stride;
+                    foreach (int x in new int[] {{ 8, 12, maxW - 13, maxW - 9 }}) {{
+                        int pi = pRow + (preRx + x) * 3, fi = fRow + (fx + x) * 3;
+                        eSum += (Math.Abs(preRgb[pi] - sn.rgb[fi]) + Math.Abs(preRgb[pi+1] - sn.rgb[fi+1]) + Math.Abs(preRgb[pi+2] - sn.rgb[fi+2])) / 3.0;
+                        eCnt++;
+                    }}
+                }}
+                if (eCnt > 0) edgeMaes.Add(eSum / eCnt);
+            }}
+
+            // Trail ghosting check on post-release & late frames: pixels that were CLEAN background in preRgb
+            // (outside preRect padded by 28px), covered by an earlier mid-drag frame, and now clear (>= 32px outside postRect)
+            int curL = postRect.Left - arena.Left - 32, curT = postRect.Top - arena.Top - 32;
+            int curR2 = postRect.Right - arena.Left + 32, curB2 = postRect.Bottom - arena.Top + 32;
+            int preL = preRx - 28, preT = preRy - 28, preR2 = preRx + sw + 28, preB2 = preRy + sh + 28;
+            int midIdx = snaps.Count / 2;
+            if (midIdx < snaps.Count) {{
+                RECT peakR = snaps[midIdx].rect;
+                int pkL = Math.Max(0, peakR.Left - arena.Left);
+                int pkT = Math.Max(0, peakR.Top - arena.Top);
+                int pkR = Math.Min(arena.Width, peakR.Right - arena.Left);
+                int pkB = Math.Min(arena.Height, peakR.Bottom - arena.Top);
+                for (int y = pkT; y < pkB; y += 3) {{
+                    for (int x = pkL; x < pkR; x += 3) {{
+                        bool inPre = (x >= preL && x < preR2 && y >= preT && y < preB2);
+                        bool inPost = (x >= curL && x < curR2 && y >= curT && y < curB2);
+                        if (inPre || inPost) continue;
+                        int pi = y * preStride + x * 3;
+                        int qi = y * postStride + x * 3;
+                        int d = Math.Max(Math.Abs(preRgb[pi] - postRgb[qi]), Math.Max(Math.Abs(preRgb[pi+1] - postRgb[qi+1]), Math.Abs(preRgb[pi+2] - postRgb[qi+2])));
+                        trailChecked++;
+                        if (d > 28) trailGhost++;
+                    }}
+                }}
+            }}
+            double trailGhostPct = trailChecked > 0 ? (trailGhost * 100.0) / trailChecked : 0.0;
+            interiorMaes.Sort(); edgeMaes.Sort();
+            double medIntMae = interiorMaes.Count > 0 ? interiorMaes[interiorMaes.Count / 2] : 999.0;
+            double p90EdgeMae = edgeMaes.Count > 0 ? edgeMaes[(int)Math.Min(edgeMaes.Count - 1, Math.Floor(edgeMaes.Count * 0.90))] : 999.0;
+
+            // Render annotated visual contact sheet (2x3 tiles: Pre, Mid1, Mid2, Mid3, Post, Diff Heatmap)
+            int tw = 460, th = (int)Math.Round(460.0 * arena.Height / Math.Max(1, arena.Width));
+            int hdr = 44;
+            using (var sheet = new Bitmap(tw * 3 + 16, th * 2 + hdr + 12, PixelFormat.Format24bppRgb))
+            using (var g = Graphics.FromImage(sheet))
+            using (var font = new Font("Consolas", 10, FontStyle.Bold))
+            using (var brW = new SolidBrush(Color.White))
+            using (var brBg = new SolidBrush(Color.FromArgb(24, 24, 28))) {{
+                g.FillRectangle(brBg, 0, 0, sheet.Width, sheet.Height);
+                string summary = string.Format("E2E-04 DRAG AUDIT | move_hz={{0:F1}} lag_p95={{1:F1}}px shift={{2}}px int_mae={{3:F1}} edge_p90={{4:F1}} trail_ghost={{5:F2}}% settle={{6}}px",
+                    moveHz, lagP95, maxShift, medIntMae, p90EdgeMae, trailGhostPct, maxSettleJump);
+                g.DrawString(summary, font, brW, 8, 12);
+
+                int[] pick = new int[] {{
+                    Math.Min(snaps.Count - 1, snaps.Count / 5),
+                    Math.Min(snaps.Count - 1, snaps.Count / 2),
+                    Math.Min(snaps.Count - 1, (snaps.Count * 4) / 5)
+                }};
+                var tiles = new List<Tuple<string, Bitmap>>();
+                tiles.Add(Tuple.Create("1. Pre-Drag (Still)", BufferToBitmap(preRgb, arena.Width, arena.Height, preStride)));
+                for (int k = 0; k < 3 && snaps.Count > 0; k++) {{
+                    var s = snaps[pick[k]];
+                    tiles.Add(Tuple.Create(string.Format("{{0}}. Mid-Drag t={{1:F0}}ms", k + 2, s.tMs), BufferToBitmap(s.rgb, arena.Width, arena.Height, s.stride)));
+                }}
+                tiles.Add(Tuple.Create("5. Post-Release", BufferToBitmap(postRgb, arena.Width, arena.Height, postStride)));
+
+                // Tile 6: Amplified Trail/Diff heatmap (Post vs Pre outside current & initial window rects)
+                byte[] diffBuf = new byte[postStride * arena.Height];
+                for (int y = 0; y < arena.Height; y++) {{
+                    for (int x = 0; x < arena.Width; x++) {{
+                        int i = y * postStride + x * 3;
+                        bool inWin = (x >= curL + 32 && x < curR2 - 32 && y >= curT + 32 && y < curB2 - 32)
+                                  || (x >= preRx && x < preRx + sw && y >= preRy && y < preRy + sh);
+                        int d = Math.Max(Math.Abs(preRgb[i] - postRgb[i]), Math.Max(Math.Abs(preRgb[i+1] - postRgb[i+1]), Math.Abs(preRgb[i+2] - postRgb[i+2])));
+                        int amp = Math.Min(255, d * 4);
+                        diffBuf[i] = inWin ? (byte)(amp / 3) : (byte)0;
+                        diffBuf[i+1] = inWin ? (byte)(amp / 3) : (byte)0;
+                        diffBuf[i+2] = inWin ? (byte)(amp / 2) : (byte)amp;
+                    }}
+                }}
+                tiles.Add(Tuple.Create("6. Trail Diff Heatmap (4x)", BufferToBitmap(diffBuf, arena.Width, arena.Height, postStride)));
+
+                for (int idx = 0; idx < tiles.Count; idx++) {{
+                    int col = idx % 3, row = idx / 3;
+                    int x = 4 + col * (tw + 4), y = hdr + 4 + row * (th + 4);
+                    g.DrawImage(tiles[idx].Item2, x, y, tw, th);
+                    g.FillRectangle(new SolidBrush(Color.FromArgb(180, 0, 0, 0)), x, y, 220, 20);
+                    g.DrawString(tiles[idx].Item1, font, brW, x + 4, y + 2);
+                    tiles[idx].Item2.Dispose();
+                }}
+                Directory.CreateDirectory(Path.GetDirectoryName(outPng));
+                sheet.Save(outPng, ImageFormat.Png);
+            }}
+
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            long deskIcon = SendMessageW(deskHwnd, 0x007F, (IntPtr)1, IntPtr.Zero).ToInt64(); // WM_GETICON ICON_BIG
+            long surfIcon = SendMessageW(surf, 0x007F, (IntPtr)1, IntPtr.Zero).ToInt64();
+
+            // 5. Real 3-window Z-order occluded re-dock regression guard (C > A > B):
+            // Restore BeringiaDesktop (B), place a real native Windows window (A) covering B completely, raise
+            // detached System Settings (C) above A, drag C directly into B's bounds over A and release, and assert
+            // C remains detached and visible on Windows instead of vanishing behind A into buried B.
+            bool occludedKeptDetached = false;
+            try {{
+                ShowWindow(deskHwnd, 9); // SW_RESTORE
+                Thread.Sleep(250);
+                RECT dr; GetWindowRect(deskHwnd, out dr);
+                int dw = Math.Max(200, dr.Right - dr.Left), dh = Math.Max(200, dr.Bottom - dr.Top);
+                using (var coverA = new Form()) {{
+                    coverA.FormBorderStyle = FormBorderStyle.None;
+                    coverA.StartPosition = FormStartPosition.Manual;
+                    coverA.Bounds = new Rectangle(dr.Left, dr.Top, dw, dh);
+                    coverA.BackColor = Color.FromArgb(40, 44, 52);
+                    coverA.ShowInTaskbar = false;
+                    coverA.Show();
+                    Application.DoEvents();
+                    // Stack strictly: surf (C) > coverA (A) > deskHwnd (B)
+                    SetWindowPos(deskHwnd, (IntPtr)1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_BOTTOM
+                    SetWindowPos(coverA.Handle, deskHwnd, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    SetWindowPos(coverA.Handle, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    SetWindowPos(coverA.Handle, (IntPtr)(-2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+                    SetWindowPos(surf, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002);
+                    SetWindowPos(surf, (IntPtr)(-2), 0, 0, 0, 0, 0x0001 | 0x0002);
+                    SetForegroundWindow(surf);
+                    Application.DoEvents();
+                    Thread.Sleep(250);
+
+                    RECT cr; GetWindowRect(surf, out cr);
+                    int cw = cr.Right - cr.Left, ch = cr.Bottom - cr.Top;
+                    int gx = cr.Left + (cw * 2) / 3, gy = cr.Top + 20;
+                    // Target position inside B (covered by A): align C's center with B's center
+                    int tx = dr.Left + dw / 2 + (gx - (cr.Left + cw / 2));
+                    int ty = dr.Top + dh / 2 + (gy - (cr.Top + ch / 2));
+                    SendMouse(gx, gy, 0x0001); Thread.Sleep(30);
+                    SendMouse(gx, gy, 0x0002); Thread.Sleep(40);
+                    for (int s = 1; s <= 24; s++) {{
+                        SendMouse(gx + (tx - gx) * s / 24, gy + (ty - gy) * s / 24, 0x0001);
+                        Thread.Sleep(10);
+                    }}
+                    SendMouse(tx, ty, 0x0004);
+                    Thread.Sleep(550);
+                    occludedKeptDetached = IsWindowVisible(surf);
+                    coverA.Close();
+                }}
+            }} catch {{ occludedKeptDetached = false; }}
+
+            return "{{"
+                + "\"move_hz\":" + moveHz.ToString("F1", inv)
+                + ",\"lag_p95_px\":" + lagP95.ToString("F1", inv)
+                + ",\"max_shift_px\":" + maxShift.ToString(inv)
+                + ",\"med_int_mae\":" + medIntMae.ToString("F1", inv)
+                + ",\"p90_edge_mae\":" + p90EdgeMae.ToString("F1", inv)
+                + ",\"trail_ghost_pct\":" + trailGhostPct.ToString("F2", inv)
+                + ",\"settle_jump_px\":" + maxSettleJump.ToString(inv)
+                + ",\"desk_icon\":" + deskIcon.ToString(inv)
+                + ",\"surf_icon\":" + surfIcon.ToString(inv)
+                + ",\"occluded_kept\":" + (occludedKeptDetached ? "true" : "false")
+                + ",\"frames\":" + snaps.Count.ToString(inv)
+                + ",\"moves\":" + distinctMoves.ToString(inv)
+                + ",\"png\":\"" + outPng.Replace("\\", "\\\\") + "\""
+                + "}}";
+        }} finally {{
+            timeEndPeriod(1);
+        }}
+    }}
+}}
+"@
+[BeringiaDragAudit]::Run({desk_hwnd}, {desk_pid}, 'C:\Users\Public\beringia-e2e\visual\e2e04-drag-audit.png')
+"#,
+            desk_hwnd = win.hwnd,
+            desk_pid = win.pid
+        );
+
+        let drag_out = ctx.win_ps_ok(&ps_drag)?;
+        let drag_line = drag_out
+            .lines()
+            .rev()
+            .find(|l| l.trim().starts_with('{'))
+            .unwrap_or("")
+            .trim();
+        let dv: serde_json::Value =
+            serde_json::from_str(drag_line).map_err(|e| format!("parse drag audit JSON `{drag_line}`: {e}"))?;
+        if let Some(err) = dv["error"].as_str() {
+            return Err(format!("hybrid detached drag probe failed: {err}"));
+        }
+        let move_hz = dv["move_hz"].as_f64().unwrap_or(0.0);
+        let lag_p95 = dv["lag_p95_px"].as_f64().unwrap_or(999.0);
+        let max_shift = dv["max_shift_px"].as_i64().unwrap_or(99);
+        let med_int_mae = dv["med_int_mae"].as_f64().unwrap_or(999.0);
+        let p90_edge_mae = dv["p90_edge_mae"].as_f64().unwrap_or(999.0);
+        let trail_ghost = dv["trail_ghost_pct"].as_f64().unwrap_or(100.0);
+        let settle_jump = dv["settle_jump_px"].as_i64().unwrap_or(999);
+        let desk_icon = dv["desk_icon"].as_i64().unwrap_or(0);
+        let surf_icon = dv["surf_icon"].as_i64().unwrap_or(0);
+        let occluded_kept = dv["occluded_kept"].as_bool().unwrap_or(false);
+        drag_summary = format!(
+            "drag(hz={move_hz:.1},lag_p95={lag_p95:.1}px,shift={max_shift}px,int_mae={med_int_mae:.1},edge_p90={p90_edge_mae:.1},trail_ghost={trail_ghost:.2}%,settle={settle_jump}px,desk_icon={desk_icon:#x},surf_icon={surf_icon:#x},occluded_kept={occluded_kept},png=e2e04-drag-audit.png)"
+        );
+        eprintln!("  [E2E-04] {drag_summary}");
+
+        let mut drag_err: Option<String> = None;
+        if desk_icon == 0 {
+            drag_err = Some(format!("BeringiaDesktop HWND has blank WM_GETICON(ICON_BIG)=0: {drag_summary}"));
+        } else if surf_icon == 0 || surf_icon == desk_icon {
+            drag_err = Some(format!(
+                "detached BeringiaSurface HWND missing distinct per-app macOS taskbar HICON (surf={surf_icon:#x} desk={desk_icon:#x}): {drag_summary}"
+            ));
+        } else if !occluded_kept {
+            drag_err = Some(format!(
+                "detached window vanished into occluded BeringiaDesktop behind foreground native Windows window: {drag_summary}"
+            ));
+        } else if move_hz < 50.0 {
+            drag_err = Some(format!("drag smoothness too choppy ({move_hz:.1} Hz < 50 Hz): {drag_summary}"));
+        } else if lag_p95 > 16.0 {
+            drag_err = Some(format!("drag cursor tracking lag too high ({lag_p95:.1} px > 16 px): {drag_summary}"));
+        } else if max_shift > 2 {
+            drag_err = Some(format!("drag interior jitter detected (max_shift={max_shift} px > 2 px): {drag_summary}"));
+        } else if med_int_mae > 18.0 {
+            drag_err = Some(format!("drag interior instability/flicker detected (med_mae={med_int_mae:.1} > 18.0): {drag_summary}"));
+        } else if p90_edge_mae > 30.0 {
+            drag_err = Some(format!("drag edge strip flicker detected (p90_edge_mae={p90_edge_mae:.1} > 30.0): {drag_summary}"));
+        } else if trail_ghost >= 1.0 {
+            drag_err = Some(format!("drag desktop trail ghosting detected ({trail_ghost:.2}% >= 1.0%): {drag_summary}"));
+        } else if settle_jump > 14 {
+            drag_err = Some(format!("drag post-release snapback detected ({settle_jump} px > 14 px): {drag_summary}"));
+        }
+        // Always clean up System Settings and restore desktop window before returning any error so subsequent suites stay unobstructed
+        let _ = ctx.guest_exec_aqua("/tmp/e2e-apps-verify --quit com.apple.systempreferences");
+        let _ = ctx.show_window(win.hwnd, 9 /* SW_RESTORE */);
+        let _ = ctx.send_live_config(win.hwnd, "display.mode", "desktop");
+        if let Some(err) = drag_err {
+            return Err(err);
+        }
+    } else {
+        let _ = ctx.send_live_config(win.hwnd, "display.mode", "desktop");
+    }
+    thread::sleep(Duration::from_secs(2));
 
     let pub_end = ctx.relay_published();
     if pub_end <= pub_start {
@@ -1544,11 +2153,11 @@ fn run_e2e_04(ctx: &Ctx) -> Result<String, String> {
         .cloned()
         .collect();
     if !new_ws.is_empty() {
-        return Err(format!("WindowServer crashed during mode switches: {new_ws:?}"));
+        return Err(format!("WindowServer crashed during mode switches/drag: {new_ws:?}"));
     }
 
     Ok(format!(
-        "modes=5_transitions frames={}->{} non_black={:.1}% ws_crashes=0",
+        "modes=5_transitions frames={}->{} non_black={:.1}% {drag_summary} ws_crashes=0",
         pub_start, pub_end, ent.non_black_pct
     ))
 }
@@ -1558,29 +2167,51 @@ fn run_e2e_04(ctx: &Ctx) -> Result<String, String> {
 // ---------------------------------------------------------------------------
 
 fn run_e2e_05(ctx: &Ctx) -> Result<String, String> {
-    // 1. Launch real Control Panel (`beringia-ui.exe` without `--window`) with `BERINGIA_UI_LOG` and check DWM + glass
+    // 1. Launch real Control Panel (`beringia-ui.exe` without `--window`) with `BERINGIA_UI_LOG`,
+    // check DWM attributes, AND measure true DWM-composited optical translucency (#000000 vs #FF00FF backdrop).
     let ui_win_path = format!("{}\\beringia-ui.exe", wsl_to_win_path(&ctx.install_dir)?);
     let log_wsl = PathBuf::from("/mnt/c/Users/Public/beringia-e2e/e2e-ui-panel.log");
     let _ = fs::remove_file(&log_wsl);
+    let _ = fs::create_dir_all("/mnt/c/Users/Public/beringia-e2e/visual");
+    let do_pixel_glass = if ctx.headless { "$false" } else { "$true" };
     let ps_panel = format!(
         r#"{WIN32_COMMON_PS}
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
 $env:BERINGIA_UI_LOG = 'C:\Users\Public\beringia-e2e\e2e-ui-panel.log'
+# Close any existing Control Panel instance (non-`--window`) so single-instance activation does not short-circuit launching the newly deployed binary.
+Get-CimInstance Win32_Process -Filter "Name='beringia-ui.exe'" | Where-Object {{ $_.CommandLine -notlike '*--window*' }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+Start-Sleep -Milliseconds 300
+$backdropForm = $null
+if ({do_pixel_glass}) {{
+    $backdropForm = New-Object System.Windows.Forms.Form
+    $backdropForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+    $backdropForm.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+    $backdropForm.Location = New-Object System.Drawing.Point(160, 80)
+    $backdropForm.Size = New-Object System.Drawing.Size(1100, 820)
+    $backdropForm.BackColor = [System.Drawing.Color]::Black
+    $backdropForm.ShowInTaskbar = $false
+    $backdropForm.Show()
+    [System.Windows.Forms.Application]::DoEvents()
+}}
 $p = Start-Process -FilePath "{ui_win_path}" -PassThru
 Start-Sleep -Seconds 3
 $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
 [void]$pids.Add([uint32]$p.Id)
 $found = $null
+$panelHwnd = [IntPtr]::Zero
 for ($i = 0; $i -lt 16; $i++) {{
     foreach ($h in [BeringiaWin32]::WindowsForPids($pids)) {{
         if (-not [BeringiaWin32]::IsWindowVisible($h)) {{ continue }}
         $cr = New-Object BeringiaWin32+RECT
         [void][BeringiaWin32]::GetClientRect($h, [ref]$cr)
         if (($cr.Right - $cr.Left) -ge 400 -and ($cr.Bottom - $cr.Top) -ge 300) {{
+            $panelHwnd = $h
             [uint32]$corner = 0; [void][BeringiaWin32]::DwmGetWindowAttribute($h, 33, [ref]$corner, 4)
             [uint32]$backdrop = 0; [void][BeringiaWin32]::DwmGetWindowAttribute($h, 38, [ref]$backdrop, 4)
             $found = [PSCustomObject]@{{
                 hwnd = $h.ToInt64(); w = $cr.Right - $cr.Left; h = $cr.Bottom - $cr.Top;
-                corner = $corner; backdrop = $backdrop
+                corner = $corner; backdrop = $backdrop; transmission_pct = -1.0
             }}
             break
         }}
@@ -1588,6 +2219,62 @@ for ($i = 0; $i -lt 16; $i++) {{
     if ($null -ne $found) {{ break }}
     Start-Sleep -Milliseconds 400
 }}
+if ($null -ne $found -and $null -ne $backdropForm) {{
+    $wr = New-Object BeringiaWin32+RECT
+    [void][BeringiaWin32]::GetWindowRect($panelHwnd, [ref]$wr)
+    $pw = $wr.Right - $wr.Left; $ph = $wr.Bottom - $wr.Top
+    [void][BeringiaWin32]::SetWindowPos($backdropForm.Handle, [IntPtr](-1), 160, 80, 1100, 820, 0x0010)
+    [void][BeringiaWin32]::SetWindowPos($backdropForm.Handle, [IntPtr](-2), 160, 80, 1100, 820, 0x0010)
+    [void][BeringiaWin32]::MoveWindow($panelHwnd, 220, 120, $pw, $ph, $true)
+    [void][BeringiaWin32]::SetWindowPos($panelHwnd, [IntPtr](-1), 0, 0, 0, 0, 0x0001 -bor 0x0002)
+    [void][BeringiaWin32]::SetWindowPos($panelHwnd, [IntPtr](-2), 0, 0, 0, 0, 0x0001 -bor 0x0002)
+    [void][BeringiaWin32]::SetForegroundWindow($panelHwnd)
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 700
+    [void][BeringiaWin32]::GetWindowRect($panelHwnd, [ref]$wr)
+    $pw = $wr.Right - $wr.Left; $ph = $wr.Bottom - $wr.Top
+
+    $bmpBlack = New-Object System.Drawing.Bitmap($pw, $ph)
+    $g0 = [System.Drawing.Graphics]::FromImage($bmpBlack)
+    $g0.CopyFromScreen($wr.Left, $wr.Top, 0, 0, $bmpBlack.Size)
+    $g0.Dispose()
+
+    $backdropForm.BackColor = [System.Drawing.Color]::Magenta
+    $backdropForm.Refresh()
+    [System.Windows.Forms.Application]::DoEvents()
+    [void][BeringiaWin32]::SetForegroundWindow($panelHwnd)
+    Start-Sleep -Milliseconds 600
+
+    $bmpMag = New-Object System.Drawing.Bitmap($pw, $ph)
+    $g1 = [System.Drawing.Graphics]::FromImage($bmpMag)
+    $g1.CopyFromScreen($wr.Left, $wr.Top, 0, 0, $bmpMag.Size)
+    $g1.Dispose()
+
+    $diffs = New-Object System.Collections.Generic.List[double]
+    for ($y = 48; $y -lt ($ph - 32); $y += 8) {{
+        for ($x = 24; $x -lt ($pw - 24); $x += 8) {{
+            $c0 = $bmpBlack.GetPixel($x, $y)
+            $c1 = $bmpMag.GetPixel($x, $y)
+            $drb = (([Math]::Abs([int]$c1.R - [int]$c0.R) + [Math]::Abs([int]$c1.B - [int]$c0.B)) * 0.5) / 255.0 * 100.0
+            $diffs.Add($drb)
+        }}
+    }}
+    $diffs.Sort()
+    $p65 = if ($diffs.Count -gt 0) {{ [Math]::Round($diffs[[int]($diffs.Count * 0.65)], 2) }} else {{ 0.0 }}
+    $found.transmission_pct = $p65
+
+    $sheet = New-Object System.Drawing.Bitmap(($pw * 2 + 12), ($ph + 40))
+    $gs = [System.Drawing.Graphics]::FromImage($sheet)
+    $gs.Clear([System.Drawing.Color]::FromArgb(24, 24, 28))
+    $gs.DrawImage($bmpBlack, 4, 36, $pw, $ph)
+    $gs.DrawImage($bmpMag, ($pw + 8), 36, $pw, $ph)
+    $fnt = New-Object System.Drawing.Font("Consolas", 11, [System.Drawing.FontStyle]::Bold)
+    $gs.DrawString("E2E-05 DWM GLASS AUDIT | over #000000 vs #FF00FF | optical transmission(p65)=$p65% corner=$($found.corner)", $fnt, [System.Drawing.Brushes]::White, 8, 8)
+    $fnt.Dispose(); $gs.Dispose()
+    $sheet.Save('C:\Users\Public\beringia-e2e\visual\e2e05-glass-audit.png', [System.Drawing.Imaging.ImageFormat]::Png)
+    $sheet.Dispose(); $bmpBlack.Dispose(); $bmpMag.Dispose()
+}}
+if ($null -ne $backdropForm) {{ $backdropForm.Close(); $backdropForm.Dispose() }}
 Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
 if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json -Compress }}
 "#
@@ -1606,6 +2293,7 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
         serde_json::from_str(panel_line).map_err(|e| format!("parse panel JSON `{panel_line}`: {e}"))?;
     let corner = panel_json["corner"].as_u64().unwrap_or(0);
     let backdrop = panel_json["backdrop"].as_u64().unwrap_or(0);
+    let transmission_pct = panel_json["transmission_pct"].as_f64().unwrap_or(-1.0);
     if corner != 2 {
         return Err(format!(
             "Control Panel DWMWA_WINDOW_CORNER_PREFERENCE={corner}, expected 2 (DWMWCP_ROUND)"
@@ -1620,6 +2308,11 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
             "Control Panel glass contract failed (glow={glow_ok}, blur={blur_ok}, backdrop={backdrop}): {ui_log}"
         ));
     }
+    if !ctx.headless && !(10.0..=85.0).contains(&transmission_pct) {
+        return Err(format!(
+            "Control Panel real DWM pixel translucency out of range: transmission_pct={transmission_pct:.1}% (expected 10..85%; see C:\\Users\\Public\\beringia-e2e\\visual\\e2e05-glass-audit.png)"
+        ));
+    }
 
     // 2. Verify live macOS storage reporting (`df -Pk /System/Volumes/Data`)
     let df_out = ctx.guest_exec_ok("df -Pk /System/Volumes/Data | tail -n 1")?;
@@ -1632,16 +2325,42 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
         return Err(format!("macOS system disk probe returned invalid size: {df_out}"));
     }
 
-    // 3. Verify `beringia apps list` & `beringia apps icons` (>= 45 valid PNGs)
+    // 3. Verify `beringia apps list` (including macOS i18n localized names) & `beringia apps icons` (>= 45 valid non-blank PNGs, including Books.app!)
     let (_, apps_json_out) = ctx.wsl_sh("/opt/beringia/target/release/beringia apps list --json")?;
     let apps_val: serde_json::Value =
         serde_json::from_str(apps_json_out.trim()).map_err(|e| format!("parse apps list JSON: {e}"))?;
-    let app_count = apps_val.as_array().map_or(0, Vec::len);
+    let apps_arr = apps_val
+        .as_array()
+        .ok_or_else(|| "apps list JSON is not an array".to_string())?;
+    let app_count = apps_arr.len();
     if app_count < 40 {
         return Err(format!("expected >= 40 macOS apps, got {app_count}"));
     }
+    // Check macOS i18n localized names when console user's AppleLanguages is Simplified Chinese
+    let user_langs = ctx
+        .guest_exec("CU=$(stat -f '%Su' /dev/console); defaults read \"/Users/$CU/Library/Preferences/.GlobalPreferences\" AppleLanguages 2>/dev/null || true")
+        .map(|(_, o)| o)
+        .unwrap_or_default();
+    let app_name_for = |bid: &str| -> String {
+        apps_arr
+            .iter()
+            .find(|a| a["bundle_id"].as_str() == Some(bid))
+            .and_then(|a| a["name"].as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let books_name = app_name_for("com.apple.iBooksX");
+    let calc_name = app_name_for("com.apple.calculator");
+    let settings_name = app_name_for("com.apple.systempreferences");
+    if user_langs.contains("zh-Hans") {
+        if books_name != "图书" || calc_name != "计算器" || settings_name != "系统设置" {
+            return Err(format!(
+                "macOS i18n app names mismatch for zh-Hans: Books={books_name:?} Calculator={calc_name:?} Settings={settings_name:?}"
+            ));
+        }
+    }
 
-    let icon_dir = "/tmp/beringia-e2e-icons";
+    let icon_dir = "/mnt/c/Users/Public/beringia-e2e/e2e-icons";
     let (ic_code, ic_out) = ctx.wsl_sh(&format!(
         "rm -rf {icon_dir} && mkdir -p {icon_dir} && /opt/beringia/target/release/beringia apps icons {icon_dir} && ls -1 {icon_dir}/*.png 2>/dev/null | wc -l"
     ))?;
@@ -1652,10 +2371,86 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
     if png_count < 40 {
         return Err(format!("expected >= 40 exported app PNG icons, got {png_count}"));
     }
+    // Verify Books.app (Assets.car) and every exported icon has real non-blank visible pixels + emit visual sheet
+    let books_png = PathBuf::from(format!("{icon_dir}/com.apple.iBooksX.png"));
+    let books_size = fs::metadata(&books_png).map(|m| m.len()).unwrap_or(0);
+    if books_size < 1500 {
+        return Err(format!(
+            "Books.app icon (com.apple.iBooksX.png) is missing or blank dummy ({books_size} bytes)"
+        ));
+    }
+    if !ctx.headless {
+        let apps_b64 = b64_encode(apps_json_out.as_bytes());
+        let ps_icons = format!(
+            r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$dir = 'C:\Users\Public\beringia-e2e\e2e-icons'
+$apps = ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String("{apps_b64}"))) | ConvertFrom-Json
+$blank = New-Object System.Collections.Generic.List[string]
+$tiles = New-Object System.Collections.Generic.List[object]
+foreach ($a in $apps) {{
+    $p = Join-Path $dir ($a.bundle_id + '.png')
+    if (-not (Test-Path $p)) {{ $blank.Add($a.bundle_id + '(missing)'); continue }}
+    $bmp = [System.Drawing.Bitmap]::FromFile($p)
+    $vis = 0
+    $sx = [Math]::Max(1, [int]($bmp.Width / 16))
+    $sy = [Math]::Max(1, [int]($bmp.Height / 16))
+    for ($y = 0; $y -lt $bmp.Height; $y += $sy) {{
+        for ($x = 0; $x -lt $bmp.Width; $x += $sx) {{
+            if ($bmp.GetPixel($x, $y).A -gt 12) {{ $vis++ }}
+        }}
+    }}
+    if ($vis -lt 8) {{ $blank.Add($a.bundle_id + "(vis=$vis)") }}
+    $bmp.Dispose()
+    $tiles.Add([PSCustomObject]@{{ name = $a.name; bid = $a.bundle_id; path = $p }})
+}}
+$cols = 6; $rows = [Math]::Ceiling([Math]::Min($tiles.Count, 24) / $cols)
+$cw = 160; $ch = 96; $hdr = 36
+$sheet = New-Object System.Drawing.Bitmap(($cols * $cw + 16), ($rows * $ch + $hdr + 12))
+$g = [System.Drawing.Graphics]::FromImage($sheet)
+$g.Clear([System.Drawing.Color]::FromArgb(245, 246, 250))
+$fHdr = New-Object System.Drawing.Font('Microsoft YaHei UI', 10, [System.Drawing.FontStyle]::Bold)
+$fLbl = New-Object System.Drawing.Font('Microsoft YaHei UI', 9)
+$g.DrawString("E2E-05 APPS ICONS & I18N AUDIT | total=$($tiles.Count) blank=$($blank.Count) | Books={books_name}", $fHdr, [System.Drawing.Brushes]::Black, 8, 8)
+# Pin key apps first (Books, System Settings, Calculator, Notes, Contacts, Safari) then fill up to 24
+$priority = @('com.apple.iBooksX','com.apple.systempreferences','com.apple.calculator','com.apple.Notes','com.apple.AddressBook','com.apple.Safari','com.apple.Photos','com.apple.Maps','com.apple.iCal','com.apple.Terminal','com.apple.Preview','com.apple.TextEdit')
+$ordered = New-Object System.Collections.Generic.List[object]
+foreach ($bid in $priority) {{ $m = $tiles | Where-Object {{ $_.bid -eq $bid }} | Select-Object -First 1; if ($m) {{ $ordered.Add($m) }} }}
+foreach ($t in $tiles) {{ if ($ordered.Count -ge 24) {{ break }}; if (-not ($ordered | Where-Object {{ $_.bid -eq $t.bid }})) {{ $ordered.Add($t) }} }}
+for ($i = 0; $i -lt $ordered.Count; $i++) {{
+    $t = $ordered[$i]; $c = $i % $cols; $r = [int][Math]::Floor($i / $cols)
+    $x = 8 + $c * $cw; $y = $hdr + 4 + $r * $ch
+    if (Test-Path $t.path) {{
+        $ib = [System.Drawing.Bitmap]::FromFile($t.path)
+        $g.DrawImage($ib, ($x + 48), ($y + 4), 56, 56)
+        $ib.Dispose()
+    }}
+    $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $g.DrawString($t.name, $fLbl, [System.Drawing.Brushes]::Black, (New-Object System.Drawing.RectangleF($x, ($y + 64), $cw, 28)), $sf)
+}}
+$sheet.Save('C:\Users\Public\beringia-e2e\visual\e2e05-icons-audit.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $sheet.Dispose(); $fHdr.Dispose(); $fLbl.Dispose()
+[PSCustomObject]@{{ blank_count = $blank.Count; blanks = ($blank -join ',') }} | ConvertTo-Json -Compress
+"#,
+            books_name = books_name
+        );
+        let ic_audit = ctx.win_ps_ok(&ps_icons)?;
+        let ic_line = ic_audit.lines().rev().find(|l| l.trim().starts_with('{')).unwrap_or("").trim();
+        let ic_val: serde_json::Value =
+            serde_json::from_str(ic_line).map_err(|e| format!("parse icons audit JSON `{ic_line}`: {e}"))?;
+        let blank_count = ic_val["blank_count"].as_u64().unwrap_or(99);
+        if blank_count > 0 {
+            return Err(format!(
+                "blank/missing app icons detected ({blank_count}): {}",
+                ic_val["blanks"].as_str().unwrap_or("")
+            ));
+        }
+    }
     let _ = ctx.wsl_sh(&format!("rm -rf {icon_dir}"));
 
     Ok(format!(
-        "panel_dwm(corner={corner},glow={glow_ok},blur_behind={blur_ok}) disk_gib={} apps={app_count} icons_png={png_count}",
+        "panel_dwm(corner={corner},glow={glow_ok},blur_behind={blur_ok},glass_tx={transmission_pct:.1}%) disk_gib={} apps={app_count} icons_png={png_count} i18n=({books_name},{calc_name},{settings_name}) books_png={books_size}B",
         total_kb / (1024 * 1024)
     ))
 }

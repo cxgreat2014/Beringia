@@ -263,6 +263,10 @@ struct beringia_input_req {
 /* The ring is the capture agent's (Route C; native/include/beringia/capture.h): gpud serves its messages itself, not in a Metal
  * serving process. A host that does not know a flag answers -EINVAL. */
 #define BERINGIA_GPU_OPEN_CAPTURE   2u
+/* The ring is the paravirtualized VideoToolbox decoder's (Plan A, native/include/beringia/vdec.h): gpud serves it on
+ * a dedicated worker thread using NVDEC / D3D12 VA-API / FFmpeg fallback and writes decoded frames directly into guest
+ * IOSurface physical pages via BERINGIA_GPU_GUEST_MAP_BASE. */
+#define BERINGIA_GPU_OPEN_VDEC      4u
 
 /* The mmap offset on /dev/beringia-gpu of a display PRESENT's guest physical range (struct bgr_display_present.phys):
  * the daemon maps the pixels instead of reading the same texture back a second time (ADR 0008 stage 3,

@@ -227,6 +227,7 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             account: beringia_core::rules::account(var(env, "BERINGIA_ACCOUNT_MODE"), false),
             host: super::preflight::Host::read(),
             strict: var(env, "BERINGIA_GATE_STRICT_HOST") == "1",
+            system_disk_present: var(env, "BERINGIA_DISK_MODE") == "file" && disk::system_path(env).is_file(),
         };
         if let Err(e) = super::preflight::preflight(&q, &mut std::io::stderr()) {
             return Err(format!("the {gate} preflight failed: {e}"));
@@ -245,7 +246,7 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
 		trap "set +e; for d in \"$m\" \"$g\"; do if mountpoint -q \"\$d\"; then \"$cm\" image mount -u \"\$d\"; fi; done
 			rmdir \"$m\" \"$g\"" EXIT
 		"$cm" image mount -o readwrite "$1" "$m"
-		if [ ! -e "$m/usr/share/firmlinks" ]; then "$cm" image mount -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
+		if [ ! -e "$m/usr/share/firmlinks" ] && [ -n "$4" ] && [ -f "$4" ]; then "$cm" image mount -o ro "$4" "$g"; export BERINGIA_SYSTEM_ROOT=$g; fi
 		grep -q " $m apfs rw" /proc/mounts || { echo "error: the copy did not mount read-write" >&2; exit 1; }
 		cd "$3"; MNT=$m bash -c "$2 \"\$MNT\"""#;
         let ok = sys

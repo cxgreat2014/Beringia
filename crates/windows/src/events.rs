@@ -534,6 +534,7 @@ pub extern "system" fn surface_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         } else {
             HTCLIENT as isize
         }),
+        WM_ERASEBKGND => LRESULT(1),
         WM_CLOSE => {
             push(Ev::Close { hwnd }); // hidden, no longer shown or ACKed: macOS keeps the window
             LRESULT(0)

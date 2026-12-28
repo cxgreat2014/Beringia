@@ -14,7 +14,7 @@ use crate::input::{self, Held};
 use crate::keyhook::KeyHook;
 use crate::link::{wsl_command, Link};
 use crate::pairing::{Choice, Pairing};
-use crate::pieces::Pieces;
+use crate::pieces::{DragGlide, Pieces};
 use crate::render::Gpu;
 use crate::section::{object_name, Section};
 use crate::surfaces::Surfaces;
@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
@@ -44,8 +45,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, IDC_ARROW, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_HOTKEY, WM_QUIT, WNDCLASSW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, IsIconic, ShowWindow, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
+    GetCursorPos, GetForegroundWindow, GetLayeredWindowAttributes, GetSystemMetrics, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, IsIconic, IsWindowVisible, ShowWindow, GWL_EXSTYLE, GW_HWNDPREV, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
+    LWA_ALPHA, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_RESTORE,
+    SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 const USAGE: &str = "usage: beringia-windows.exe --instance N --vm GUID [--view-only] [--fps] [--seconds N] \
@@ -221,13 +224,25 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     Ok(o)
 }
 
-fn register(instance: HINSTANCE) {
+fn register(instance: HINSTANCE) -> (windows::Win32::UI::WindowsAndMessaging::HICON, Option<crate::pieces::OwnedIcon>) {
     // SAFETY: the two window classes and their procedures
     unsafe {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
-        // icon 1: the programs' icon, which build.rs put into the program (crates/icon); the taskbar and Alt+Tab
-        // show it for the desktop window and the captured windows
-        let icon = LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default();
+        // icon 1: the programs' icon, which build.rs embeds via rc.exe/windres; fall back to runtime PNG->HICON
+        // so MSVC or test builds never show a blank white generic taskbar icon.
+        let mut owned = None;
+        let icon = match LoadIconW(Some(instance), PCWSTR(1 as _)) {
+            Ok(h) if !h.is_invalid() => h,
+            _ => {
+                if let Some(o) = crate::pieces::hicon_from_png(beringia_icon::WINDOW_PNG) {
+                    let h = o.0;
+                    owned = Some(o);
+                    h
+                } else {
+                    Default::default()
+                }
+            }
+        };
         for (name, proc_) in [
             (SURFACE_CLASS, events::surface_proc as _),
             (DESKTOP_CLASS, events::desktop_proc as _),
@@ -243,6 +258,7 @@ fn register(instance: HINSTANCE) {
             };
             RegisterClassW(&wc);
         }
+        (icon, owned)
     }
 }
 
@@ -372,6 +388,13 @@ struct Side {
     pointer: Pointer,
     dropzone: DropZone,
     pieces: Pieces,
+    /// Native 144 Hz Win32 drag gliding state for a detached Display 2 window (freezes its swap chain during active
+    /// translation so dragging has zero lag, zero interior jitter, and zero edge flicker).
+    drag_glide: DragGlide,
+    last_pointer_left: bool,
+    last_cursor_screen: (i32, i32),
+    last_sent_pointer: Option<(i32, i32, u32)>,
+    last_d2_frame_size: Option<(u32, u32)>,
     /// windows-only: display 1's menus (the agent's windows1) and their Windows windows
     wins1: Vec<Win>,
     pieces1: Pieces,
@@ -492,6 +515,121 @@ fn screen_point(hwnd: HWND, x: i32, y: i32) -> (i32, i32) {
     // SAFETY: a client point of the window
     let _ = unsafe { ClientToScreen(hwnd, &mut p) };
     (p.x, p.y)
+}
+
+fn cursor_screen_pos() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    // SAFETY: query current global hardware cursor coordinates in physical Windows screen pixels
+    unsafe { GetCursorPos(&mut p) }.ok().map(|()| (p.x, p.y))
+}
+
+/// Pure geometric occlusion check: returns `true` only when `cursor` is NOT covered by any native Windows window
+/// strictly above `BeringiaDesktop` (`occluders`) AND at least ~88% of the dragged macOS window's landing footprint
+/// (`target`) is visibly uncovered. Prevents a detached macOS window dropped onto a foreground Windows app from
+/// silently re-docking into a buried `BeringiaDesktop` behind it and appearing to vanish.
+fn is_drop_target_visible(target: Rect, cursor: (i32, i32), occluders: &[Rect]) -> bool {
+    if occluders.iter().any(|r| r.contains(cursor.0, cursor.1)) {
+        return false;
+    }
+    if target.is_empty() || occluders.is_empty() {
+        return true;
+    }
+    // 5x5 uniform interior sample grid (25 points at 10%, 30%, 50%, 70%, 90%) accurately handles arbitrary unions
+    // of multiple overlapping native Windows windows in O(25 * N).
+    let mut occluded = 0u32;
+    for iy in 0..5 {
+        let py = target.y + ((target.h as i64 * (2 * iy + 1)) / 10) as i32;
+        for ix in 0..5 {
+            let px = target.x + ((target.w as i64 * (2 * ix + 1)) / 10) as i32;
+            if occluders.iter().any(|r| r.contains(px, py)) {
+                occluded += 1;
+                if occluded >= 4 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Check live Win32 Z-order above `desktop`: returns `true` only when `desktop` is visible, unminimized, and not
+/// occluded at `(cursor, target)` by any real native Windows window sitting above `desktop`.
+fn desktop_drop_visible(desktop: HWND, target: Rect, cursor: (i32, i32), ignore: &[HWND]) -> bool {
+    // SAFETY: read-only Win32 Z-order and DWM frame queries
+    unsafe {
+        if !IsWindowVisible(desktop).as_bool() || IsIconic(desktop).as_bool() {
+            return false;
+        }
+        let mut occluders = Vec::new();
+        let mut cur = desktop;
+        // Walk strictly ABOVE `desktop` in top-level Z-order (`GW_HWNDPREV`).
+        for _ in 0..512 {
+            let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else { break };
+            if prev.0.is_null() || prev == cur {
+                break;
+            }
+            cur = prev;
+            if cur == desktop || ignore.contains(&cur) {
+                continue;
+            }
+            if !IsWindowVisible(cur).as_bool() || IsIconic(cur).as_bool() {
+                continue;
+            }
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                cur,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut _,
+                std::mem::size_of::<u32>() as u32,
+            )
+            .is_ok()
+                && cloaked != 0
+            {
+                continue;
+            }
+            let ex = GetWindowLongPtrW(cur, GWL_EXSTYLE) as u32;
+            if (ex & WS_EX_TRANSPARENT.0) != 0 {
+                continue;
+            }
+            if (ex & WS_EX_NOACTIVATE.0) != 0 && (ex & WS_EX_TOOLWINDOW.0) != 0 {
+                continue;
+            }
+            if (ex & WS_EX_LAYERED.0) != 0 {
+                let mut alpha = 255u8;
+                let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+                if GetLayeredWindowAttributes(cur, None, Some(&mut alpha), Some(&mut flags)).is_ok()
+                    && (flags.0 & LWA_ALPHA.0) != 0
+                    && alpha < 16
+                {
+                    continue;
+                }
+            }
+            let mut wr = RECT::default();
+            let got = DwmGetWindowAttribute(
+                cur,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                &mut wr as *mut RECT as *mut _,
+                std::mem::size_of::<RECT>() as u32,
+            )
+            .is_ok()
+                || GetWindowRect(cur, &mut wr).is_ok();
+            if !got {
+                continue;
+            }
+            let w = (wr.right - wr.left).max(0) as u32;
+            let h = (wr.bottom - wr.top).max(0) as u32;
+            if w <= 1 || h <= 1 {
+                continue;
+            }
+            occluders.push(Rect {
+                x: wr.left,
+                y: wr.top,
+                w,
+                h,
+            });
+        }
+        is_drop_target_visible(target, cursor, &occluders)
+    }
 }
 
 impl Side {
@@ -624,6 +762,10 @@ impl Side {
         self.pointer = Pointer::default();
         self.pointer.set_policy(policy);
         self.dropzone.set(None);
+        self.drag_glide.reset();
+        self.last_pointer_left = false;
+        self.last_sent_pointer = None;
+        self.last_d2_frame_size = None;
     }
 
     fn send(&mut self, m: &Msg) {
@@ -786,16 +928,29 @@ impl Side {
                     if self.pair_log.is_some() {
                         self.pair(format_args!("l {seq} {time} {}", places(&list)));
                     }
-                    let says: Vec<String> = list
-                        .iter()
-                        .map(|w| format!("{} {:?} {},{} {}x{}", w.wid, w.title, w.x, w.y, w.w, w.h))
-                        .collect();
-                    println!(
-                        "beringia-windows: display 2 windows ({}): {}",
-                        list.len(),
-                        says.join("; ")
-                    );
+                    let prev_ids: Vec<u32> = self.wins.iter().map(|w| w.wid).collect();
+                    let next_ids: Vec<u32> = list.iter().map(|w| w.wid).collect();
+                    if prev_ids != next_ids {
+                        let says: Vec<String> = list
+                            .iter()
+                            .map(|w| format!("{} {:?} {},{} {}x{}", w.wid, w.title, w.x, w.y, w.w, w.h))
+                            .collect();
+                        println!(
+                            "beringia-windows: display 2 windows ({}): {}",
+                            list.len(),
+                            says.join("; ")
+                        );
+                    }
                     self.wins = list;
+                    if let (Some(g), Some(frame_sz)) = (self.geom, self.last_d2_frame_size) {
+                        let latest = pieces(&g, &self.wins, frame_sz, self.menubar);
+                        if let Some((wid, dst)) =
+                            self.drag_glide
+                                .on_mac_windows(&latest, self.last_cursor_screen, Instant::now())
+                        {
+                            self.pieces.move_dragged(wid, dst);
+                        }
+                    }
                 }
                 Msg::Windows1 { list, .. } => {
                     let says: Vec<String> = list
@@ -819,6 +974,9 @@ impl Side {
                 Msg::Gone => {
                     println!("beringia-windows: displays agent: gone");
                     self.gone();
+                }
+                Msg::AppIcon { pid, png_b64 } => {
+                    self.pieces.set_app_icon_b64(pid, &png_b64);
                 }
                 Msg::ClipText(_) | Msg::ClipImage(_) | Msg::ClipFiles(_) => {
                     self.clipboard.apply(&m);
@@ -871,16 +1029,93 @@ impl Side {
         } else {
             Over::Nothing
         };
-        let screen = screen_point(hwnd, x, y);
-        // SAFETY: query Alt key state for explicit re-dock policy
+        let left_down = (buttons & crate::borderless::LEFT) != 0;
+        let screen = if matches!(over, Over::Piece(_)) && (left_down || self.drag_glide.is_active()) {
+            // During detached-window drag, read live hardware cursor screen coordinates directly instead of
+            // ClientToScreen(hwnd, x, y), because SetWindowPos moving `hwnd` under the cursor makes queued
+            // WM_MOUSEMOVE client coordinates stale relative to the moved HWND and causes feedback lag/drift.
+            cursor_screen_pos().unwrap_or_else(|| screen_point(hwnd, x, y))
+        } else {
+            screen_point(hwnd, x, y)
+        };
+        let prev_left = self.last_pointer_left;
+        self.last_pointer_left = left_down;
+        self.last_cursor_screen = screen;
+        let released_glide = if prev_left && !left_down {
+            match self.drag_glide {
+                DragGlide::Active { wid, dst, .. } => Some((wid, dst)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let pressed_piece = match over {
+            Over::Piece(wid) if !prev_left && left_down => self.pieces.dst_of(wid).map(|r| (wid, r)),
+            _ => None,
+        };
+        if let Some((wid, dst)) =
+            self.drag_glide
+                .on_pointer(screen, prev_left, left_down, pressed_piece, Instant::now())
+        {
+            self.pieces.move_dragged(wid, dst);
+        }
+        // Skip duplicate identical pointer packets synthesized when SetWindowPos moves the HWND under the cursor.
+        if self.last_sent_pointer == Some((screen.0, screen.1, buttons)) && prev_left == left_down {
+            return;
+        }
+        self.last_sent_pointer = Some((screen.0, screen.1, buttons));
+        // SAFETY: query Alt key state; only allow re-dock / DropZone when BeringiaDesktop is visibly unoccluded
+        // in Win32 Z-order at the drop point and landing footprint (prevents detached macOS windows dropped onto a
+        // foreground native Windows app from silently disappearing into a hidden BeringiaDesktop underneath).
         let alt_held = unsafe { (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0 };
+        let own_hwnds = |pieces: &Pieces, pieces1: &Pieces, dz: &DropZone| {
+            let mut v = pieces.hwnds();
+            v.extend(pieces1.hwnds());
+            if let Some(h) = dz.hwnd() {
+                v.push(h);
+            }
+            v
+        };
+        let mut cached_ignore: Option<Vec<HWND>> = None;
+        let mut redocked = false;
         for m in self
             .pointer
             .event_with_alt(&g, screen, buttons, over, &self.wins, alt_held)
         {
+            if let Msg::Move { wid, .. } = m {
+                let ignore = cached_ignore.get_or_insert_with(|| own_hwnds(&self.pieces, &self.pieces1, &self.dropzone));
+                let landing = self.pieces.dst_of(wid).unwrap_or(g.inputs.desktop);
+                if !desktop_drop_visible(desktop, landing, screen, ignore) {
+                    continue;
+                }
+                redocked = true;
+            }
             self.send(&m);
         }
-        let preview = self.pointer.redock_preview(&g, screen, &self.wins, alt_held);
+        // On fast 144 Hz detached-window drags, macOS's WindowServer can lag slightly behind `LeftUp` and drop
+        // the window 15-45 px behind the cursor. Sync macOS via `Msg::Move` to the exact visual drop rect `dst`
+        // so release settle is 0-1 px with zero snapback.
+        if !redocked {
+            if let Some((wid, dst)) = released_glide {
+                let to = beringia_displays::layout::win_to_d2(&g.inputs, &g.arr, dst.x, dst.y);
+                self.send(&Msg::Move {
+                    wid,
+                    x: to.0,
+                    y: to.1,
+                });
+            }
+        }
+        let preview = if self.pointer.redock_preview(&g, screen, &self.wins, alt_held) {
+            let ignore = cached_ignore.get_or_insert_with(|| own_hwnds(&self.pieces, &self.pieces1, &self.dropzone));
+            let landing = self
+                .pointer
+                .dragged_wid()
+                .and_then(|wid| self.pieces.dst_of(wid))
+                .unwrap_or(g.inputs.desktop);
+            desktop_drop_visible(desktop, landing, screen, ignore)
+        } else {
+            false
+        };
         self.dropzone.set(preview.then_some(g.inputs.desktop));
     }
 
@@ -929,11 +1164,13 @@ impl Side {
             self.pair(format_args!("f {} {} {dark}", s.frame, s.time));
         }
         // the frame's own list: the windows where they were when it was composed, so that each piece's edges and
-        // its Windows window's place are the picture's; the newest list is ahead of the frame
-        let (how, wins) = match self.pairing.frame(s.time, Instant::now()) {
-            Choice::Use(l) => ("own", l),
+        // its Windows window's place are the picture's; the newest list is ahead of the frame.
+        self.last_d2_frame_size = Some((s.width, s.height));
+        let now = Instant::now();
+        let (how, paired, wins) = match self.pairing.frame(s.time, now) {
+            Choice::Use(l) => ("own", true, l),
             Choice::Hold => return Ok(false),
-            Choice::Latest => ("newest", self.wins.as_slice()),
+            Choice::Latest => ("newest", false, self.wins.as_slice()),
         };
         let list = pieces(&g, wins, (s.width, s.height), self.menubar);
         if self.pair_used != s.frame {
@@ -943,7 +1180,8 @@ impl Side {
                 let _ = writeln!(f, "u {} {how} {} {}", s.frame, places(wins), t0.elapsed().as_micros());
             }
         }
-        self.pieces.show(gpu, view, s, &list)
+        let frozen = self.drag_glide.frozen_wid(now);
+        self.pieces.show(gpu, view, s, &list, paired, frozen)
     }
 
     /// Coherence (Windows) mode: watch the bottom edge of the primary work area (just above the Windows taskbar)
@@ -1007,7 +1245,7 @@ impl Side {
                 }
             }
         }
-        self.pieces1.show(gpu, view, s, &list)
+        self.pieces1.show(gpu, view, s, &list, false, None)
     }
 
     /// One of the Windows windows this side shows (display 2's windows, display 1's menus).
@@ -1080,7 +1318,7 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
     }
     // SAFETY: this module's handle
     let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }.map(|m| m.into()).unwrap_or_default();
-    register(instance);
+    let (app_hicon, _owned_app_icon) = register(instance);
     let n = o.instance;
     let name = o.section.clone().unwrap_or_else(|| {
         let s = if n > 0 {
@@ -1109,6 +1347,8 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             return 1;
         }
     };
+    crate::pieces::set_window_app_user_model_id(desktop.hwnd, "Beringia.App");
+    crate::pieces::apply_window_icon(desktop.hwnd, app_hicon);
     let target = match (&o.control_tcp, &o.vm) {
         (Some(t), _) => ControlTarget::Tcp(t.clone()),
         (None, Some(vm)) => ControlTarget::Hv {
@@ -1177,6 +1417,11 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
         },
         dropzone: DropZone::new(instance),
         pieces: Pieces::new(instance, 2),
+        drag_glide: DragGlide::default(),
+        last_pointer_left: false,
+        last_cursor_screen: (0, 0),
+        last_sent_pointer: None,
+        last_d2_frame_size: None,
         wins1: Vec::new(),
         pieces1: Pieces::new(instance, 1),
         dock_piece: None,
@@ -1533,6 +1778,10 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             println!("beringia-windows: relay did not return after stop; closing desktop window");
             break 'run;
         }
+        // Drain incoming displays-agent window lists and ticks BEFORE presenting Display 2 frames so `Pairing`
+        // always has the freshest timestamped reads for the current frame.
+        side.connect(&desktop);
+        side.take(&desktop);
         if let Some(sec) = section.as_ref() {
             let view = sec.view();
             let live = view.live();
@@ -1583,8 +1832,6 @@ pub fn main_with_args(args: impl IntoIterator<Item = String>) -> i32 {
             }
             surfaces.retain(&ids);
         }
-        side.connect(&desktop);
-        side.take(&desktop);
         side.layout(&desktop);
         side.flush_resize(&desktop, inp.off);
         side.poll_clipboard(inp.off);
@@ -1698,5 +1945,145 @@ mod tests {
             true,
             Some(Duration::from_millis(1200))
         ));
+    }
+
+    #[test]
+    fn drop_target_visible_blocks_redock_when_native_window_occludes_desktop() {
+        let landing = Rect {
+            x: 300,
+            y: 200,
+            w: 400,
+            h: 300,
+        };
+        let cursor = (500, 220);
+
+        // No native Windows windows above BeringiaDesktop -> visible, allow re-dock.
+        assert!(is_drop_target_visible(landing, cursor, &[]));
+
+        // Unrelated native Windows window off to the right -> still visible.
+        let side_app = Rect {
+            x: 1200,
+            y: 100,
+            w: 600,
+            h: 700,
+        };
+        assert!(is_drop_target_visible(landing, cursor, &[side_app]));
+
+        // Native Windows window A completely covering BeringiaDesktop -> occluded, NEVER re-dock!
+        let full_cover = Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
+        assert!(!is_drop_target_visible(landing, cursor, &[full_cover]));
+
+        // Native Windows window A covering just the cursor -> occluded!
+        let cursor_cover = Rect {
+            x: 450,
+            y: 190,
+            w: 120,
+            h: 60,
+        };
+        assert!(!is_drop_target_visible(landing, cursor, &[cursor_cover]));
+
+        // Native Windows window A covering the left half of `landing` (even if cursor sits outside A) -> occluded!
+        let half_cover = Rect {
+            x: 200,
+            y: 100,
+            w: 300,
+            h: 500,
+        };
+        assert!(!is_drop_target_visible(landing, (650, 220), &[half_cover]));
+    }
+
+    #[test]
+    fn win32_zorder_occlusion_blocks_redock_when_native_window_covers_desktop() {
+        use windows::core::w;
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, WINDOW_EX_STYLE, WS_POPUP, WS_VISIBLE,
+        };
+        unsafe extern "system" fn test_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcW(h, m, w, l)
+        }
+        unsafe {
+            let inst: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
+            let cls = w!("BeringiaZOrderTest");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(test_proc),
+                hInstance: inst,
+                lpszClassName: cls,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let desk = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                cls,
+                None,
+                WS_POPUP | WS_VISIBLE,
+                100,
+                100,
+                600,
+                500,
+                None,
+                None,
+                Some(inst),
+                None,
+            )
+            .unwrap();
+            let native_a = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                cls,
+                None,
+                WS_POPUP | WS_VISIBLE,
+                100,
+                100,
+                600,
+                500,
+                None,
+                None,
+                Some(inst),
+                None,
+            )
+            .unwrap();
+            let landing = Rect {
+                x: 200,
+                y: 200,
+                w: 300,
+                h: 250,
+            };
+            let cursor = (350, 220);
+
+            // Put native_a strictly above desk -> desk is buried behind native_a -> MUST block re-dock!
+            let _ = SetWindowPos(native_a, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            assert!(
+                !desktop_drop_visible(desk, landing, cursor, &[]),
+                "buried BeringiaDesktop behind foreground native window must NOT accept re-dock"
+            );
+
+            // Raise desk strictly above native_a -> desk is uncovered -> MUST allow re-dock!
+            let _ = SetWindowPos(desk, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            // Ignore any unrelated real user windows that happen to sit above our newly created test window.
+            let mut others = Vec::new();
+            let mut cur = desk;
+            while let Ok(prev) = GetWindow(cur, GW_HWNDPREV) {
+                if prev.0.is_null() || prev == cur {
+                    break;
+                }
+                cur = prev;
+                if cur != native_a {
+                    others.push(cur);
+                }
+            }
+            assert!(
+                desktop_drop_visible(desk, landing, cursor, &others),
+                "visible BeringiaDesktop above native window must accept re-dock"
+            );
+
+            let _ = DestroyWindow(native_a);
+            let _ = DestroyWindow(desk);
+        }
     }
 }

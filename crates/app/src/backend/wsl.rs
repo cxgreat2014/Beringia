@@ -2030,9 +2030,11 @@ impl Backend for WslBackend {
                             detail: format!("Found {n} macOS app(s)"),
                         });
                         if let Some(dir) = crate::apps_sync::icon_cache_dir() {
-                            let need_icons = list
-                                .iter()
-                                .any(|a| !dir.join(crate::apps_sync::icon_png_filename(&a.bundle_id)).is_file());
+                            // Re-export whenever any app icon is missing OR looks like an old blank stub (< 1500 B).
+                            let need_icons = list.iter().any(|a| {
+                                let p = dir.join(crate::apps_sync::icon_png_filename(&a.bundle_id));
+                                std::fs::metadata(&p).map_or(true, |m| !m.is_file() || m.len() < 1500)
+                            });
                             if need_icons {
                                 let _ = std::fs::create_dir_all(&dir);
                                 if let Some(wsl_dir) = wsl_path(&dir.to_string_lossy()) {

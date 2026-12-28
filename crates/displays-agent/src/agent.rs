@@ -76,6 +76,11 @@ pub trait Platform {
     /// Periodic enforcement hook called while a presenter is connected so accidental macOS IME switches in Windows
     /// IME mode snap back to ASCII immediately.
     fn enforce_ime_lock(&mut self) {}
+    /// Render a 64x64 RGBA PNG (RFC-4648 base64) for the macOS app owning `pid` so Windows taskbar buttons show
+    /// each detached macOS window's own app icon.
+    fn app_icon(&mut self, _pid: i32) -> Option<String> {
+        None
+    }
 }
 
 /// A press on a window of display 1: the window, where it was then, the pointer's last display 1 point.
@@ -111,6 +116,8 @@ pub struct Agent<P: Platform> {
     /// button is let go: the presenter's display 1 points are display 2's meanwhile
     edge: Option<u32>,
     pub menubar: bool,
+    /// PIDs for which `Msg::AppIcon` has already been sent during the current client/layout session.
+    sent_icons: std::collections::HashSet<i32>,
     /// What went wrong last (logged by the caller).
     pub errors: Vec<String>,
 }
@@ -132,6 +139,7 @@ impl<P: Platform> Agent<P> {
             drag1: None,
             edge: None,
             menubar: true,
+            sent_icons: std::collections::HashSet::new(),
             errors: Vec::new(),
         }
     }
@@ -162,10 +170,28 @@ impl<P: Platform> Agent<P> {
         self.display.is_some()
     }
 
+    /// Collect `Msg::AppIcon` messages for any layer-0 macOS app PIDs in `list` not yet sent this session.
+    pub fn take_missing_icons(&mut self, list: &[Win]) -> Vec<Msg> {
+        let mut out = Vec::new();
+        for w in list {
+            if w.layer != 0 || w.pid <= 0 || !self.sent_icons.insert(w.pid) {
+                continue;
+            }
+            if let Some(png_b64) = self.p.app_icon(w.pid) {
+                if !png_b64.is_empty() {
+                    out.push(Msg::AppIcon { pid: w.pid, png_b64 });
+                }
+            }
+        }
+        out
+    }
+
     /// What a new client gets first: display 2 as it is, and its windows.
     pub fn hello(&mut self) -> Vec<Msg> {
+        self.sent_icons.clear();
         let mut v = self.greeting();
         if let Some(list) = self.current() {
+            v.extend(self.take_missing_icons(&list));
             v.push(Msg::Windows {
                 seq: self.seq,
                 time: self.read,
@@ -285,6 +311,18 @@ impl<P: Platform> Agent<P> {
         })
     }
 
+    /// Poll display 2's windows and prepend `Msg::AppIcon` for any unsent layer-0 app PIDs.
+    fn poll_with_icons(&mut self) -> Vec<Msg> {
+        let mut out = Vec::new();
+        if let Some(m) = self.poll() {
+            if let Msg::Windows { ref list, .. } = m {
+                out.extend(self.take_missing_icons(list));
+            }
+            out.push(m);
+        }
+        out
+    }
+
     /// Called when the last presenter client disconnects (e.g. live switch back to Desktop mode): release virtual
     /// display 2 so macOS returns all windows to display 1, and restore Dock auto-hide if we enabled it for Coherence.
     pub fn on_idle(&mut self) {
@@ -299,6 +337,7 @@ impl<P: Platform> Agent<P> {
         self.buttons = 0;
         self.drag1 = None;
         self.edge = None;
+        self.sent_icons.clear();
     }
 
     /// A message from the presenter; the replies for every client.
@@ -338,6 +377,7 @@ impl<P: Platform> Agent<P> {
                         self.edge = None;
                         self.last = None;
                         self.last1 = None;
+                        self.sent_icons.clear();
                         if mode == Mode::Windows {
                             v.extend(self.poll_display1());
                         } else {
@@ -347,7 +387,7 @@ impl<P: Platform> Agent<P> {
                                 list: Vec::new(),
                             });
                         }
-                        v.extend(self.poll());
+                        v.extend(self.poll_with_icons());
                     }
                     return v;
                 }
@@ -370,9 +410,10 @@ impl<P: Platform> Agent<P> {
                         self.edge = None;
                         self.last = None;
                         self.last1 = None;
+                        self.sent_icons.clear();
                         let mut v = self.greeting();
                         v.extend(self.poll_display1());
-                        v.extend(self.poll());
+                        v.extend(self.poll_with_icons());
                         v
                     }
                     Err(e) => {
@@ -426,7 +467,7 @@ impl<P: Platform> Agent<P> {
                                         self.last1 = None;
                                         let mut v = self.greeting();
                                         v.extend(self.poll_display1());
-                                        v.extend(self.poll());
+                                        v.extend(self.poll_with_icons());
                                         return v;
                                     }
                                 } else {
@@ -473,6 +514,7 @@ impl<P: Platform> Agent<P> {
             | Msg::Windows { .. }
             | Msg::Tick { .. }
             | Msg::Windows1 { .. }
+            | Msg::AppIcon { .. }
             | Msg::Gone => {
                 self.errors.push(format!("not a presenter's message: {m:?}"));
                 vec![]
@@ -645,9 +687,13 @@ pub mod tests {
         pub resizes: Vec<(u32, u32)>,
         pub released: u32,
         pub pending_clip: Option<Msg>,
+        pub icons: std::collections::HashMap<i32, String>,
     }
 
     impl Platform for Fake {
+        fn app_icon(&mut self, pid: i32) -> Option<String> {
+            self.icons.get(&pid).cloned()
+        }
         fn poll_clipboard(&mut self) -> Option<Msg> {
             self.pending_clip.take()
         }
@@ -1436,5 +1482,57 @@ pub mod tests {
         a.handle(Msg::Release);
         assert!(!a.arranged());
         assert_eq!(a.p.released, 1);
+    }
+
+    #[test]
+    fn app_icon_is_sent_on_layout_and_resent_after_mode_switch_and_idle() {
+        let mut icons = std::collections::HashMap::new();
+        icons.insert(527, "iVBORw0KGgo=".to_string());
+        let mut a = Agent::new(Fake {
+            wins: vec![textedit(1500.0)],
+            icons,
+            ..Default::default()
+        });
+        // 1. First Borderless layout emits AppIcon before Windows.
+        let r1 = a.handle(layout());
+        assert!(
+            r1.iter()
+                .any(|m| matches!(m, Msg::AppIcon { pid: 527, png_b64 } if png_b64 == "iVBORw0KGgo=")),
+            "expected AppIcon on initial layout: {r1:?}"
+        );
+        // 2. Switching Borderless -> Windows -> Borderless re-emits AppIcon so the presenter always has it.
+        let win_layout = Msg::Layout {
+            win_virtual: Rect {
+                x: 0,
+                y: 0,
+                w: 2560,
+                h: 1440,
+            },
+            desktop: Rect {
+                x: 100,
+                y: 100,
+                w: 1280,
+                h: 800,
+            },
+            dpi: 96,
+            mode: Mode::Windows,
+        };
+        let r2 = a.handle(win_layout);
+        assert!(
+            r2.iter().any(|m| matches!(m, Msg::AppIcon { pid: 527, .. })),
+            "expected AppIcon after switch to Windows: {r2:?}"
+        );
+        let r3 = a.handle(layout());
+        assert!(
+            r3.iter().any(|m| matches!(m, Msg::AppIcon { pid: 527, .. })),
+            "expected AppIcon after switch back to Borderless: {r3:?}"
+        );
+        // 3. Msg::Release (Desktop mode) -> Borderless also re-emits AppIcon.
+        a.handle(Msg::Release);
+        let r4 = a.handle(layout());
+        assert!(
+            r4.iter().any(|m| matches!(m, Msg::AppIcon { pid: 527, .. })),
+            "expected AppIcon after Release -> Borderless: {r4:?}"
+        );
     }
 }

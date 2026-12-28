@@ -54,7 +54,7 @@ fn an_unknown_flag_is_refused() {
     let mut d = Device::open(&format!("loop:{p}")).unwrap();
     let client = {
         let p = p.clone();
-        std::thread::spawn(move || open_loop(&p, 64 << 10, 4))
+        std::thread::spawn(move || open_loop(&p, 64 << 10, 8))
     };
     let t0 = Instant::now();
     while !client.is_finished() && t0.elapsed() < Duration::from_secs(5) {

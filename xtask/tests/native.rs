@@ -1081,12 +1081,19 @@ mod superseded_surface_copies {
             "makes the copies that were left to it"
         );
         let flush = body(&cmd, "unsafe fn cmd_buf_flush_iosurfaces_once(");
-        let left = flush
-            .find("if may_skip && !had_shared_event")
-            .expect("only a copy nobody waits for");
+        let left = flush.find("if may_skip {").expect("only a copy nobody waits for");
         assert!(
-            flush[left..].contains("is_d2 && !sync_st.left_to_later.swap(true, Ordering::SeqCst)"),
+            !flush[..left + 32].contains("if may_skip && !had_shared_event"),
+            "Display 2 CB1 -> CB2 deferral must not be bypassed by MTLSharedEvent"
+        );
+        assert!(
+            flush[left..].contains("later_exists && !sync_st.left_to_later.swap(true, Ordering::SeqCst)"),
             "display 2 never skips twice in a row"
+        );
+        let wait = body(&cmd, "unsafe extern \"C\" fn cb_wait_until_completed(");
+        assert!(
+            wait.contains("if !defer_d2_note {\n                                texture_note_display2_frame("),
+            "cb_wait_until_completed fast path must also defer stale Display 2 CB1 when CB2 is encoding"
         );
         let kept = flush[left..]
             .find("st.skipped_iosurface_textures")

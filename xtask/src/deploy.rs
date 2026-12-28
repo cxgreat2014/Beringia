@@ -182,6 +182,13 @@ pub fn verify_manifest(root: &Path, distro: &str) -> Result<BuildManifest, Strin
             }
         }
     }
+    let link = distro_run(distro, "readlink /usr/local/bin/beringia 2>/dev/null || true")?;
+    if link.trim() != "/opt/beringia/target/release/beringia" {
+        return Err(format!(
+            "/usr/local/bin/beringia must be a symlink to /opt/beringia/target/release/beringia (got {:?})",
+            link.trim()
+        ));
+    }
     Ok(m)
 }
 
@@ -247,13 +254,13 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         eprintln!("==> deploy-local: building Linux CLI + macOS beringia-agent");
         let build_script = format!(
             "set -euo pipefail; export PATH=\"$HOME/.cargo/bin:$PATH\"; cd '{}'; \
+             export CARGO_TARGET_DIR=\"${{CARGO_TARGET_DIR:-/tmp/beringia-linux-target}}\"; \
              cargo build --release -p beringia --bin beringia; \
-             eval \"$('{}/target/release/beringia' env --shell)\"; \
+             eval \"$(\"$CARGO_TARGET_DIR/release/beringia\" env --shell)\"; \
              export BERINGIA_SDK SDKROOT=\"$BERINGIA_SDK\" MACOSX_DEPLOYMENT_TARGET=26.0; \
              export CC_x86_64_apple_darwin='{}/gpu/cpu-metal/scripts/darwin-cc'; \
              export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER='{}/gpu/cpu-metal/scripts/darwin-cc'; \
              cargo build --release --target x86_64-apple-darwin -p beringia-guest-agent --bin beringia-agent",
-            root.display(),
             root.display(),
             root.display(),
             root.display()
@@ -268,7 +275,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             .args([
                 "-NoProfile",
                 "-Command",
-                "Set-Location D:\\ws\\Beringia; cargo build --release -p beringia-app --bin beringia-ui",
+                "$env:CARGO_TARGET_DIR='C:\\Windows\\Temp\\beringia-win-target'; Set-Location D:\\ws\\Beringia; cargo build --release -p beringia-app --bin beringia-ui",
             ])
             .status();
         if !st.is_ok_and(|s| s.success()) {
@@ -279,8 +286,24 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
 
     let mut artifacts = BTreeMap::new();
 
-    // 1. Windows beringia-ui.exe -> C:\Program Files\Beringia + WSL prebuilt/work
-    let ui_src = win_repo.join("target/release/beringia-ui.exe");
+    // 1. Windows beringia-ui.exe -> C:\Program Files\Beringia + WSL prebuilt/work + manifest.json
+    let ui_candidates: Vec<PathBuf> = [
+        PathBuf::from("/mnt/c/Windows/Temp/beringia-win-target/release/beringia-ui.exe"),
+        win_repo.join("target/release/beringia-ui.exe"),
+    ]
+    .into_iter()
+    .filter(|p| p.is_file())
+    .collect();
+    let ui_src = match ui_candidates
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+    {
+        Some(p) => p,
+        None => {
+            eprintln!("deploy-local: beringia-ui.exe not found in C:\\Windows\\Temp\\beringia-win-target or repo target");
+            return 1;
+        }
+    };
     let (ui_hash, ui_size) = match sha256_file(&ui_src) {
         Ok(v) => v,
         Err(e) => {
@@ -299,7 +322,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         "/home/beringia/beringia-work/build/windows/beringia-ui.exe",
     ] {
         let cmd = format!(
-            "if [ -d \"$(dirname '{t}')\" ]; then sudo cp '{}' '{t}.new' && sudo mv '{t}.new' '{t}'; echo OK; fi",
+            "if [ -d \"$(dirname '{t}')\" ]; then sudo cp '{}' '{t}.new' && sudo chown 1000:1000 '{t}.new' && sudo chmod 755 '{t}.new' && sudo mv '{t}.new' '{t}'; echo OK; fi",
             ui_src.display()
         );
         match distro_run(&distro, &cmd) {
@@ -310,6 +333,17 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
                 return 1;
             }
         }
+    }
+    // Keep /opt/beringia/prebuilt/build/windows/manifest.json in sync with beringia-ui.exe.
+    let mf_sync = format!(
+        "for MF in /opt/beringia/prebuilt/build/windows/manifest.json /home/beringia/beringia-work/build/windows/manifest.json; do \
+         if [ -f \"$MF\" ]; then sudo python3 -c \"import json; p='$MF'; d=json.load(open(p)); \
+         [e.update({{'sha256':'{ui_hash}','size':{ui_size}}}) for e in d.get('outputs',[]) if e.get('path')=='beringia-ui.exe']; \
+         open(p,'w').write(json.dumps(d,indent=2)+'\\n')\" && sudo chown 1000:1000 \"$MF\" && sudo chmod 644 \"$MF\"; fi; done"
+    );
+    if let Err(e) = distro_run(&distro, &mf_sync) {
+        eprintln!("deploy-local: sync windows manifest.json failed: {e}");
+        return 1;
     }
     artifacts.insert(
         "beringia-ui.exe".into(),
@@ -324,7 +358,25 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
     let stage = PathBuf::from("/mnt/c/Users/Public/beringia-deploy-stage");
     let _ = fs::create_dir_all(&stage);
 
-    let cli_src = root.join("target/release/beringia");
+    let cli_candidates: Vec<PathBuf> = [
+        std::env::var_os("CARGO_TARGET_DIR").map(|d| PathBuf::from(d).join("release/beringia")),
+        Some(PathBuf::from("/tmp/beringia-linux-target/release/beringia")),
+        Some(root.join("target/release/beringia")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|p| p.is_file())
+    .collect();
+    let cli_src = match cli_candidates
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+    {
+        Some(p) => p,
+        None => {
+            eprintln!("deploy-local: beringia CLI binary not found");
+            return 1;
+        }
+    };
     let (cli_hash, cli_size) = match sha256_file(&cli_src) {
         Ok(v) => v,
         Err(e) => {
@@ -339,7 +391,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
     }
     let cli_target = "/opt/beringia/target/release/beringia";
     let cli_sync = format!(
-        "set -euo pipefail; sudo cp '{}' '{cli_target}.new' && sudo chmod 755 '{cli_target}.new' && sudo mv '{cli_target}.new' '{cli_target}'",
+        "set -euo pipefail; sudo cp '{}' '{cli_target}.new' && sudo chmod 755 '{cli_target}.new' && sudo mv '{cli_target}.new' '{cli_target}' && sudo ln -sfn '{cli_target}' /usr/local/bin/beringia",
         cli_stage.display()
     );
     if let Err(e) = distro_run(&distro, &cli_sync) {
@@ -406,6 +458,17 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             }
         }
     }
+    // Keep /opt/beringia/prebuilt/build/agent/manifest.json in sync with beringia-agent.
+    let agent_mf_sync = format!(
+        "for MF in /opt/beringia/prebuilt/build/agent/manifest.json /home/beringia/beringia-work/build/agent/manifest.json; do \
+         if [ -f \"$MF\" ]; then sudo python3 -c \"import json; p='$MF'; d=json.load(open(p)); \
+         [e.update({{'sha256':'{agent_hash}','size':{agent_size}}}) for e in d.get('outputs',[]) if e.get('path')=='beringia-agent']; \
+         open(p,'w').write(json.dumps(d,indent=2)+'\\n')\" && sudo chown 1000:1000 \"$MF\" && sudo chmod 644 \"$MF\"; fi; done"
+    );
+    if let Err(e) = distro_run(&distro, &agent_mf_sync) {
+        eprintln!("deploy-local: sync agent manifest.json failed: {e}");
+        return 1;
+    }
     artifacts.insert(
         "beringia-agent".into(),
         ArtifactEntry {
@@ -414,6 +477,70 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             targets: agent_recorded,
         },
     );
+
+    // 2c. Sync Linux beringia-gpud (if freshly built in target dir) + update gpud/manifest.json.
+    let gpud_candidates: Vec<PathBuf> = [
+        std::env::var_os("CARGO_TARGET_DIR").map(|d| PathBuf::from(d).join("release/beringia-gpud")),
+        Some(PathBuf::from("/tmp/beringia-linux-target/release/beringia-gpud")),
+        Some(root.join("target/release/beringia-gpud")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|p| p.is_file())
+    .collect();
+    if let Some(gpud_src) = gpud_candidates
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+    {
+        let (gpud_hash, gpud_size) = match sha256_file(&gpud_src) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("deploy-local: {e}");
+                return 1;
+            }
+        };
+        let gpud_stage = stage.join("beringia-gpud");
+        if let Err(e) = fs::copy(&gpud_src, &gpud_stage) {
+            eprintln!("deploy-local: stage beringia-gpud failed: {e}");
+            return 1;
+        }
+        let mut gpud_recorded = Vec::new();
+        for t in [
+            "/home/beringia/beringia-work/build/gpud/beringia-gpud",
+            "/opt/beringia/prebuilt/build/gpud/beringia-gpud",
+        ] {
+            let cmd = format!(
+                "if [ -d \"$(dirname '{t}')\" ]; then sudo cp '{}' '{t}.new' && sudo chown 1000:1000 '{t}.new' && sudo chmod 755 '{t}.new' && sudo mv '{t}.new' '{t}'; echo OK; fi",
+                gpud_stage.display()
+            );
+            match distro_run(&distro, &cmd) {
+                Ok(out) if out.contains("OK") => gpud_recorded.push(format!("wsl:{t}")),
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("deploy-local: sync {t} failed: {e}");
+                    return 1;
+                }
+            }
+        }
+        let gpud_mf_sync = format!(
+            "for MF in /opt/beringia/prebuilt/build/gpud/manifest.json /home/beringia/beringia-work/build/gpud/manifest.json; do \
+             if [ -f \"$MF\" ]; then sudo python3 -c \"import json; p='$MF'; d=json.load(open(p)); \
+             [e.update({{'sha256':'{gpud_hash}','size':{gpud_size}}}) for e in d.get('outputs',[]) if e.get('path')=='beringia-gpud']; \
+             open(p,'w').write(json.dumps(d,indent=2)+'\\n')\" && sudo chown 1000:1000 \"$MF\" && sudo chmod 644 \"$MF\"; fi; done"
+        );
+        if let Err(e) = distro_run(&distro, &gpud_mf_sync) {
+            eprintln!("deploy-local: sync gpud manifest.json failed: {e}");
+            return 1;
+        }
+        artifacts.insert(
+            "beringia-gpud".into(),
+            ArtifactEntry {
+                sha256: gpud_hash,
+                size: gpud_size,
+                targets: gpud_recorded,
+            },
+        );
+    }
 
     // 3. Record XnuCpuMetal.bundle hash so E2E verifies Metal plugin identity too.
     let xcm_path = "/home/beringia/beringia-work/gpu/dzn/remote-client/XnuCpuMetal.bundle/Contents/MacOS/XnuCpuMetal";

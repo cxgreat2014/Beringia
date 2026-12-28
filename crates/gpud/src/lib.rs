@@ -28,3 +28,4 @@ pub mod supervisor;
 #[cfg(feature = "server")]
 pub mod trace;
 pub mod trace_summary;
+pub mod vdec;

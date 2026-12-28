@@ -203,7 +203,7 @@ pub fn image_patch_unified_ext(
     let mut parts = Vec::new();
     if !bundle.is_empty() {
         parts.push(format!(
-            "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" \"/Library/Application Support/Beringia/XnuCpuMetal.bundle\" \"$MNT\""
+            "\"$BERINGIA_CLI\" image patch copy-into \"{bundle}\" /Library/GPUBundles/XnuCpuMetal.bundle \"$MNT\""
         ));
     }
     parts.push(format!(
@@ -2236,7 +2236,7 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
     }
 
     #[test]
-    fn unified_image_patch_installs_metal_bundle_in_application_support() {
+    fn unified_image_patch_installs_metal_bundle_in_gpubundles() {
         let patch = image_patch_unified_ext(
             "/b/XnuCpuMetal.bundle",
             "/s/BeringiaAudio.driver",
@@ -2249,8 +2249,12 @@ D:\ /mnt/d 9p rw,noatime,aname=drvfs;path=D:\;uid=1000 0 0
             None,
         );
         assert!(
-            patch.contains("/Library/Application Support/Beringia/XnuCpuMetal.bundle"),
-            "unified path must stage XnuCpuMetal in Application Support: {patch}"
+            patch.contains("/Library/GPUBundles/XnuCpuMetal.bundle"),
+            "unified path must stage XnuCpuMetal in /Library/GPUBundles where Metal.framework loads it: {patch}"
+        );
+        assert!(
+            !patch.contains("/Library/Application Support/Beringia/XnuCpuMetal.bundle"),
+            "must not stage stale duplicate in Application Support: {patch}"
         );
         assert!(patch.contains("BeringiaAudio.driver"), "{patch}");
         assert!(patch.contains("image patch guest-agent"), "{patch}");
