@@ -310,6 +310,18 @@ enum Command {
         /// at the first start; ready, the ready-made account beringia (the warm-up boots, about a quarter of an hour)
         #[arg(long, value_parser = ["own", "ready"])]
         account: Option<String>,
+        /// Windows NTFS directory for the unified macos.vhdx system disk (default: %LOCALAPPDATA%\Beringia)
+        #[arg(long)]
+        disk_dir: Option<String>,
+        /// Virtual capacity in GiB for macos.vhdx (default: 256)
+        #[arg(long, default_value_t = install::user_disk::DEFAULT_VHDX_GIB)]
+        disk_size: u64,
+        /// Allocate a fixed-size VHDX upfront instead of dynamic sparse
+        #[arg(long)]
+        fixed: bool,
+        /// Skip creating the Windows .vhdx system disk at the end of setup (GUI creates it directly)
+        #[arg(long, hide = true)]
+        no_disk: bool,
         /// Another configuration file
         #[arg(long)]
         config: Option<PathBuf>,
@@ -539,16 +551,53 @@ enum DiskCommand {
     Attach { run_id: String },
     /// The user's system disk: the attached device holding the APFS container UUID (exit 1: not attached)
     Find { uuid: String },
-    /// Remove the system disk an install whose user sets macOS up boots ($BERINGIA_WORK/system/macos.img): the next
-    /// start makes a new one and macOS's setup starts over. Everything in it is gone
+    /// Remove the configured Windows .vhdx system disk (and any legacy macos.img leftovers) and clear disk config.
+    /// Everything in it is gone
     #[cfg(unix)]
     Reset {
         /// Yes, remove it
         #[arg(long)]
         yes: bool,
     },
-    /// The configured system disk: its UUID, device, whether attached
+    /// The configured Windows .vhdx system disk: its path, UUID, device, whether attached
     Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a new Windows .vhdx system disk from the sealed golden image and configure disk.vhdx / disk.uuid
+    Create {
+        /// Windows NTFS directory for the VHDX (default: %LOCALAPPDATA%\Beringia)
+        #[arg(long)]
+        dir: Option<String>,
+        /// Virtual capacity in GiB (default: 256)
+        #[arg(long, default_value_t = install::user_disk::DEFAULT_VHDX_GIB)]
+        size: u64,
+        /// Allocate full size upfront instead of dynamic sparse
+        #[arg(long)]
+        fixed: bool,
+        /// Filename inside --dir (default: macos.vhdx)
+        #[arg(long, default_value = "macos.vhdx")]
+        name: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Losslessly migrate an existing legacy $BERINGIA_WORK/system/macos.img to Windows .vhdx (preserves all Data + Sealed:Yes)
+    MigrateVhdx {
+        /// Windows NTFS directory for the VHDX (default: %LOCALAPPDATA%\Beringia)
+        #[arg(long)]
+        dir: Option<String>,
+        /// Virtual capacity in GiB (default: max(256, current image size))
+        #[arg(long)]
+        size: Option<u64>,
+        /// Allocate full size upfront instead of dynamic sparse
+        #[arg(long)]
+        fixed: bool,
+        /// Keep legacy $BERINGIA_WORK/system/macos.img after verifying the new .vhdx (default: remove + fstrim)
+        #[arg(long)]
+        keep_img: bool,
+        /// Filename inside --dir (default: macos.vhdx)
+        #[arg(long, default_value = "macos.vhdx")]
+        name: String,
         #[arg(long)]
         json: bool,
     },
@@ -1008,7 +1057,7 @@ enum ImageCommand {
     /// macOS Software Update), as root
     #[cfg(unix)]
     Reseal {
-        /// Target APFS container image (default: $BERINGIA_WORK/system/macos.img)
+        /// Target APFS container image or block device (default: configured Windows .vhdx attached device)
         #[arg(long)]
         disk: Option<PathBuf>,
         /// Assets directory holding `ota/` and `ota-state.json` (default: BERINGIA_ASSETS)
@@ -1691,6 +1740,10 @@ pub fn main() -> ExitCode {
             kdk_file,
             update_file,
             account,
+            disk_dir,
+            disk_size,
+            fixed,
+            no_disk,
             config,
         } => {
             if let Some(f) = &config {
@@ -1717,6 +1770,10 @@ pub fn main() -> ExitCode {
                 only,
                 kdk_file,
                 update_file,
+                disk_dir,
+                disk_size_gib: disk_size,
+                disk_fixed: fixed,
+                no_disk,
             };
             match recorded {
                 Err(e) => Err((2, e)),
@@ -1747,8 +1804,10 @@ pub fn main() -> ExitCode {
             #[cfg(unix)]
             DiskCommand::Reset { yes } => with_env(|env, sys| {
                 if yes && run::disk::reset_needs_root(run::disk::system_owner(env), install::euid()) {
-                    // the disk is root's: as a user's start and stop do
-                    return Err(install::again_as_root("BERINGIA_CONFIG,BERINGIA_INSTANCE"));
+                    // the legacy disk is root's: as a user's start and stop do
+                    return Err(install::again_as_root(
+                        "BERINGIA_CONFIG,BERINGIA_INSTANCE,BERINGIA_WIN_CLI",
+                    ));
                 }
                 Ok(match run::disk::reset(env, sys, yes) {
                     Ok(said) => {
@@ -1761,6 +1820,54 @@ pub fn main() -> ExitCode {
                     }
                 })
             }),
+            DiskCommand::Create {
+                dir,
+                size,
+                fixed,
+                name,
+                json,
+            } => {
+                if install::euid() != 0 {
+                    Err((
+                        1,
+                        install::again_as_root("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_WIN_CLI,PATH"),
+                    ))
+                } else {
+                    with_env(|env, _| {
+                        Ok(ExitCode::from(
+                            install::user_disk::cmd_create(env, dir.as_deref(), size, fixed, &name, json) as u8,
+                        ))
+                    })
+                }
+            }
+            DiskCommand::MigrateVhdx {
+                dir,
+                size,
+                fixed,
+                keep_img,
+                name,
+                json,
+            } => {
+                if install::euid() != 0 {
+                    Err((
+                        1,
+                        install::again_as_root("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_WIN_CLI,PATH"),
+                    ))
+                } else {
+                    with_env(|env, sys| {
+                        Ok(ExitCode::from(install::user_disk::cmd_migrate_vhdx(
+                            env,
+                            sys,
+                            dir.as_deref(),
+                            size,
+                            fixed,
+                            keep_img,
+                            &name,
+                            json,
+                        ) as u8))
+                    })
+                }
+            }
             DiskCommand::Attach { run_id } => with_env(|env, sys| {
                 println!("{}", run::disk::attach(env, sys, &run_id)?);
                 Ok(ExitCode::SUCCESS)

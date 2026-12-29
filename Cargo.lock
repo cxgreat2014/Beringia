@@ -519,7 +519,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beringia"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "beringia-artifacts",
@@ -552,14 +552,15 @@ dependencies = [
 
 [[package]]
 name = "beringia-abi"
-version = "1.3.0"
+version = "1.4.0"
 
 [[package]]
 name = "beringia-app"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-icon",
  "beringia-windows",
+ "beringia-winhost",
  "beringia-wire",
  "eframe",
  "egui",
@@ -578,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-artifacts"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "clap",
  "serde",
@@ -588,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-audiod"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "libc",
@@ -596,7 +597,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-checks"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-perf",
  "beringia-shots",
@@ -608,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-core"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -617,11 +618,11 @@ dependencies = [
 
 [[package]]
 name = "beringia-displays"
-version = "1.3.0"
+version = "1.4.0"
 
 [[package]]
 name = "beringia-displays-agent"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-displays",
  "libc",
@@ -630,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-formats"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-testdata",
  "flate2",
@@ -641,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-fsd"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "libc",
@@ -649,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-gpud"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "beringia-shots",
@@ -664,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-gpud-loopclient"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-gpud",
  "cc",
@@ -673,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-guest-agent"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-displays-agent",
  "beringia-guest-chand",
@@ -683,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-guest-audio"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "libc",
@@ -691,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-guest-capture"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "beringia-wire",
@@ -702,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-guest-chand"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "libc",
@@ -710,14 +711,14 @@ dependencies = [
 
 [[package]]
 name = "beringia-guest-mount"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "beringia-guest-probes"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "block2 0.6.2",
@@ -728,11 +729,11 @@ dependencies = [
 
 [[package]]
 name = "beringia-icon"
-version = "1.3.0"
+version = "1.4.0"
 
 [[package]]
 name = "beringia-image"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-core",
  "beringia-formats",
@@ -750,14 +751,14 @@ dependencies = [
 
 [[package]]
 name = "beringia-input"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
 ]
 
 [[package]]
 name = "beringia-kc"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-testdata",
  "plist",
@@ -767,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-metal-plugin"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "block2 0.6.2",
  "libc",
@@ -777,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-perf"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-shots",
  "clap",
@@ -788,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-relay"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "beringia-gpud",
@@ -798,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-runs"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "clap",
  "libc",
@@ -808,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-shots"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -819,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-testdata"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "lzfse_rust",
  "lzma-rs",
@@ -827,7 +828,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-viewer"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-input",
  "beringia-perf",
@@ -842,7 +843,7 @@ dependencies = [
 
 [[package]]
 name = "beringia-windows"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
  "beringia-displays",
@@ -854,18 +855,20 @@ dependencies = [
 
 [[package]]
 name = "beringia-winhost"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-icon",
  "clap",
  "libc",
+ "serde",
+ "serde_json",
  "sha2",
  "windows",
 ]
 
 [[package]]
 name = "beringia-wire"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-abi",
 ]
@@ -5874,7 +5877,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "beringia-artifacts",
  "beringia-core",

@@ -54,8 +54,18 @@ pub fn apply_window_icon(hwnd: HWND, icon: HICON) {
     }
     // SAFETY: synchronous WM_SETICON to our own window
     unsafe {
-        SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(icon.0 as isize)));
-        SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        );
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
+            Some(LPARAM(icon.0 as isize)),
+        );
     }
 }
 
@@ -841,12 +851,34 @@ mod tests {
         g.on_pointer((1260, 130), false, true, Some((17, start)), t0);
         // First confirmed macOS move flips physical width 904 -> 903 and height 781 -> 782 due to 125% DPI rounding.
         let snap = g.on_mac_windows(&[mk_piece(17, 1004, 114, 903, 782)], (1264, 132), t0);
-        assert_eq!(snap, Some((17, Rect { x: 1004, y: 114, w: 904, h: 781 })));
+        assert_eq!(
+            snap,
+            Some((
+                17,
+                Rect {
+                    x: 1004,
+                    y: 114,
+                    w: 904,
+                    h: 781
+                }
+            ))
+        );
         assert_eq!(g.frozen_wid(t0), Some(17));
 
         // Subsequent moves wobble 903 <-> 904 <-> 905; DragGlide stays locked 1:1 with cursor!
         let m1 = g.on_pointer((1360, 210), true, true, None, t0);
-        assert_eq!(m1, Some((17, Rect { x: 1100, y: 192, w: 904, h: 781 })));
+        assert_eq!(
+            m1,
+            Some((
+                17,
+                Rect {
+                    x: 1100,
+                    y: 192,
+                    w: 904,
+                    h: 781
+                }
+            ))
+        );
         g.on_mac_windows(&[mk_piece(17, 1085, 180, 903, 780)], (1360, 210), t0);
         assert_eq!(g.frozen_wid(t0), Some(17));
 

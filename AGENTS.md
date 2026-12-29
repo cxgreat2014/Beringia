@@ -10,7 +10,7 @@ This document defines non-negotiable engineering, deployment, and self-verificat
 1. **Single Deployment Path Only**:
    - After modifying any runtime binary (`beringia-ui.exe`, `beringia`, `beringia-gpud`, `beringia-relay`, `beringia-agent`, `XnuCpuMetal.bundle`, `beringia_*.ko`, etc.), **always deploy via `cargo xtask deploy-local`** (or the equivalent atomic script that updates all 4 targets + `manifest.json` + `/usr/local/bin/beringia` symlink).
    - **Never** leave `/usr/local/bin/beringia` as a plain file copy; it MUST remain a symlink `-> /opt/beringia/target/release/beringia` so `beringia start` invoked from `C:\Program Files\Beringia` always resolves `BERINGIA_ROOT=/opt/beringia`.
-   - **Always verify SHA-256 parity** across Windows (`C:\Program Files\Beringia\`), WSL (`/opt/beringia/prebuilt/...` & `/home/beringia/beringia-work/...`), `manifest.json`, and (after boot) inside the live macOS guest before claiming deployment succeeded.
+   - **Always verify SHA-256 parity** across Windows (`C:\Program Files\Beringia\`), WSL (`/opt/beringia/prebuilt/...` & `$BERINGIA_WORK/...`), `manifest.json`, and (after boot) inside the live macOS guest before claiming deployment succeeded.
 2. **Disk Space Discipline**:
    - Keep `D:` clean: always set `CARGO_TARGET_DIR=C:\Windows\Temp\beringia-win-target` for Windows builds and `CARGO_TARGET_DIR=/tmp/beringia-linux-target` for WSL builds.
 3. **Environment Constraints**:

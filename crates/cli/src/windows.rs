@@ -11,9 +11,10 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
+use beringia_winhost::disk as win_disk;
 use beringia_winhost::host::{Logger, RealHost};
 use beringia_winhost::restart::Restart;
-use beringia_winhost::{install, wslconfig};
+use beringia_winhost::{install, vhdx, wslconfig};
 use clap::{Args, Parser, Subcommand};
 
 const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BERINGIA_COMMIT"), ")");
@@ -52,6 +53,7 @@ Windows host commands:
   wsl restart       Restart WSL2 safely with console-log rotation
   wsl archive-logs  Archive older rotated WSL console logs
   watchdog          Manage the beringiad.exe logon watchdog (install|uninstall|status)
+  win-disk          Native Windows VHDX operations (default-dir|check|create|attach|detach|info|resize|compact|remove)
 
 Options:
   -d, --distro <NAME>  WSL distribution to forward to [default: Beringia, or BERINGIA_DISTRO]
@@ -83,6 +85,54 @@ enum CommandKind {
         #[command(subcommand)]
         command: WatchdogCommand,
     },
+    /// Native Windows VHDX system-disk operations (virtdisk.dll + wsl --mount --vhd --bare)
+    WinDisk {
+        #[command(subcommand)]
+        command: WinDiskCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum WinDiskCommand {
+    /// Print the default Windows NTFS directory for macOS .vhdx disks (%LOCALAPPDATA%\Beringia)
+    DefaultDir,
+    /// Validate that a Windows directory supports a VHDX (NTFS/ReFS, uncompressed, unencrypted, enough space)
+    Check {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value_t = win_disk::DEFAULT_VHDX_GIB)]
+        size_gib: u64,
+        #[arg(long)]
+        fixed: bool,
+        #[arg(long, default_value_t = 37u64 << 30)]
+        golden_bytes: u64,
+    },
+    /// Create a dynamic (or --fixed) Windows VHDX file via virtdisk.dll
+    Create {
+        path: PathBuf,
+        #[arg(long, default_value_t = win_disk::DEFAULT_VHDX_GIB)]
+        size_gib: u64,
+        #[arg(long)]
+        fixed: bool,
+        #[arg(long, default_value_t = 37u64 << 30)]
+        golden_bytes: u64,
+    },
+    /// Attach a Windows VHDX to WSL2 as a bare block device (`wsl --mount --vhd PATH --bare`)
+    Attach { path: PathBuf },
+    /// Detach a Windows VHDX from WSL2 (`wsl --unmount PATH`)
+    Detach { path: PathBuf },
+    /// Print JSON size/kind info for a VHDX file
+    Info { path: PathBuf },
+    /// Grow a detached VHDX file's virtual size
+    Resize {
+        path: PathBuf,
+        #[arg(long)]
+        size_gib: u64,
+    },
+    /// Compact a detached sparse VHDX file to reclaim trimmed blocks
+    Compact { path: PathBuf },
+    /// Detach and delete a Windows VHDX file
+    Remove { path: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -295,6 +345,96 @@ fn pick_distro(explicit: Option<String>) -> String {
     "Beringia".to_string()
 }
 
+fn run_win_disk(command: WinDiskCommand) -> Result<String, String> {
+    match command {
+        WinDiskCommand::DefaultDir => {
+            let dir = win_disk::default_vhdx_dir()?;
+            Ok(dir.display().to_string())
+        }
+        WinDiskCommand::Check {
+            dir,
+            size_gib,
+            fixed,
+            golden_bytes,
+        } => {
+            let size = size_gib
+                .checked_shl(30)
+                .ok_or_else(|| format!("size_gib {size_gib} overflows"))?;
+            let loc = win_disk::location(&dir)?;
+            win_disk::check_location(&loc, size, !fixed, golden_bytes).map_err(|p| p.to_string())?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "fs": loc.fs,
+                "free": loc.free,
+                "compressed": loc.compressed,
+                "encrypted": loc.encrypted,
+            })
+            .to_string())
+        }
+        WinDiskCommand::Create {
+            path,
+            size_gib,
+            fixed,
+            golden_bytes,
+        } => {
+            let size = size_gib
+                .checked_shl(30)
+                .ok_or_else(|| format!("size_gib {size_gib} overflows"))?;
+            if path.exists() {
+                return Err(format!("{} already exists", path.display()));
+            }
+            let dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+            let loc = win_disk::location(dir)?;
+            win_disk::check_location(&loc, size, !fixed, golden_bytes).map_err(|p| p.to_string())?;
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let kind = if fixed { vhdx::Kind::Fixed } else { vhdx::Kind::Dynamic };
+            vhdx::create(&path, size, kind, &mut |_, _| {})?;
+            Ok(path.display().to_string())
+        }
+        WinDiskCommand::Attach { path } => {
+            win_disk::attach(&path)?;
+            Ok(String::new())
+        }
+        WinDiskCommand::Detach { path } => {
+            win_disk::detach(&path)?;
+            Ok(String::new())
+        }
+        WinDiskCommand::Info { path } => {
+            let info = vhdx::info(&path)?;
+            Ok(serde_json::json!({
+                "kind": info.kind.as_str(),
+                "virtual_size": info.virtual_size,
+                "physical_size": info.physical_size,
+            })
+            .to_string())
+        }
+        WinDiskCommand::Resize { path, size_gib } => {
+            let size = size_gib
+                .checked_shl(30)
+                .ok_or_else(|| format!("size_gib {size_gib} overflows"))?;
+            let _ = win_disk::detach(&path);
+            vhdx::resize(&path, size)?;
+            Ok(String::new())
+        }
+        WinDiskCommand::Compact { path } => {
+            let _ = win_disk::detach(&path);
+            vhdx::compact(&path, &mut |_, _| {})?;
+            Ok(String::new())
+        }
+        WinDiskCommand::Remove { path } => {
+            let _ = win_disk::detach(&path);
+            match std::fs::remove_file(&path) {
+                Ok(()) => Ok(String::new()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                Err(e) => Err(format!("remove {}: {e}", path.display())),
+            }
+        }
+    }
+}
+
 fn forward_to_wsl(distro: &str, args: &[OsString]) -> ExitCode {
     let mut cmd = Command::new("wsl.exe");
     cmd.arg("-d").arg(distro).arg("--").arg("beringia").args(args);
@@ -325,7 +465,7 @@ pub fn main() -> ExitCode {
         println!("beringia {VERSION}");
         return ExitCode::SUCCESS;
     }
-    if matches!(first.as_ref(), "wsl" | "watchdog") {
+    if matches!(first.as_ref(), "wsl" | "watchdog" | "win-disk") {
         let cli = Cli::parse();
         return match cli.command {
             CommandKind::Wsl {
@@ -368,6 +508,18 @@ pub fn main() -> ExitCode {
                     }
                 }
             }
+            CommandKind::WinDisk { command } => match run_win_disk(command) {
+                Ok(out) => {
+                    if !out.is_empty() {
+                        println!("{out}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("beringia win-disk: {e}");
+                    ExitCode::FAILURE
+                }
+            },
         };
     }
     let (explicit, rest) = split_distro_arg(&raw);

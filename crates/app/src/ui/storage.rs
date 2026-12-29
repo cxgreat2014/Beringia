@@ -19,7 +19,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
         .storage
         .disk
         .as_ref()
-        .filter(|d| !d.path.ends_with("(WSL)"))
+        .filter(|d| d.present)
         .map(|d| d.path.clone());
     let has_win_disk = win_disk_path.is_some();
     form::head(ui, p, s.storage_sub, s.nav_storage, |ui, head| {
@@ -45,7 +45,7 @@ pub fn show(ui: &mut Ui, app: &mut App, p: &Palette) {
     disk_card(ui, app, p, s);
     let m = &app.model;
     let d = m.storage.disk.as_ref();
-    let is_vhdx = d.is_some_and(|d| !d.path.ends_with("(WSL)"));
+    let is_vhdx = d.is_some_and(|d| d.present);
     let mut auto = m.snapshots.as_ref().map(|x| x.0).unwrap_or(false);
     let off = matches!(m.machine.power, crate::model::machine::Power::Off { .. });
     let mut act: Option<Action> = None;

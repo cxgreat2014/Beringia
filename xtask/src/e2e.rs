@@ -1585,8 +1585,7 @@ fn run_e2e_04(ctx: &Ctx) -> Result<String, String> {
         // and launch System Settings (macOS Tahoe Liquid Glass) strictly into the center of Display 2
         // (d1_w + 400, 100 -> Display 2 x=400..1123, huge margins on all four sides, zero clipping).
         let _ = ctx.guest_exec("killall 'Boot Camp Assistant' 2>/dev/null || true");
-        let detach_out =
-            ctx.guest_exec_aqua_ok("/tmp/e2e-apps-verify --detach com.apple.systempreferences 400 100")?;
+        let detach_out = ctx.guest_exec_aqua_ok("/tmp/e2e-apps-verify --detach com.apple.systempreferences 400 100")?;
         eprintln!("  [E2E-04] detach System Settings -> {}", detach_out.trim());
         thread::sleep(Duration::from_millis(1200));
 
@@ -2098,7 +2097,9 @@ public static class BeringiaDragAudit {{
 
         let mut drag_err: Option<String> = None;
         if desk_icon == 0 {
-            drag_err = Some(format!("BeringiaDesktop HWND has blank WM_GETICON(ICON_BIG)=0: {drag_summary}"));
+            drag_err = Some(format!(
+                "BeringiaDesktop HWND has blank WM_GETICON(ICON_BIG)=0: {drag_summary}"
+            ));
         } else if surf_icon == 0 || surf_icon == desk_icon {
             drag_err = Some(format!(
                 "detached BeringiaSurface HWND missing distinct per-app macOS taskbar HICON (surf={surf_icon:#x} desk={desk_icon:#x}): {drag_summary}"
@@ -2108,19 +2109,33 @@ public static class BeringiaDragAudit {{
                 "detached window vanished into occluded BeringiaDesktop behind foreground native Windows window: {drag_summary}"
             ));
         } else if move_hz < 50.0 {
-            drag_err = Some(format!("drag smoothness too choppy ({move_hz:.1} Hz < 50 Hz): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag smoothness too choppy ({move_hz:.1} Hz < 50 Hz): {drag_summary}"
+            ));
         } else if lag_p95 > 16.0 {
-            drag_err = Some(format!("drag cursor tracking lag too high ({lag_p95:.1} px > 16 px): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag cursor tracking lag too high ({lag_p95:.1} px > 16 px): {drag_summary}"
+            ));
         } else if max_shift > 2 {
-            drag_err = Some(format!("drag interior jitter detected (max_shift={max_shift} px > 2 px): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag interior jitter detected (max_shift={max_shift} px > 2 px): {drag_summary}"
+            ));
         } else if med_int_mae > 18.0 {
-            drag_err = Some(format!("drag interior instability/flicker detected (med_mae={med_int_mae:.1} > 18.0): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag interior instability/flicker detected (med_mae={med_int_mae:.1} > 18.0): {drag_summary}"
+            ));
         } else if p90_edge_mae > 30.0 {
-            drag_err = Some(format!("drag edge strip flicker detected (p90_edge_mae={p90_edge_mae:.1} > 30.0): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag edge strip flicker detected (p90_edge_mae={p90_edge_mae:.1} > 30.0): {drag_summary}"
+            ));
         } else if trail_ghost >= 1.0 {
-            drag_err = Some(format!("drag desktop trail ghosting detected ({trail_ghost:.2}% >= 1.0%): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag desktop trail ghosting detected ({trail_ghost:.2}% >= 1.0%): {drag_summary}"
+            ));
         } else if settle_jump > 14 {
-            drag_err = Some(format!("drag post-release snapback detected ({settle_jump} px > 14 px): {drag_summary}"));
+            drag_err = Some(format!(
+                "drag post-release snapback detected ({settle_jump} px > 14 px): {drag_summary}"
+            ));
         }
         // Always clean up System Settings and restore desktop window before returning any error so subsequent suites stay unobstructed
         let _ = ctx.guest_exec_aqua("/tmp/e2e-apps-verify --quit com.apple.systempreferences");
@@ -2314,7 +2329,25 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
         ));
     }
 
-    // 2. Verify live macOS storage reporting (`df -Pk /System/Volumes/Data`)
+    // 2. Verify unified Windows .vhdx system disk (no legacy macos.img) + live macOS storage reporting
+    let (_, vhdx_cfg) = ctx.wsl_sh("/opt/beringia/target/release/beringia config get disk.vhdx")?;
+    let vhdx_path = vhdx_cfg.trim();
+    if vhdx_path.is_empty() || !vhdx_path.to_ascii_lowercase().ends_with(".vhdx") {
+        return Err(format!(
+            "expected unified Windows .vhdx in disk.vhdx, got: {vhdx_path:?}"
+        ));
+    }
+    let (_, disk_status_raw) = ctx.wsl_sh("/opt/beringia/target/release/beringia disk status --json")?;
+    let disk_status: serde_json::Value = serde_json::from_str(disk_status_raw.trim())
+        .map_err(|e| format!("parse disk status JSON `{disk_status_raw}`: {e}"))?;
+    if disk_status["attached"].as_bool() != Some(true) {
+        return Err(format!(
+            "unified VHDX is not attached in `beringia disk status`: {disk_status_raw}"
+        ));
+    }
+    if disk_status["legacy_img"].as_str().is_some() {
+        return Err(format!("legacy macos.img still present on disk: {disk_status_raw}"));
+    }
     let df_out = ctx.guest_exec_ok("df -Pk /System/Volumes/Data | tail -n 1")?;
     let total_kb: u64 = df_out
         .split_whitespace()
@@ -2352,12 +2385,11 @@ if ($null -eq $found) {{ Write-Output "null" }} else {{ $found | ConvertTo-Json 
     let books_name = app_name_for("com.apple.iBooksX");
     let calc_name = app_name_for("com.apple.calculator");
     let settings_name = app_name_for("com.apple.systempreferences");
-    if user_langs.contains("zh-Hans") {
-        if books_name != "图书" || calc_name != "计算器" || settings_name != "系统设置" {
-            return Err(format!(
-                "macOS i18n app names mismatch for zh-Hans: Books={books_name:?} Calculator={calc_name:?} Settings={settings_name:?}"
-            ));
-        }
+    if user_langs.contains("zh-Hans") && (books_name != "图书" || calc_name != "计算器" || settings_name != "系统设置")
+    {
+        return Err(format!(
+            "macOS i18n app names mismatch for zh-Hans: Books={books_name:?} Calculator={calc_name:?} Settings={settings_name:?}"
+        ));
     }
 
     let icon_dir = "/mnt/c/Users/Public/beringia-e2e/e2e-icons";
@@ -2436,7 +2468,12 @@ $g.Dispose(); $sheet.Dispose(); $fHdr.Dispose(); $fLbl.Dispose()
             books_name = books_name
         );
         let ic_audit = ctx.win_ps_ok(&ps_icons)?;
-        let ic_line = ic_audit.lines().rev().find(|l| l.trim().starts_with('{')).unwrap_or("").trim();
+        let ic_line = ic_audit
+            .lines()
+            .rev()
+            .find(|l| l.trim().starts_with('{'))
+            .unwrap_or("")
+            .trim();
         let ic_val: serde_json::Value =
             serde_json::from_str(ic_line).map_err(|e| format!("parse icons audit JSON `{ic_line}`: {e}"))?;
         let blank_count = ic_val["blank_count"].as_u64().unwrap_or(99);

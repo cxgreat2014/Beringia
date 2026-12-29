@@ -394,7 +394,7 @@ pub fn extract_from_system_for(
             let slice = extract::extract_kext_slice(payload, entry)?;
             let check_this = required_ids
                 .as_ref()
-                .map_or(true, |req| req.is_empty() || req.contains(&entry.bundle_id));
+                .is_none_or(|req| req.is_empty() || req.contains(&entry.bundle_id));
             if let Some(ref mut exports) = available_exports {
                 let mut undefs = Vec::new();
                 for sym in macho::symbols(&slice) {

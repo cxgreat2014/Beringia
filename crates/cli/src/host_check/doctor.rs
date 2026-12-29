@@ -595,6 +595,15 @@ fn check_golden_image(s: &Settings, p: &Probes) -> Item {
         );
     }
     let img = Path::new(golden);
+    let uuid = s.get("BERINGIA_SYSTEM_UUID");
+    if own && !uuid.is_empty() && !img.is_file() {
+        return item(
+            "golden_image",
+            "ok",
+            format!("system disk configured (Windows VHDX, disk.uuid {uuid})"),
+            "",
+        );
+    }
     if !img.is_file() {
         return item(
             "golden_image",
@@ -629,15 +638,15 @@ fn check_golden_image(s: &Settings, p: &Probes) -> Item {
             _ => (true, format!("{name} and provenance present ({})", img.display())),
         }
     });
-    let uuid = s.get("BERINGIA_SYSTEM_UUID");
     if ok && own && !uuid.is_empty() {
-        detail += &format!("; the system disk: the configured one (disk.uuid {uuid})");
+        detail += &format!("; the system disk: Windows VHDX (disk.uuid {uuid})");
     } else if ok && own {
-        detail += match crate::run::disk::system_state(s.get("BERINGIA_WORK")) {
-            "set up" => "; the system disk: set up",
-            "being set up" => "; the system disk: being set up (macOS's setup is not finished)",
-            _ => "; the system disk: not made yet (the first start makes it)",
-        };
+        let legacy = PathBuf::from(format!("{}/system/macos.img", s.get("BERINGIA_WORK")));
+        if legacy.is_file() {
+            detail += "; legacy macos.img present (migrate with: beringia disk migrate-vhdx)";
+        } else {
+            detail += "; no Windows VHDX disk yet (create with: beringia disk create)";
+        }
     }
     item(
         "golden_image",
@@ -971,12 +980,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("beringia-doctor-u-{}", std::process::id()));
         let own = |root: &Path| golden(root, "own", "system.own.img", Some("kind=own\n"));
         let i = own(&root);
-        assert!(
-            i.state == "ok"
-                && i.detail
-                    .ends_with("the system disk: not made yet (the first start makes it)"),
-            "{i:?}"
-        );
+        assert!(i.state == "ok" && i.detail.contains("beringia disk create"), "{i:?}");
         let sys = root.join("work/system");
         std::fs::create_dir_all(&sys).unwrap();
         std::fs::write(sys.join("macos.img"), "x").unwrap();
@@ -993,24 +997,20 @@ mod tests {
             .insert("BERINGIA_WORK".into(), root.join("work").display().to_string());
         let i = check_golden_image(&s, &p);
         assert!(
-            i.state == "ok"
-                && i.detail
-                    .ends_with("the system disk: being set up (macOS's setup is not finished)"),
+            i.state == "ok" && i.detail.contains("beringia disk migrate-vhdx"),
             "{i:?}"
         );
-        std::fs::write(sys.join(crate::run::disk::SET_UP_MARK), "20261217-162339\n").unwrap();
-        let i = check_golden_image(&s, &p);
-        assert!(
-            i.state == "ok" && i.detail.ends_with("the system disk: set up"),
-            "{i:?}"
-        );
-        // a configured system disk (disk.uuid) is the one booted: the file's state is not it
+        // a configured Windows VHDX (disk.uuid) is healthy even after golden image is cleaned up
         s.vars.insert("BERINGIA_SYSTEM_UUID".into(), "0A0B".into());
         let i = check_golden_image(&s, &p);
         assert!(
-            i.state == "ok"
-                && i.detail
-                    .ends_with("the system disk: the configured one (disk.uuid 0A0B)"),
+            i.state == "ok" && i.detail.ends_with("Windows VHDX (disk.uuid 0A0B)"),
+            "{i:?}"
+        );
+        std::fs::remove_file(root.join("assets/system.own.img")).unwrap();
+        let i = check_golden_image(&s, &p);
+        assert!(
+            i.state == "ok" && i.detail.contains("Windows VHDX, disk.uuid 0A0B"),
             "{i:?}"
         );
         // the ready-made account has no such disk: nothing is said of one

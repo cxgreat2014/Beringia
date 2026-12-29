@@ -595,8 +595,9 @@ fn console_check_is_a_command() {
         .starts_with("console_check=FAIL console.log has the begin marker of 1 other run(s)"));
 }
 
-/// The file mode (an install whose user sets macOS up): one disk, $BERINGIA_WORK/system/macos.img, made from the
-/// golden image at the first start and booted as it is at every start after it.
+/// Unified VHDX system-disk contract: runtime `.img` (`file` mode) is removed; legacy `macos.img` guides users to
+/// `beringia disk migrate-vhdx`, and `beringia disk reset --yes` detaches/removes the configured `.vhdx` and any
+/// legacy `macos.img` leftovers while refusing when a run is active or starting.
 mod system_disk {
     use super::*;
 
@@ -610,138 +611,43 @@ mod system_disk {
     }
 
     #[test]
-    fn the_first_start_copies_the_image_once() {
-        let m = Machine::new("sysdisk-first");
+    fn runtime_file_mode_is_refused_and_guides_to_vhdx() {
+        let m = Machine::new("sysdisk-nofile");
         let g = golden(&m);
         let o = m.run(&["disk", "copy", "20261217-120000"], &env(&g, &[]));
-        assert!(o.status.success(), "{}", text(&o));
-        let disk = m.p("work/system/macos.img");
-        assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), disk.display().to_string());
-        assert_eq!(fs::read(&disk).unwrap(), beringia_testdata::apfs_golden());
-        assert!(!m.p("work/system/macos.img.tmp").exists());
-        // no disk of the run's own beside it
-        assert!(!m.p("work/runs/20261217-120000/system.img").exists());
-        assert!(!m.p("work/runs/20261217-120000/disk.cow").exists());
-    }
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(text(&o).contains("beringia disk create"), "{}", text(&o));
+        assert!(!m.p("work/system/macos.img").exists());
 
-    #[test]
-    fn a_start_after_an_unfinished_setup_boots_the_same_disk() {
-        let m = Machine::new("sysdisk-again");
-        let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
-        let disk = m.p("work/system/macos.img");
-        // what the first boot wrote (half of macOS's setup, say)
-        fs::write(&disk, "the user's half-finished setup").unwrap();
+        // When a legacy macos.img exists, guide specifically to lossless migrate-vhdx
+        fs::create_dir_all(m.p("work/system")).unwrap();
+        fs::write(m.p("work/system/macos.img"), "legacy").unwrap();
         for sub in ["copy", "attach"] {
             let o = m.run(&["disk", sub, "20261217-130000"], &env(&g, &[]));
-            assert!(o.status.success(), "{sub}: {}", text(&o));
-            assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), disk.display().to_string());
-            assert_eq!(
-                fs::read_to_string(&disk).unwrap(),
-                "the user's half-finished setup",
-                "{sub}"
-            );
+            assert_eq!(o.status.code(), Some(1), "{sub}: {}", text(&o));
+            assert!(text(&o).contains("beringia disk migrate-vhdx"), "{sub}: {}", text(&o));
         }
-        // and a golden image that is gone or changed does not matter to a disk that exists
-        fs::remove_file(m.p("golden.img.provenance")).unwrap();
-        let o = m.run(&["disk", "copy", "20261217-140000"], &env(&g, &[]));
-        assert!(o.status.success(), "{}", text(&o));
-        assert_eq!(fs::read_to_string(&disk).unwrap(), "the user's half-finished setup");
     }
 
     #[test]
-    fn the_system_disk_is_refused_without_room() {
-        let m = Machine::new("sysdisk-room");
+    fn device_mode_without_uuid_guides_to_vhdx() {
+        let m = Machine::new("sysdisk-nouuid");
         let g = golden(&m);
         let o = m.run(
             &["disk", "copy", "20261217-120000"],
-            &env(&g, &[("FAKE_AVAIL", "1073741824")]),
+            &[("BERINGIA_GOLDEN", g.as_str()), ("BERINGIA_DISK_MODE", "device")],
         );
-        assert_eq!(o.status.code(), Some(1));
-        assert!(
-            text(&o).contains(
-                "error: only 1 GiB free on / for the system disk, want 16 (the image's 0 GiB and BERINGIA_DISK_FREE_GIB)"
-            ),
-            "{}",
-            text(&o)
-        );
-        assert!(!m.p("work/system/macos.img").exists());
-        assert!(!m.p("work/system/macos.img.tmp").exists());
-    }
-
-    #[test]
-    fn a_first_start_without_a_golden_image_says_what_to_run() {
-        let m = Machine::new("sysdisk-nogolden");
-        let missing = m.p("system.own.img").display().to_string();
-        let o = m.run(&["disk", "copy", "20261217-120000"], &env(&missing, &[]));
-        assert_eq!(o.status.code(), Some(1));
-        assert!(text(&o).contains("no golden image at "), "{}", text(&o));
-        assert!(!m.p("work/system/macos.img").exists());
-    }
-
-    /// Once the user's self-contained `system/macos.img` exists in `file` mode, removing the redundant golden image
-    /// (`system.own.img`, 25+ GiB) to reclaim disk space must NOT prevent subsequent starts from reusing `macos.img`.
-    #[test]
-    fn a_start_reuses_existing_system_disk_after_golden_image_is_removed() {
-        let m = Machine::new("sysdisk-golden-gone");
-        let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
-        let disk = m.p("work/system/macos.img");
-        fs::remove_file(&g).unwrap();
-        let o = m.run(&["disk", "copy", "20261217-130000"], &env(&g, &[]));
-        assert!(o.status.success(), "{}", text(&o));
-        assert_eq!(text(&o).trim(), disk.display().to_string());
-        assert!(disk.exists());
-        // what ends a run (the harvest) still finds the disk
-        let o = m.run(&["disk", "attach", "20261217-120000"], &env(&g, &[]));
-        assert!(o.status.success(), "{}", text(&o));
-    }
-
-    #[test]
-    fn old_run_disks_go_but_the_system_disk_stays() {
-        let m = Machine::new("sysdisk-keep");
-        let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
-        let runs = m.p("work/runs");
-        for id in ["20261201-000001", "20261201-000002"] {
-            fs::create_dir_all(runs.join(id)).unwrap();
-            fs::write(runs.join(id).join("system.img"), "old").unwrap();
-        }
-        let o = m.run(
-            &["disk", "copy", "20261217-130000"],
-            &[
-                ("BERINGIA_GOLDEN", g.as_str()),
-                ("BERINGIA_DISK_MODE", "copy"),
-                ("BERINGIA_KEEP_COPIES", "1"),
-            ],
-        );
-        assert!(o.status.success(), "{}", text(&o));
-        assert!(!runs.join("20261201-000001/system.img").exists());
-        assert!(!runs.join("20261201-000002/system.img").exists());
-        assert_eq!(
-            fs::read(m.p("work/system/macos.img")).unwrap(),
-            beringia_testdata::apfs_golden()
-        );
+        assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+        assert!(text(&o).contains("beringia disk create"), "{}", text(&o));
     }
 
     #[test]
     fn reset_is_refused_while_a_run_is_loaded() {
         let m = Machine::new("sysdisk-reset");
         let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
+        fs::create_dir_all(m.p("work/system")).unwrap();
         let disk = m.p("work/system/macos.img");
+        fs::write(&disk, "legacy").unwrap();
         let o = m.run(&["disk", "reset"], &env(&g, &[]));
         assert_eq!(o.status.code(), Some(2));
         assert!(text(&o).contains("--yes"), "{}", text(&o));
@@ -761,46 +667,14 @@ mod system_disk {
         assert!(disk.exists());
     }
 
-    /// One macOS at a time on the user's system: a second instance's start is refused the disk a running one has
-    /// (its image patch would mount it read-write under the running macOS).
-    #[test]
-    fn a_start_is_refused_the_disk_a_running_macos_has() {
-        let m = Machine::new("sysdisk-busy");
-        let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
-        let disk = m.p("work/system/macos.img");
-        m.load_inst(
-            0,
-            "ncpus=4 first_linux_cpu=1 mask=0x1e",
-            Some(&disk.display().to_string()),
-        );
-        let o = m.run(&["disk", "copy", "20261217-130000-i1"], &env(&g, &[]));
-        assert!(!o.status.success(), "{}", text(&o));
-        assert!(
-            text(&o).contains("is the disk of a macOS that is running"),
-            "{}",
-            text(&o)
-        );
-        // the run's own harvest still finds it
-        let o = m.run(&["disk", "attach", "20261217-120000"], &env(&g, &[]));
-        assert!(o.status.success(), "{}", text(&o));
-    }
-
-    /// A start holds the experiment's lock while it copies and patches the disk, before any module is loaded: a
-    /// reset then would remove the disk under the start.
     #[test]
     fn reset_is_refused_while_a_start_prepares_the_disk() {
         use std::os::fd::AsRawFd;
         let m = Machine::new("sysdisk-reset-lock");
         let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
+        fs::create_dir_all(m.p("work/system")).unwrap();
         let disk = m.p("work/system/macos.img");
+        fs::write(&disk, "legacy").unwrap();
         fs::create_dir_all(m.p("root/run/beringia/0")).unwrap();
         let lock = fs::File::create(m.p("root/run/beringia/0/experiment.lock")).unwrap();
         // SAFETY: flock on a descriptor this test holds
@@ -818,28 +692,42 @@ mod system_disk {
     }
 
     #[test]
-    fn reset_removes_the_disk_and_the_next_start_makes_a_new_one() {
-        let m = Machine::new("sysdisk-reset-ok");
+    fn reset_removes_configured_vhdx_and_clears_config() {
+        use std::os::unix::fs::PermissionsExt;
+        let m = Machine::new("sysdisk-reset-vhdx");
         let g = golden(&m);
-        assert!(m
-            .run(&["disk", "copy", "20261217-120000"], &env(&g, &[]))
-            .status
-            .success());
-        let disk = m.p("work/system/macos.img");
-        fs::write(&disk, "mine").unwrap();
-        // the mark of a finished setup goes with the disk: the new one is not set up
-        let mark = m.p("work/system/set-up");
-        fs::write(&mark, "20261217-120000\n").unwrap();
-        let o = m.run(&["disk", "reset", "--yes"], &env(&g, &[]));
+        let cfg = m.p("config.toml");
+        fs::write(
+            &cfg,
+            "[disk]\nvhdx = \"C:\\\\Users\\\\me\\\\Beringia\\\\macos.vhdx\"\nuuid = \"6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f\"\ngrow_pending = true\n",
+        )
+        .unwrap();
+        let log = m.p("win-cli.log");
+        let fake_cli = m.p("fake-beringia.exe");
+        fs::write(&fake_cli, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display())).unwrap();
+        fs::set_permissions(&fake_cli, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let cfg_s = cfg.display().to_string();
+        let cli_s = fake_cli.display().to_string();
+        let o = m.run(
+            &["disk", "reset", "--yes"],
+            &[
+                ("BERINGIA_GOLDEN", g.as_str()),
+                ("BERINGIA_CONFIG", cfg_s.as_str()),
+                ("BERINGIA_WIN_CLI", cli_s.as_str()),
+            ],
+        );
         assert!(o.status.success(), "{}", text(&o));
-        assert!(!disk.exists());
-        assert!(!mark.exists(), "the mark of a finished setup stays");
-        // nothing to remove is not an error
-        assert!(m.run(&["disk", "reset", "--yes"], &env(&g, &[])).status.success());
-        assert!(m
-            .run(&["disk", "copy", "20261217-130000"], &env(&g, &[]))
-            .status
-            .success());
-        assert_eq!(fs::read(&disk).unwrap(), beringia_testdata::apfs_golden());
+        assert!(
+            fs::read_to_string(&log)
+                .unwrap()
+                .contains("win-disk remove C:\\Users\\me\\Beringia\\macos.vhdx"),
+            "{}",
+            fs::read_to_string(&log).unwrap()
+        );
+        let updated = fs::read_to_string(&cfg).unwrap();
+        assert!(updated.contains("vhdx = \"\""), "{updated}");
+        assert!(updated.contains("uuid = \"\""), "{updated}");
+        assert!(updated.contains("grow_pending = false"), "{updated}");
     }
 }

@@ -79,7 +79,13 @@ fn align8(n: usize) -> usize {
 
 fn fourcc_str(v: [u8; 4]) -> String {
     v.iter()
-        .map(|&c| if c.is_ascii_graphic() || c == b' ' { c as char } else { '.' })
+        .map(|&c| {
+            if c.is_ascii_graphic() || c == b' ' {
+                c as char
+            } else {
+                '.'
+            }
+        })
         .collect()
 }
 
@@ -148,6 +154,8 @@ impl VdecRing {
     }
 }
 
+type PendingRpcEntry = ([u8; 16], mpsc::Sender<(VtpvMsg, Vec<VdecSurfaceDesc>)>);
+
 /// Shared TX-to-guest sender & host-to-guest synchronous RPC registry (used by per-session decoder threads).
 struct HostBridge {
     id: u32,
@@ -157,7 +165,7 @@ struct HostBridge {
     gpu_fd: RawFd,
     rx_lock: Mutex<()>,
     next_reply_id: AtomicU64,
-    pending_rpcs: Mutex<HashMap<u64, ([u8; 16], mpsc::Sender<(VtpvMsg, Vec<VdecSurfaceDesc>)>)>>,
+    pending_rpcs: Mutex<HashMap<u64, PendingRpcEntry>>,
 }
 
 impl HostBridge {
@@ -544,7 +552,10 @@ fn run_decoder_session(
             }
             Err(e) => {
                 if !cancelled.load(Ordering::Relaxed) {
-                    eprintln!("beringia-gpud: vdec: Dbuf RPC failed (client={client_id} frm={}): {e}", frame.timestamp);
+                    eprintln!(
+                        "beringia-gpud: vdec: Dbuf RPC failed (client={client_id} frm={}): {e}",
+                        frame.timestamp
+                    );
                 }
             }
         }
@@ -672,10 +683,7 @@ fn run_decoder_session(
                     }
                     err = -12902;
                 }
-                let reply = VtpvBuilder::reply_to(&msg)
-                    .s32(*b",err", err)
-                    .u32(*b",inf", 0)
-                    .finish();
+                let reply = VtpvBuilder::reply_to(&msg).s32(*b",err", err).u32(*b",inf", 0).finish();
                 bridge.send_reply(client_id, &reply);
             }
             b"dfin" => {
@@ -716,7 +724,10 @@ fn run_decoder_session(
             }
             b"dsup" => {
                 let mut sup = PlistDict::new();
-                sup.insert("UsingHardwareAcceleratedVideoDecoder".into(), PlistValue::Dictionary(PlistDict::new()));
+                sup.insert(
+                    "UsingHardwareAcceleratedVideoDecoder".into(),
+                    PlistValue::Dictionary(PlistDict::new()),
+                );
                 let reply = VtpvBuilder::reply_to(&msg)
                     .s32(*b",err", 0)
                     .plist(*b",sup", &PlistValue::Dictionary(sup))
@@ -745,15 +756,10 @@ fn run_decoder_session(
     eprintln!("beringia-gpud: vdec: session ended client={client_id} frames_decoded={frames_decoded}");
 }
 
-fn serve_vdec_ring(
-    id: u32,
-    base_addr: usize,
-    data_len: usize,
-    bell: RawFd,
-    gpu_fd: RawFd,
-    stop: Arc<AtomicBool>,
-) {
-    let disabled = std::env::var("BERINGIA_VDEC").map(|v| v == "0" || v.eq_ignore_ascii_case("false")).unwrap_or(false);
+fn serve_vdec_ring(id: u32, base_addr: usize, data_len: usize, bell: RawFd, gpu_fd: RawFd, stop: Arc<AtomicBool>) {
+    let disabled = std::env::var("BERINGIA_VDEC")
+        .map(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+        .unwrap_or(false);
     let caps = if disabled {
         eprintln!("beringia-gpud: vdec ring {id}: disabled via BERINGIA_VDEC=0");
         NvdecCaps::default()
@@ -907,7 +913,11 @@ fn serve_vdec_ring(
                 match &msg.msg_type {
                     b"decs" => {
                         let dec_list = build_decoder_list(&caps);
-                        eprintln!("beringia-gpud: vdec: 'decs' client={} -> returning {} HW decoders", hdr.client_id, dec_list.as_array().map_or(0, |a| a.len()));
+                        eprintln!(
+                            "beringia-gpud: vdec: 'decs' client={} -> returning {} HW decoders",
+                            hdr.client_id,
+                            dec_list.as_array().map_or(0, |a| a.len())
+                        );
                         let reply = VtpvBuilder::reply_to(&msg)
                             .u32(*b",ver", 6)
                             .plist(*b",dec", &dec_list)

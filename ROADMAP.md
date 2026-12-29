@@ -180,6 +180,20 @@ engineering plans are tracked in [docs/superpowers/plans/INDEX.md](docs/superpow
      all-zero frames on `AppleH264SW`) now decodes 60/60 frames with 0 all-zero frames and bit-exact ground-truth luma
      (`avgY=58.3 -> 59.6`), and live dual-window Safari playback of `BV1ppSYzgERX` runs smoothly at 61 fps with 0 crashes
      and `Sealed: Yes`.
+- **`v1.4.0` — Unified Windows `.vhdx` System Disk Architecture (GUI + CLI, removing runtime `.img` user disks):**
+  1. **Shared `virtdisk.dll` VHDX engine in `beringia-winhost` (`crates/winhost/src/{vhdx,disk}.rs`) & `beringia.exe win-disk`:**
+     consolidated Windows NTFS dynamic/fixed `.vhdx` creation, validation, resize, compact, attach (`wsl --mount --vhd --bare`),
+     and detach into `crates/winhost` shared by both `beringia-ui.exe` and `beringia.exe`.
+  2. **Unified CLI + GUI `.vhdx` lifecycle & auto-attach:** `beringia setup` (CLI) and `beringia-ui.exe` (GUI) both create
+     and configure a Windows `.vhdx` system disk (`disk.vhdx` + APFS container `disk.uuid`, 256 GiB dynamic sparse by
+     default); `beringia start` / `beringia desktop` / `beringia macos install` / `beringia image reseal` automatically
+     attach `disk.vhdx` via Windows interop and locate `/dev/sdX` via direct APFS `NXSB` container UUID probing without
+     depending on `udev` or `blkid`.
+  3. **Runtime `.img` user-disk removal & lossless `beringia disk migrate-vhdx`:** removed `BERINGIA_DISK_MODE=file`
+     (`$BERINGIA_WORK/system/macos.img`) and `WSL_DISK_PROBE` dual-track fallbacks across CLI and Control Panel so
+     Storage Location / Move / Grow / Compact / Snapshots / Show-in-Explorer are first-class on every install; added
+     lossless `beringia disk migrate-vhdx` preserving 100% of user Data, APFS UUID, and `Sealed: Yes` SSV while
+     reclaiming legacy WSL ext4 space via `fstrim`.
 - **Next-gen roadmap (`v2.0.0`):**
   - **`v2.0.0` (Next-gen platform epoch):** ARM64 world-switch (`fki_arm64` / `kclink`) + Windows on ARM64 + macOS 27
     (Golden Gate) on a dedicated next-gen track.

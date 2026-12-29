@@ -113,12 +113,12 @@ pub fn find_or_extract_ramdisk(assets: &Path, work: &Path) -> Result<PathBuf, St
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
-            if p.extension().is_some_and(|x| x == "zip") && p.is_file() {
-                if extract_member_from_zip(&p, "AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg", &dst)
+            if p.extension().is_some_and(|x| x == "zip")
+                && p.is_file()
+                && extract_member_from_zip(&p, "AssetData/usr/standalone/update/ramdisk/x86_64SURamDisk.dmg", &dst)
                     .is_ok()
-                {
-                    return Ok(dst);
-                }
+            {
+                return Ok(dst);
             }
         }
     }
@@ -176,7 +176,7 @@ pub fn parse_pallas_ota_zip_url(payload_json: &[u8]) -> Option<String> {
         let url = format!("{base}{rel}");
         // Prefer macOS 26.x (`25*`) delta/full OTA packages; fall back to any highest build.
         let key = format!("{}_{}", if build.starts_with("25") { "1" } else { "0" }, build);
-        if best.as_ref().map_or(true, |(bk, _)| key >= *bk) {
+        if best.as_ref().is_none_or(|(bk, _)| key >= *bk) {
             best = Some((key, url));
         }
     }
@@ -482,18 +482,23 @@ pub fn extract_apfs_sealvolume(ramdisk: &Path, stage_dir: &Path, env: &Env, sys:
     Ok(dst)
 }
 
-/// Read `ProductBuildVersion` from `vol=0` of an unmounted APFS container image via `linux-apfs-rw`.
+/// Read `ProductBuildVersion` from `vol=0` of an unmounted APFS container (regular file or block device) via `linux-apfs-rw`.
 pub fn read_image_build(img: &Path, env: &Env, sys: &Sys) -> Result<String, String> {
     crate::run::mount::apfs_module(env, sys)?;
-    let mut found = String::new();
+    let out_file = std::env::temp_dir().join(format!("beringia-build-probe-out-{}", std::process::id()));
+    let _ = fs::remove_file(&out_file);
+    let is_file = fs::metadata(img).is_ok_and(|m| m.is_file());
     in_own_mounts(sys, || {
         let mnt = std::env::temp_dir().join(format!("beringia-build-probe-{}", std::process::id()));
         fs::create_dir_all(&mnt).map_err(|e| format!("create {}: {e}", mnt.display()))?;
-        let dev = sys
-            .text("losetup", ["-f", "--show", "-r", &img.display().to_string()])
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("losetup failed for {}", img.display()))?;
+        let dev = if is_file {
+            sys.text("losetup", ["-f", "--show", "-r", &img.display().to_string()])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("losetup failed for {}", img.display()))?
+        } else {
+            img.display().to_string()
+        };
         let ok = sys
             .tool("mount")
             .args(["-t", "apfs", "-o", "ro,vol=0", &dev, &mnt.display().to_string()])
@@ -501,14 +506,18 @@ pub fn read_image_build(img: &Path, env: &Env, sys: &Sys) -> Result<String, Stri
             .is_ok_and(|s| s.success());
         if ok {
             if let Some(b) = ota::read_system_build(&mnt) {
-                found = b;
+                let _ = fs::write(&out_file, b.as_bytes());
             }
             let _ = sys.tool("umount").arg(&mnt).status();
         }
-        let _ = sys.tool("losetup").args(["-d", &dev]).status();
+        if is_file {
+            let _ = sys.tool("losetup").args(["-d", &dev]).status();
+        }
         let _ = fs::remove_dir(&mnt);
         Ok(())
     })?;
+    let found = fs::read_to_string(&out_file).unwrap_or_default().trim().to_string();
+    let _ = fs::remove_file(&out_file);
     if found.is_empty() {
         Err(format!("could not read ProductBuildVersion from {}", img.display()))
     } else {
@@ -752,11 +761,18 @@ pub fn reseal_disk(
     if machine::active(sys, bi) {
         return Err("macOS is currently running; shut it down first (`beringia stop --run`)".into());
     }
-    let disk = fs::canonicalize(disk).map_err(|_| format!("{}: no such disk image", disk.display()))?;
+    let disk = fs::canonicalize(disk).map_err(|_| format!("{}: no such disk image or device", disk.display()))?;
     let meta = fs::metadata(&disk).map_err(|e| format!("{}: {e}", disk.display()))?;
+    let is_block = {
+        use std::os::unix::fs::FileTypeExt;
+        meta.file_type().is_block_device()
+    };
+    if is_block {
+        return reseal_block_device(&disk, assets, emit, env, sys);
+    }
     if !meta.is_file() {
         return Err(format!(
-            "{}: expected a file-backed APFS container image",
+            "{}: expected an APFS container image file or attached VHDX block device",
             disk.display()
         ));
     }
@@ -1119,6 +1135,133 @@ pub fn reseal_disk(
     })
 }
 
+/// Reseal an attached VHDX block device (`/dev/sdX`). Fast-paths immediately if already `Sealed: Yes` with a
+/// `Recovery` volume; otherwise stages a temporary sparse image, seals it via [`reseal_disk`], verifies the APFS
+/// container UUID, and sparsely writes it back to the VHDX device atomically.
+fn reseal_block_device(
+    dev: &Path,
+    assets: &Path,
+    emit: &mut dyn FnMut(Event),
+    env: &Env,
+    sys: &Sys,
+) -> Result<ResealReport, String> {
+    emit(Event::new(
+        "validate",
+        "running",
+        0.05,
+        format!("validating attached VHDX APFS container {}", dev.display()),
+    ));
+    let container = apfs::read(dev).map_err(|e| format!("{}: {e}", dev.display()))?;
+    let missing = apfs::missing_roles(&container.volumes, &["system", "data", "preboot"]);
+    if !missing.is_empty() {
+        return Err(format!(
+            "{} is missing required APFS roles: {}",
+            dev.display(),
+            missing.join(", ")
+        ));
+    }
+    let mut state = ota::load_state(assets);
+    let build = read_image_build(dev, env, sys).unwrap_or_else(|_| {
+        if !state.active_build.is_empty() {
+            state.active_build.clone()
+        } else {
+            var(env, "MACOS_BUILD").to_string()
+        }
+    });
+    let has_recovery = container.volumes.iter().any(|v| v.role_name == "recovery");
+    let sys_vol = container.volumes.iter().position(|v| v.role == 1).unwrap_or(0);
+    if has_recovery {
+        if let Ok(Some((_, root_hash, _))) = beringia_image::apfs_write::ensure_sealed_root_snapshot_xid(dev, sys_vol) {
+            state.sealed_root = true;
+            state.active_build = build.clone();
+            state.active_root_hash = Some(root_hash.clone());
+            state.status = "ok".to_string();
+            state.rollback_notice = None;
+            state.pending_first_boot = false;
+            ota::save_state(assets, &state)?;
+            emit(Event::new(
+                "seal",
+                "done",
+                1.0,
+                format!("already Sealed: Yes on {} (build {build})", dev.display()),
+            ));
+            return Ok(ResealReport {
+                disk: dev.display().to_string(),
+                backup: None,
+                build,
+                root_hash,
+                sealed: true,
+                has_recovery: true,
+                already_sealed: true,
+            });
+        }
+    }
+
+    let src_uuid = apfs::container_uuid(dev)?;
+    let work = PathBuf::from(var(env, "BERINGIA_WORK"));
+    let tmp = work.join(format!("reseal-vhdx-{}.img", std::process::id()));
+    let _ = fs::remove_file(&tmp);
+    emit(Event::new(
+        "stage",
+        "running",
+        0.12,
+        format!("staging sparse working copy of {} at {}", dev.display(), tmp.display()),
+    ));
+    let staged_ok = Command::new("dd")
+        .args([
+            format!("if={}", dev.display()),
+            format!("of={}", tmp.display()),
+            "bs=16M".into(),
+            "conv=sparse".into(),
+            "status=none".into(),
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    if !staged_ok {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("failed to stage {} to {}", dev.display(), tmp.display()));
+    }
+    let report = match reseal_disk(&tmp, assets, true, emit, env, sys) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    emit(Event::new(
+        "writeback",
+        "running",
+        0.95,
+        format!("writing resealed APFS container sparsely back to {}", dev.display()),
+    ));
+    let write_ok = Command::new("dd")
+        .args([
+            format!("if={}", tmp.display()),
+            format!("of={}", dev.display()),
+            "bs=16M".into(),
+            "conv=sparse,fsync".into(),
+            "oflag=direct".into(),
+            "status=none".into(),
+        ])
+        .status()
+        .is_ok_and(|s| s.success());
+    let _ = fs::remove_file(&tmp);
+    if !write_ok {
+        return Err(format!("failed to write resealed image back to {}", dev.display()));
+    }
+    let after_uuid = apfs::container_uuid(dev)?;
+    if !after_uuid.eq_ignore_ascii_case(&src_uuid) {
+        return Err(format!(
+            "container UUID changed unexpectedly on {} ({src_uuid} -> {after_uuid})",
+            dev.display()
+        ));
+    }
+    Ok(ResealReport {
+        disk: dev.display().to_string(),
+        ..report
+    })
+}
+
 /// CLI entry point for `beringia image reseal`.
 pub fn cmd_reseal(
     disk: Option<PathBuf>,
@@ -1128,7 +1271,10 @@ pub fn cmd_reseal(
     env: &Env,
     sys: &Sys,
 ) -> Result<ExitCode, String> {
-    let target_disk = disk.unwrap_or_else(|| crate::run::disk::system_path(env));
+    let target_disk = match disk {
+        Some(p) => p,
+        None => PathBuf::from(crate::install::user_disk::ensure_attached(env)?),
+    };
     let target_assets = assets.unwrap_or_else(|| PathBuf::from(var(env, "BERINGIA_ASSETS")));
     let mut emit = |ev: Event| {
         if as_json {

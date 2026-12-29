@@ -546,19 +546,8 @@ fn the_key_s_script_takes_it_from_standard_input() {
 }
 
 #[test]
-fn wsl_disk_probe_and_gpus_parser_work() {
-    use beringia_app::backend::wsl::{parse_gpus, parse_wsl_disk_stat, WSL_DISK_PROBE};
-    assert!(WSL_DISK_PROBE.contains("/home/beringia/beringia-work/system/macos.img"));
-    assert_eq!(
-        parse_wsl_disk_stat("42949672960 59936768 /home/beringia/beringia-work/system/macos.img\n"),
-        Some((
-            "/home/beringia/beringia-work/system/macos.img".into(),
-            42_949_672_960,
-            59_936_768 * 512
-        ))
-    );
-    assert_eq!(parse_wsl_disk_stat("bad"), None);
-
+fn gpus_parser_works() {
+    use beringia_app::backend::wsl::parse_gpus;
     let gpus = parse_gpus(r#"[{"id":"10de:28a0","name":"RTX 4060","kind":"discrete"}]"#);
     assert_eq!(gpus.len(), 1);
     assert_eq!(gpus[0].id, "10de:28a0");

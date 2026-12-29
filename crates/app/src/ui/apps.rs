@@ -102,8 +102,14 @@ pub fn decode_icon_rgba(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         return None;
     }
     // Reject completely blank/transparent dummy icons (such as Books.app's legacy 256x256 all-zero .icns).
-    let min_vis = (w * h).min(16).max(1);
-    let visible = rgba.chunks_exact(4).filter(|px| px[3] > 8).take(min_vis).count();
+    let min_vis = (w * h).clamp(1, 16);
+    let visible = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] > 8)
+        .take(min_vis)
+        .count();
     (visible >= min_vis).then_some((w, h, rgba))
 }
 

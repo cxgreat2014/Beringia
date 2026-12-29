@@ -270,7 +270,10 @@ mod macos {
             let target_x = d1.size.width + d2_off;
             std::thread::sleep(Duration::from_millis(300));
             for _ in 0..5 {
-                send_agent(&format!("raise {}\nmove {} {:.0} {:.0}\n", w.wid, w.wid, target_x, target_y));
+                send_agent(&format!(
+                    "raise {}\nmove {} {:.0} {:.0}\n",
+                    w.wid, w.wid, target_x, target_y
+                ));
                 std::thread::sleep(Duration::from_millis(250));
                 if let Some(cur) = find_app_window(pid) {
                     if cur.x >= d1.size.width + 40.0 {

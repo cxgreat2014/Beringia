@@ -270,16 +270,16 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             eprintln!("deploy-local: Linux/macOS build failed");
             return 1;
         }
-        eprintln!("==> deploy-local: building Windows release beringia-ui.exe");
+        eprintln!("==> deploy-local: building Windows release beringia-ui.exe + beringia.exe");
         let st = Command::new("powershell.exe")
             .args([
                 "-NoProfile",
                 "-Command",
-                "$env:CARGO_TARGET_DIR='C:\\Windows\\Temp\\beringia-win-target'; Set-Location D:\\ws\\Beringia; cargo build --release -p beringia-app --bin beringia-ui",
+                "$env:CARGO_TARGET_DIR='C:\\Windows\\Temp\\beringia-win-target'; Set-Location D:\\ws\\Beringia; cargo build --release -p beringia-app --bin beringia-ui -p beringia --bin beringia",
             ])
             .status();
         if !st.is_ok_and(|s| s.success()) {
-            eprintln!("deploy-local: Windows beringia-ui.exe build failed");
+            eprintln!("deploy-local: Windows beringia-ui.exe / beringia.exe build failed");
             return 1;
         }
     }
@@ -300,7 +300,9 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
     {
         Some(p) => p,
         None => {
-            eprintln!("deploy-local: beringia-ui.exe not found in C:\\Windows\\Temp\\beringia-win-target or repo target");
+            eprintln!(
+                "deploy-local: beringia-ui.exe not found in C:\\Windows\\Temp\\beringia-win-target or repo target"
+            );
             return 1;
         }
     };
@@ -353,6 +355,68 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             targets: ui_recorded,
         },
     );
+
+    // 1b. Windows beringia.exe -> C:\Program Files\Beringia + WSL prebuilt/work + manifest.json
+    let win_cli_candidates: Vec<PathBuf> = [
+        PathBuf::from("/mnt/c/Windows/Temp/beringia-win-target/release/beringia.exe"),
+        win_repo.join("target/release/beringia.exe"),
+    ]
+    .into_iter()
+    .filter(|p| p.is_file())
+    .collect();
+    if let Some(wcli_src) = win_cli_candidates
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+    {
+        let (wcli_hash, wcli_size) = match sha256_file(&wcli_src) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("deploy-local: {e}");
+                return 1;
+            }
+        };
+        let wcli_dst = install_dir.join("beringia.exe");
+        if let Err(e) = safe_swap_copy(&wcli_src, &wcli_dst) {
+            eprintln!("deploy-local: {e}");
+            return 1;
+        }
+        let mut wcli_recorded = vec![format!("path:{}", wcli_dst.display())];
+        for t in [
+            "/opt/beringia/prebuilt/build/windows/beringia.exe",
+            "/home/beringia/beringia-work/build/windows/beringia.exe",
+        ] {
+            let cmd = format!(
+                "if [ -d \"$(dirname '{t}')\" ]; then sudo cp '{}' '{t}.new' && sudo chown 1000:1000 '{t}.new' && sudo chmod 755 '{t}.new' && sudo mv '{t}.new' '{t}'; echo OK; fi",
+                wcli_src.display()
+            );
+            match distro_run(&distro, &cmd) {
+                Ok(out) if out.contains("OK") => wcli_recorded.push(format!("wsl:{t}")),
+                Ok(_) => {}
+                Err(e) => {
+                    eprintln!("deploy-local: sync {t} failed: {e}");
+                    return 1;
+                }
+            }
+        }
+        let wcli_mf_sync = format!(
+            "for MF in /opt/beringia/prebuilt/build/windows/manifest.json /home/beringia/beringia-work/build/windows/manifest.json; do \
+             if [ -f \"$MF\" ]; then sudo python3 -c \"import json; p='$MF'; d=json.load(open(p)); \
+             [e.update({{'sha256':'{wcli_hash}','size':{wcli_size}}}) for e in d.get('outputs',[]) if e.get('path')=='beringia.exe']; \
+             open(p,'w').write(json.dumps(d,indent=2)+'\\n')\" && sudo chown 1000:1000 \"$MF\" && sudo chmod 644 \"$MF\"; fi; done"
+        );
+        if let Err(e) = distro_run(&distro, &wcli_mf_sync) {
+            eprintln!("deploy-local: sync windows manifest.json for beringia.exe failed: {e}");
+            return 1;
+        }
+        artifacts.insert(
+            "beringia.exe".into(),
+            ArtifactEntry {
+                sha256: wcli_hash,
+                size: wcli_size,
+                targets: wcli_recorded,
+            },
+        );
+    }
 
     // 2. Stage Linux CLI + macOS agent onto shared /mnt/c/Users/Public/beringia-stage so cross-distro copy works.
     let stage = PathBuf::from("/mnt/c/Users/Public/beringia-deploy-stage");

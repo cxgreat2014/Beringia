@@ -162,8 +162,8 @@ pub struct Request<'a> {
     pub host: Host,
     /// BERINGIA_GATE_STRICT_HOST=1: a high load refuses the boot
     pub strict: bool,
-    /// True when `BERINGIA_DISK_MODE=file` already has an existing self-contained `system/macos.img`
-    /// so deleting the redundant 25+ GiB golden image (`system.own.img`) does not block booting.
+    /// True when `BERINGIA_DISK_MODE=device` boots an already-initialized Windows `.vhdx` system disk
+    /// (`disk.uuid` configured), so deleting the redundant 25+ GiB golden image (`system.own.img`) does not block booting.
     pub system_disk_present: bool,
 }
 

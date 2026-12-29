@@ -224,7 +224,12 @@ fn options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
     Ok(o)
 }
 
-fn register(instance: HINSTANCE) -> (windows::Win32::UI::WindowsAndMessaging::HICON, Option<crate::pieces::OwnedIcon>) {
+fn register(
+    instance: HINSTANCE,
+) -> (
+    windows::Win32::UI::WindowsAndMessaging::HICON,
+    Option<crate::pieces::OwnedIcon>,
+) {
     // SAFETY: the two window classes and their procedures
     unsafe {
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
@@ -1083,7 +1088,8 @@ impl Side {
             .event_with_alt(&g, screen, buttons, over, &self.wins, alt_held)
         {
             if let Msg::Move { wid, .. } = m {
-                let ignore = cached_ignore.get_or_insert_with(|| own_hwnds(&self.pieces, &self.pieces1, &self.dropzone));
+                let ignore =
+                    cached_ignore.get_or_insert_with(|| own_hwnds(&self.pieces, &self.pieces1, &self.dropzone));
                 let landing = self.pieces.dst_of(wid).unwrap_or(g.inputs.desktop);
                 if !desktop_drop_visible(desktop, landing, screen, ignore) {
                     continue;
@@ -1098,11 +1104,7 @@ impl Side {
         if !redocked {
             if let Some((wid, dst)) = released_glide {
                 let to = beringia_displays::layout::win_to_d2(&g.inputs, &g.arr, dst.x, dst.y);
-                self.send(&Msg::Move {
-                    wid,
-                    x: to.0,
-                    y: to.1,
-                });
+                self.send(&Msg::Move { wid, x: to.0, y: to.1 });
             }
         }
         let preview = if self.pointer.redock_preview(&g, screen, &self.wins, alt_held) {
@@ -2057,14 +2059,30 @@ mod tests {
             let cursor = (350, 220);
 
             // Put native_a strictly above desk -> desk is buried behind native_a -> MUST block re-dock!
-            let _ = SetWindowPos(native_a, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                native_a,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
             assert!(
                 !desktop_drop_visible(desk, landing, cursor, &[]),
                 "buried BeringiaDesktop behind foreground native window must NOT accept re-dock"
             );
 
             // Raise desk strictly above native_a -> desk is uncovered -> MUST allow re-dock!
-            let _ = SetWindowPos(desk, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                desk,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
             // Ignore any unrelated real user windows that happen to sit above our newly created test window.
             let mut others = Vec::new();
             let mut cur = desk;

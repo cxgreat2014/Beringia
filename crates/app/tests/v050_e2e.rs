@@ -8,7 +8,7 @@
 use beringia_app::app::{App, Page};
 use beringia_app::apps_sync::{icon_filename, safe_shortcut_stem, stale_shortcuts};
 use beringia_app::backend::fake::FakeBackend;
-use beringia_app::backend::wsl::{parse_gpus, parse_guest_apps, parse_wsl_disk_stat, WSL_DISK_PROBE};
+use beringia_app::backend::wsl::{parse_gpus, parse_guest_apps};
 use beringia_app::backend::{Event, GpuOption, GuestApp};
 use beringia_app::i18n::{t, Lang};
 use beringia_app::model::install::Host;
@@ -18,17 +18,14 @@ use beringia_app::program::{explorer_install_command, is_protected_dir};
 use egui_kittest::kittest::Queryable;
 
 #[test]
-fn e2e_storage_panel_auto_installed_disk_probe() {
-    assert!(WSL_DISK_PROBE.contains("/home/beringia/beringia-work/system/macos.img"));
-    let (path, sz, used) =
-        parse_wsl_disk_stat("42949672960 59936768 /home/beringia/beringia-work/system/macos.img\n").unwrap();
-    assert_eq!(path, "/home/beringia/beringia-work/system/macos.img");
-    assert_eq!(sz, 40 << 30);
-    assert!(used > 25 << 30);
+fn e2e_storage_panel_unified_vhdx_disk_model() {
+    let path = r"C:\Users\solar\AppData\Local\Beringia\macos.vhdx";
+    let sz: u64 = 256 << 30;
+    let used: u64 = 26 << 30;
 
     let mut m = Model::default();
     m.apply(Event::Disk {
-        path: format!("{path} (WSL)"),
+        path: path.into(),
         present: true,
         sparse: true,
         size_bytes: sz,
@@ -39,7 +36,11 @@ fn e2e_storage_panel_auto_installed_disk_probe() {
         free_bytes: 200 << 30,
         growth_last_hour: 0,
     });
-    assert!(m.storage.disk.as_ref().is_some_and(|d| d.present && d.size_bytes == sz));
+    assert!(m
+        .storage
+        .disk
+        .as_ref()
+        .is_some_and(|d| d.present && d.path.ends_with(".vhdx") && d.size_bytes == sz && d.used_bytes == used));
     assert!(m.storage.host.as_ref().is_some_and(|h| h.drive == "C:"));
 }
 

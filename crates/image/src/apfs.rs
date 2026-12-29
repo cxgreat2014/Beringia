@@ -161,6 +161,32 @@ pub fn read(path: &Path) -> Result<Container, String> {
     open(f).map(|(_, c)| c)
 }
 
+/// The APFS container's UUID (`nx_uuid` at offset 72..88 of the newest valid `NXSB` container superblock).
+pub fn container_uuid(path: &Path) -> Result<String, String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut b0 = vec![0u8; 4096];
+    f.read_exact(&mut b0)
+        .map_err(|_| "not an APFS container (shorter than a block)".to_string())?;
+    if &b0[32..36] != b"NXSB" {
+        return Err("not an APFS container (no NXSB in block 0)".into());
+    }
+    let bs = u32_at(&b0, 36);
+    if !(4096..=65536).contains(&bs) || !bs.is_power_of_two() {
+        return Err(format!("not an APFS container (block size {bs})"));
+    }
+    let mut r = Reader { f, bs: bs as u64 };
+    let (mut xid, mut sb) = (u64_at(&b0, 16), b0.clone());
+    let (base, nblk) = (u64_at(&b0, 112), u32_at(&b0, 104) & 0x7fff_ffff);
+    for i in 0..nblk as u64 {
+        if let Ok(b) = r.block(base + i) {
+            if &b[32..36] == b"NXSB" && valid(&b) && u64_at(&b, 16) > xid {
+                (xid, sb) = (u64_at(&b, 16), b);
+            }
+        }
+    }
+    Ok(uuid(&sb[72..88]))
+}
+
 /// The container in `f` (read from its start) and a reader of its blocks.
 pub(crate) fn open(mut f: File) -> Result<(Reader, Container), String> {
     let mut b0 = vec![0u8; 4096];

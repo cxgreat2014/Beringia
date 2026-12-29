@@ -265,14 +265,12 @@ impl Device {
         {
             // the host's rule (native/linux/host/gpu.c): a flag it does not know is -EINVAL, the known ones go to the
             // record
-            let mut err = if m.flags
-                & !(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE | BERINGIA_GPU_OPEN_VDEC)
-                != 0
-            {
-                -libc::EINVAL
-            } else {
-                check_ring(fds[0], m.ring_size)
-            };
+            let mut err =
+                if m.flags & !(BERINGIA_GPU_OPEN_DISPLAY | BERINGIA_GPU_OPEN_CAPTURE | BERINGIA_GPU_OPEN_VDEC) != 0 {
+                    -libc::EINVAL
+                } else {
+                    check_ring(fds[0], m.ring_size)
+                };
             if err == 0 {
                 // SAFETY: a plain syscall
                 let hb = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };

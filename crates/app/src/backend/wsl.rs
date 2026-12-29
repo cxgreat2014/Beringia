@@ -883,12 +883,6 @@ fn preview_loop(c: WslCommand, t: Sender<Event>) {
     }
 }
 
-/// Probe shell snippet locating the auto-installed macOS system disk inside WSL across both the current user's
-/// `$HOME` and the runtime distro's `/home/beringia` account (fixing Storage panel showing empty when `wsl.exe` runs
-/// as `root`, v0.4.0).
-pub const WSL_DISK_PROBE: &str = r#"for f in "${BERINGIA_WORK:-$HOME/beringia-work}/system/macos.img" "$HOME/beringia-work/system/macos.img" /home/beringia/beringia-work/system/macos.img /home/*/beringia-work/system/macos.img /home/beringia/beringia-work/assets/*/system.own.img /home/*/beringia-work/assets/*/system.own.img; do [ -f "$f" ] && stat -c '%s %b %n' "$f" 2>/dev/null && exit 0; done; exit 1"#;
-
-/// Parse `stat -c '%s %b %n'` output into `(path, logical_size_bytes, physical_used_bytes)`.
 /// Parse macOS `/bin/df -k / /System/Volumes/Data` output into `Event::DiskUsage`.
 pub fn parse_macos_df(text: &str) -> Option<Event> {
     let mut system = 0u64;
@@ -918,17 +912,6 @@ pub fn parse_macos_df(text: &str) -> Option<Event> {
         other: data_used,
         free,
     })
-}
-
-pub fn parse_wsl_disk_stat(out: &str) -> Option<(String, u64, u64)> {
-    let mut parts = out.trim().splitn(3, ' ');
-    let sz = parts.next()?.parse::<u64>().ok()?;
-    let blk = parts.next()?.parse::<u64>().ok()?;
-    let path = parts.next()?.trim();
-    if path.is_empty() {
-        return None;
-    }
-    Some((path.to_string(), sz, blk.saturating_mul(512)))
 }
 
 /// The system disk and its drive, every 10 s: the VHDX named by the config (disk.vhdx, read again each minute), its
@@ -1000,40 +983,6 @@ fn disk_loop(c: WslCommand, t: Sender<Event>) {
             };
             if t.send(ev).is_err() {
                 return;
-            }
-        } else if let Some(out) = output_of(c.exec_raw("sh", &["-c", WSL_DISK_PROBE])) {
-            if let Some((img_path, sz, used)) = parse_wsl_disk_stat(&out) {
-                let now = Instant::now();
-                grown.push_back((now, used));
-                while grown
-                    .front()
-                    .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(3600))
-                {
-                    grown.pop_front();
-                }
-                if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-                    let local_p = std::path::PathBuf::from(&local);
-                    if let Ok(l) = crate::disk::location(&local_p) {
-                        let first = grown.front().map(|g| g.1).unwrap_or(used);
-                        let drive = local_p.to_string_lossy().chars().take(2).collect::<String>();
-                        let _ = t.send(Event::HostDisk {
-                            drive,
-                            free_bytes: l.free,
-                            growth_last_hour: used.saturating_sub(first),
-                        });
-                    }
-                }
-                if t.send(Event::Disk {
-                    path: format!("{img_path} (WSL)"),
-                    present: true,
-                    sparse: true,
-                    size_bytes: sz,
-                    used_bytes: used,
-                })
-                .is_err()
-                {
-                    return;
-                }
             }
         }
         std::thread::sleep(Duration::from_secs(10));

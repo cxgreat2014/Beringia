@@ -157,9 +157,6 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
     if var(env, "BERINGIA_GOLDEN").is_empty() {
         return Err("BERINGIA_GOLDEN is empty: no golden image to copy (scripts/lib/env.sh)".into());
     }
-    if let Some(why) = disk::golden_gone(env) {
-        return Err(why);
-    }
     let bi: u32 = num(env, "bi", 0);
     let instance = if var(env, "BERINGIA_INSTANCE").is_empty() {
         String::new()
@@ -227,7 +224,8 @@ pub fn experiment(env: &Env, sys: &Sys, o: &Options) -> Result<(), String> {
             account: beringia_core::rules::account(var(env, "BERINGIA_ACCOUNT_MODE"), false),
             host: super::preflight::Host::read(),
             strict: var(env, "BERINGIA_GATE_STRICT_HOST") == "1",
-            system_disk_present: var(env, "BERINGIA_DISK_MODE") == "file" && disk::system_path(env).is_file(),
+            system_disk_present: var(env, "BERINGIA_DISK_MODE") == "device"
+                && !var(env, "BERINGIA_SYSTEM_UUID").is_empty(),
         };
         if let Err(e) = super::preflight::preflight(&q, &mut std::io::stderr()) {
             return Err(format!("the {gate} preflight failed: {e}"));

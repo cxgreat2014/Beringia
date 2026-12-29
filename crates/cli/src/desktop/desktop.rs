@@ -498,19 +498,12 @@ pub fn phases_args(timeout: &str, account_mode: &str, making_disk: bool) -> Vec<
     a
 }
 
-/// Whether this start makes the system disk first: the file mode, and no file yet.
-pub fn makes_disk(disk: Option<&str>, exists: bool) -> bool {
-    disk == Some("file") && !exists
-}
-
-/// The disk a desktop run boots (BERINGIA_DISK_MODE), None for the run's own snapshot of the golden image: a
-/// configured system disk (`disk.uuid`) is the `device`; else an install whose user sets macOS up (account mode `own`)
-/// boots its `file`, $BERINGIA_WORK/system/macos.img, so that what the user set up is there at the next start.
+/// The disk a desktop run boots (`BERINGIA_DISK_MODE`), `None` for an ephemeral snapshot of `system.warm.img` in
+/// developer/ready mode: every user installation (`disk.uuid` configured, or `account_mode == "own"`) unifies on
+/// Windows `.vhdx` (`device` mode). Runtime `.img` (`file` mode) has been removed.
 pub fn disk_mode(system_uuid: &str, account_mode: &str) -> Option<&'static str> {
-    if !system_uuid.is_empty() {
+    if !system_uuid.is_empty() || account_mode == "own" {
         Some("device")
-    } else if account_mode == "own" {
-        Some("file")
     } else {
         None
     }
@@ -1145,24 +1138,13 @@ fn go(
             tc.display()
         ));
     }
-    // the user's own system, booted as it is and not as a snapshot: the disk the configuration names (beringia disk),
-    // else, where the user sets macOS up, the file every start boots
+    // Every user install boots its Windows `.vhdx` system disk (`device` mode), auto-attaching it to WSL if needed.
     let disk = disk_mode(var(env, "BERINGIA_SYSTEM_UUID"), var(env, "BERINGIA_ACCOUNT_MODE"));
     if let Some(mode) = disk {
         exp.env("BERINGIA_DISK_MODE", mode);
     }
     let user_disk_path: Option<PathBuf> = match disk {
-        Some("file") => {
-            let p = crate::run::disk::system_path(env);
-            p.is_file().then_some(p)
-        }
-        Some("device") => {
-            let uuid = var(env, "BERINGIA_SYSTEM_UUID");
-            crate::install::user_disk::lsblk()
-                .ok()
-                .and_then(|d| crate::install::user_disk::find(uuid, &d).ok().flatten())
-                .map(PathBuf::from)
-        }
+        Some("device") => Some(PathBuf::from(crate::install::user_disk::ensure_attached(env)?)),
         _ => None,
     };
     let mut ota_ramdisk_boot = false;
@@ -1432,11 +1414,7 @@ fn go(
             .args(["-u", owner, "--"])
             .arg(exe())
             .args(["-i", &run.bi.to_string()])
-            .args(phases_args(
-                timeout,
-                var(env, "BERINGIA_ACCOUNT_MODE"),
-                makes_disk(disk, crate::run::disk::system_path(env).is_file()),
-            ))
+            .args(phases_args(timeout, var(env, "BERINGIA_ACCOUNT_MODE"), false))
             .stdin(Stdio::null())
             .stdout(Stdio::from(w))
             .stderr(Stdio::from(w2))
@@ -1606,10 +1584,6 @@ fn go(
                     log("the screenshot of the desktop failed");
                 }
                 log(&format!("macOS is up (run {run_id}). Close its window, press Ctrl-C here or run beringia desktop --stop to end it."));
-                // the user's own system reached the desktop: macOS's setup is behind it (beringia doctor says so)
-                if disk == Some("file") {
-                    crate::run::disk::mark_set_up(var(env, "BERINGIA_WORK"), &run_id);
-                }
                 // On first-ever Setup Assistant boot (`own` mode), TCC.db and the user account did not exist at
                 // pre-boot image-patch time: grant Accessibility for beringia-displays-agent and enable spans-displays
                 // live right now so hot-switching to Hybrid/Coherence works immediately without rebooting.
@@ -1900,17 +1874,9 @@ mod tests {
             disk_mode("6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", "ready"),
             Some("device")
         );
-        assert_eq!(disk_mode("", "own"), Some("file"));
-        // the start that makes that file: the one before it exists (the desktop entry's own mode, which no
-        // BERINGIA_DISK_MODE in the settings says)
-        assert!(makes_disk(disk_mode("", "own"), false));
-        assert!(!makes_disk(disk_mode("", "own"), true));
-        assert!(!makes_disk(
-            disk_mode("6f1c2a7e-0000-4b1d-9c1e-2a3b4c5d6e7f", "own"),
-            false
-        ));
-        assert!(!makes_disk(disk_mode("", "ready"), false));
-        // the ready-made account: every run a snapshot of the warmed image, as before
+        // Unified VHDX: `own` installs always require `device` mode (no runtime `.img` `file` fallback).
+        assert_eq!(disk_mode("", "own"), Some("device"));
+        // the ready-made account without a configured VHDX: ephemeral snapshot of the warmed image
         assert_eq!(disk_mode("", "ready"), None);
         assert_eq!(disk_mode("", ""), None);
     }

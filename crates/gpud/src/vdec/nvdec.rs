@@ -523,7 +523,12 @@ impl NvdecSession {
         }
     }
 
-    pub fn decode(&mut self, bitstream: &[u8], timestamp: i64, end_of_picture: bool) -> Result<Vec<DecodedFrame>, String> {
+    pub fn decode(
+        &mut self,
+        bitstream: &[u8],
+        timestamp: i64,
+        end_of_picture: bool,
+    ) -> Result<Vec<DecodedFrame>, String> {
         unsafe {
             let _ = (self.state.api.cu_ctx_set_current)(self.state.ctx);
             self.state.out_frames.clear();
@@ -598,15 +603,13 @@ pub fn probe_caps() -> NvdecCaps {
             }
             return out;
         }
-        let cu_init: Option<CuInitFn> = std::mem::transmute(libc::dlsym(h_cuda, b"cuInit\0".as_ptr() as *const c_char));
-        let cu_dev_get: Option<CuDeviceGetFn> =
-            std::mem::transmute(libc::dlsym(h_cuda, b"cuDeviceGet\0".as_ptr() as *const c_char));
-        let cu_ctx_create: Option<CuCtxCreateFn> =
-            std::mem::transmute(libc::dlsym(h_cuda, b"cuCtxCreate_v2\0".as_ptr() as *const c_char));
+        let cu_init: Option<CuInitFn> = std::mem::transmute(libc::dlsym(h_cuda, c"cuInit".as_ptr()));
+        let cu_dev_get: Option<CuDeviceGetFn> = std::mem::transmute(libc::dlsym(h_cuda, c"cuDeviceGet".as_ptr()));
+        let cu_ctx_create: Option<CuCtxCreateFn> = std::mem::transmute(libc::dlsym(h_cuda, c"cuCtxCreate_v2".as_ptr()));
         let cu_ctx_destroy: Option<CuCtxDestroyFn> =
-            std::mem::transmute(libc::dlsym(h_cuda, b"cuCtxDestroy_v2\0".as_ptr() as *const c_char));
+            std::mem::transmute(libc::dlsym(h_cuda, c"cuCtxDestroy_v2".as_ptr()));
         let get_caps: Option<CuvidGetDecoderCapsFn> =
-            std::mem::transmute(libc::dlsym(h_cuvid, b"cuvidGetDecoderCaps\0".as_ptr() as *const c_char));
+            std::mem::transmute(libc::dlsym(h_cuvid, c"cuvidGetDecoderCaps".as_ptr()));
 
         if let (Some(init), Some(dev_get), Some(ctx_create), Some(ctx_destroy), Some(caps_fn)) =
             (cu_init, cu_dev_get, cu_ctx_create, cu_ctx_destroy, get_caps)
@@ -666,13 +669,26 @@ mod tests {
         if !caps.available || !caps.h264_8b {
             return;
         }
-        let path = "/mnt/c/Users/solar/.gemini/antigravity/brain/dc316535-c84c-4dcd-9c33-2ed8764ffd8e/scratch/ram_avc.mp4";
+        let path =
+            "/mnt/c/Users/solar/.gemini/antigravity/brain/dc316535-c84c-4dcd-9c33-2ed8764ffd8e/scratch/ram_avc.mp4";
         if !std::path::Path::new(path).exists() {
             return;
         }
         // Extract raw Annex-B H.264 stream with ffmpeg if available
         let out = std::process::Command::new("ffmpeg")
-            .args(["-v", "error", "-i", path, "-c:v", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "h264", "-"])
+            .args([
+                "-v",
+                "error",
+                "-i",
+                path,
+                "-c:v",
+                "copy",
+                "-bsf:v",
+                "h264_mp4toannexb",
+                "-f",
+                "h264",
+                "-",
+            ])
             .output();
         let Ok(out) = out else { return };
         if !out.status.success() || out.stdout.is_empty() {
@@ -732,11 +748,17 @@ mod tests {
                 }
             }
             let mean = sum as f64 / cnt as f64;
-            eprintln!("  AUD frame {i:2}: pic={} frm_id={} nz={nz} meanY={mean:.2}", f.picture_index, f.timestamp);
+            eprintln!(
+                "  AUD frame {i:2}: pic={} frm_id={} nz={nz} meanY={mean:.2}",
+                f.picture_index, f.timestamp
+            );
             assert!((1..=20).contains(&f.timestamp), "invalid frm_id {}", f.timestamp);
             assert!(seen_ts.insert(f.timestamp), "duplicate frm_id {}", f.timestamp);
             means.push(mean);
         }
-        assert!((means[0] - means[5]).abs() > 0.5, "frames 0 and 5 are identical! means={means:?}");
+        assert!(
+            (means[0] - means[5]).abs() > 0.5,
+            "frames 0 and 5 are identical! means={means:?}"
+        );
     }
 }

@@ -13,6 +13,7 @@ beringia-icon = { path = "../icon" }
 
 [dependencies]
 clap.workspace = true
+serde_json.workspace = true
 
 # Windows' beringia.exe is crates/winhost's restart and watchdog task; the rest is WSL's (and macOS's image tools)
 [target.'cfg(windows)'.dependencies]
@@ -40,7 +41,6 @@ sha2 = "0.10"
 sha1 = "0.10"
 roxmltree = "0.20"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-serde_json.workspace = true
 serde.workspace = true
 
 # beringia debug snap2png and trace-summary: beringia-gpud's own formats, read where gpud runs

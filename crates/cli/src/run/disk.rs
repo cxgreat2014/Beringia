@@ -11,11 +11,10 @@
 //!   devices on direct I/O. dm-snapshot: the kernel's own module (modprobe), else BERINGIA_DM_SNAPSHOT_KO, else the one
 //!   built in LINUX_KDIR, else scripts/host/dm-snapshot.sh's. Without it, or if the snapshot cannot be made, a copy.
 //! - copy: a sparse copy, $BERINGIA_WORK/runs/RUN_ID/system.img, on the Linux file system.
-//! - device: the user's own system disk, a VHDX beringia-ui.exe attached (BERINGIA_SYSTEM_UUID): booted as it is.
-//! - file: the user's own system as a file, $BERINGIA_WORK/system/macos.img ([`system_file`]): a sparse copy of the
-//!   golden image made at the first start, booted as it is at every start after it (what the user did in macOS's
-//!   setup and since is on it). It is no run's disk: BERINGIA_KEEP_COPIES never counts or removes it; `beringia disk
-//!   reset --yes` does.
+//! - device: the user's own system disk, a Windows `.vhdx` (configured via `disk.vhdx` / `disk.uuid`, exported as
+//!   `BERINGIA_SYSTEM_UUID`): auto-attached to WSL via `beringia.exe win-disk attach` if needed, booted as it is.
+//!   Runtime `.img` user disks (`file` mode / `$BERINGIA_WORK/system/macos.img`) have been removed; legacy installs
+//!   migrate losslessly via `beringia disk migrate-vhdx`.
 //!
 //! At most BERINGIA_KEEP_COPIES disks of each instance (default 2, this one included) exist at a time, not counting
 //! those of runs that are loaded; older ones are removed before the new one is made. Then at least
@@ -279,148 +278,53 @@ fn realpath_m(p: &str) -> String {
         .unwrap_or_else(|_| p.to_string())
 }
 
-/// The system disk of the device mode: found by its APFS container's GUID (`beringia disk find`).
-fn device(env: &Env, sys: &Sys) -> Result<String, String> {
-    let uuid = var(env, "BERINGIA_SYSTEM_UUID");
-    if uuid.is_empty() {
-        return Err("device mode needs BERINGIA_SYSTEM_UUID (the config key disk.uuid)".into());
-    }
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    sys.text(&me.display().to_string(), ["disk", "find", uuid]).ok_or_else(|| {
-        format!("the system disk (APFS container {uuid}) is not attached: beringia-ui.exe attaches it (wsl --mount --vhd PATH --bare)")
-    })
+/// The system disk of the device mode: found by its APFS container's GUID (auto-attaching `disk.vhdx` via
+/// `beringia.exe win-disk attach` when not yet attached).
+fn device(env: &Env, _sys: &Sys) -> Result<String, String> {
+    crate::install::user_disk::ensure_attached(env)
 }
 
-/// The file mode's disk.
-pub fn system_path(env: &Env) -> PathBuf {
+/// Legacy `$BERINGIA_WORK/system/macos.img` path (used only for detection, `beringia disk migrate-vhdx`, and cleanup).
+pub fn legacy_system_path(env: &Env) -> PathBuf {
     PathBuf::from(format!("{}/system/macos.img", var(env, "BERINGIA_WORK")))
 }
 
-/// Beside the file mode's disk: written when a start of it reached the desktop, so macOS's setup is finished
-/// (the run's id inside); `beringia disk reset` removes it with the disk.
+/// Legacy setup-complete marker file beside `macos.img`, cleaned up by `migrate-vhdx` and `reset`.
 pub const SET_UP_MARK: &str = "set-up";
 
-/// Where the file mode's disk stands: "not made yet", "being set up" (the disk is there and no start of it has
-/// reached the desktop) or "set up".
-pub fn system_state(work: &str) -> &'static str {
-    let dir = PathBuf::from(format!("{work}/system"));
-    if !dir.join("macos.img").is_file() {
-        "not made yet"
-    } else if dir.join(SET_UP_MARK).is_file() {
-        "set up"
-    } else {
-        "being set up"
-    }
-}
-
-/// A start of the file mode's disk reached the desktop.
-pub fn mark_set_up(work: &str, run_id: &str) {
-    let mark = PathBuf::from(format!("{work}/system/{SET_UP_MARK}"));
-    if !mark.exists() {
-        let _ = fs::write(&mark, format!("{run_id}\n"));
-    }
-}
-
-/// The system disk of the file mode: as it is when it exists (whatever the golden image is by now), else a sparse
-/// copy of the golden image, made once. Refused, with the figures, when the file system has less free than the
-/// image's used size and BERINGIA_DISK_FREE_GIB.
-pub fn system_file(env: &Env, sys: &Sys) -> Result<String, String> {
-    let disk = system_path(env);
-    if disk.is_file() {
-        return Ok(disk.display().to_string());
-    }
-    let golden_var = var(env, "BERINGIA_GOLDEN");
-    if golden_var.is_empty() {
-        return Err(
-            "BERINGIA_GOLDEN is empty: no golden image to make the system disk from (scripts/lib/env.sh)".into(),
-        );
-    }
-    if !Path::new(golden_var).is_file() {
-        return Err(format!("no golden image at {golden_var} (beringia setup makes it)"));
-    }
-    let golden = realpath_m(golden_var);
-    sealed(golden_var, &golden)?;
-    let dir = disk.parent().expect("a file in a directory").to_path_buf();
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let dir_s = dir.display().to_string();
-    let floor: u64 = num::<u64>(env, "BERINGIA_DISK_FREE_GIB", 16) << 30;
-    let used = fs::metadata(&golden).map(|m| m.blocks() * 512).unwrap_or(0);
-    let avail: Option<u64> = sys
-        .text("df", ["--output=avail", "-B1", &dir_s])
-        .and_then(|t| t.lines().last().and_then(|l| l.trim().parse().ok()));
-    if let Some(avail) = avail.filter(|a| *a < used + floor) {
-        let target = sys
-            .text("df", ["--output=target", &dir_s])
-            .and_then(|t| t.lines().last().map(str::to_string))
-            .unwrap_or_default();
-        let _ = fs::remove_dir(&dir);
-        return Err(format!(
-            "only {} GiB free on {target} for the system disk, want {} (the image's {} GiB and BERINGIA_DISK_FREE_GIB)",
-            avail >> 30,
-            (used + floor) >> 30,
-            used >> 30
-        ));
-    }
-    eprintln!(
-        "disk: making the system disk {} from {golden_var} (once)",
-        disk.display()
-    );
-    let tmp = dir.join("macos.img.tmp");
-    let copied = sys
-        .tool("cp")
-        .arg("--sparse=always")
-        .arg(golden_var)
-        .arg(&tmp)
-        .status()
-        .is_ok_and(|s| s.success());
-    if !copied {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("copying {golden_var} to {} failed", disk.display()));
-    }
-    // the golden image is immutable and root's; the disk is written by every boot
-    let _ = sys.quiet("chattr", ["-i", &tmp.display().to_string()]);
-    fs::rename(&tmp, &disk).map_err(|e| format!("{}: {e}", disk.display()))?;
-    Ok(disk.display().to_string())
-}
-
-/// Whether a start of the user's own system disk is missing its golden image.
-///
-/// Once `system/macos.img` already exists in `file` mode, it is a self-contained APFS container (System + Data +
-/// Preboot) and normal desktop boots (`copy-into`, `windows-share`, `guest-agent`) only touch the Data volume, so
-/// deleting the redundant 25+ GiB golden image (`system.own.img`) after initial setup must NOT block booting.
-/// Only `system_file()` requires the golden image on first creation when `macos.img` does not yet exist.
-pub fn golden_gone(_env: &Env) -> Option<String> {
-    None
-}
-
-/// Whether `beringia disk reset` must run again through sudo: the disk exists (`owner`, its uid) and is not the
-/// caller's, who is not root. Every boot writes the disk as root, so a user's own disk is root's.
+/// Whether `beringia disk reset` must run again through sudo: removing/detaching a system disk or legacy root-owned
+/// `macos.img` needs root when the caller is non-root.
 pub fn reset_needs_root(owner: Option<u32>, euid: u32) -> bool {
     euid != 0 && owner.is_some_and(|o| o != euid)
 }
 
-/// The uid that owns the file mode's disk; None while there is none.
+/// The uid that owns a legacy `macos.img`; None while there is none.
 pub fn system_owner(env: &Env) -> Option<u32> {
-    fs::metadata(system_path(env)).ok().map(|m| m.uid())
+    fs::metadata(legacy_system_path(env)).ok().map(|m| m.uid())
 }
 
-/// `beringia disk reset --yes`: the system disk removed, so that the next start makes a new one from the golden
-/// image (macOS's setup starts over; everything in the old one is gone). Refused while a run is loaded.
+/// `beringia disk reset --yes`: removes the configured Windows `.vhdx` system disk (detaching it first and clearing
+/// `disk.vhdx` / `disk.uuid` / `disk.grow_pending`), plus any legacy `$BERINGIA_WORK/system/macos.img` leftovers.
+/// Refused while a run is loaded or starting.
 pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
-    let disk = system_path(env);
+    let cfg_path = beringia_core::env::config_path();
+    let vhdx = crate::install::user_disk::configured_vhdx(&cfg_path);
+    let legacy = legacy_system_path(env);
+    let target_desc = if !vhdx.is_empty() {
+        vhdx.clone()
+    } else {
+        legacy.display().to_string()
+    };
     if !yes {
         return Err((
             2,
-            format!(
-                "this removes {} with everything in it (the account, the files, the apps); say --yes",
-                disk.display()
-            ),
+            format!("this removes {target_desc} with everything in it (the account, the files, the apps); say --yes"),
         ));
     }
     if !machine::loaded(sys).is_empty() {
         return Err((1, "a run is loaded: end it with beringia stop".into()));
     }
-    // a start copies and patches the disk before any module is loaded, under the experiment's lock
+    // a start prepares and patches the disk before any module is loaded, under the experiment's lock
     let state = var(env, "BERINGIA_STATE");
     let _lock = match super::lock::Flock::take(&sys.path(format!("{state}/experiment.lock")), 0) {
         Ok(None) => {
@@ -433,22 +337,40 @@ pub fn reset(env: &Env, sys: &Sys, yes: bool) -> Result<String, (u8, String)> {
         // no state directory yet: nothing has started
         Err(_) => None,
     };
-    let mut gone = false;
+    let mut removed = Vec::new();
+    if !vhdx.is_empty() {
+        crate::install::user_disk::run_win_disk(env.root(), &["remove", &vhdx])
+            .map_err(|e| (1, format!("remove {vhdx}: {e}")))?;
+        let cpus = beringia_core::env::linux_cpus();
+        let mut cfg = beringia_core::config::load(&cfg_path, cpus).map_err(|e| (1, e.to_string()))?;
+        for (k, v) in [("disk.vhdx", ""), ("disk.uuid", ""), ("disk.grow_pending", "false")] {
+            cfg.set_text(k, v).map_err(|e| (1, e.to_string()))?;
+        }
+        beringia_core::config::save(&cfg, &cfg_path).map_err(|e| (1, e.to_string()))?;
+        removed.push(vhdx);
+    }
     for f in [
-        disk.clone(),
-        disk.with_extension("img.tmp"),
-        disk.with_file_name(SET_UP_MARK),
+        legacy.clone(),
+        legacy.with_extension("img.tmp"),
+        legacy.with_file_name(SET_UP_MARK),
     ] {
         match fs::remove_file(&f) {
-            Ok(()) => gone = true,
+            Ok(()) => {
+                if f == legacy {
+                    removed.push(legacy.display().to_string());
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err((1, format!("{}: {e}", f.display()))),
         }
     }
-    Ok(if gone {
-        format!("removed {}: the next start makes a new one", disk.display())
+    Ok(if !removed.is_empty() {
+        format!(
+            "removed {}: run `beringia disk create` (or Storage -> New Disk) to make a fresh Windows .vhdx",
+            removed.join(", ")
+        )
     } else {
-        format!("no {}: nothing to remove", disk.display())
+        "no system disk configured or present: nothing to remove".into()
     })
 }
 
@@ -478,7 +400,7 @@ fn sealed(golden_var: &str, golden: &str) -> Result<(), String> {
 pub fn attach(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
     match var(env, "BERINGIA_DISK_MODE") {
         "device" => return device(env, sys),
-        "file" => return system_file(env, sys),
+        "file" => return Err(crate::install::user_disk::missing_vhdx_error(env)),
         _ => {}
     }
     let golden_var = var(env, "BERINGIA_GOLDEN");
@@ -525,20 +447,17 @@ pub fn attach(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
 /// Makes RUN_ID's disk; its path.
 pub fn copy(env: &Env, sys: &Sys, run_id: &str) -> Result<String, String> {
     match var(env, "BERINGIA_DISK_MODE") {
-        "device" => return device(env, sys),
-        "file" => {
-            if let Some(why) = golden_gone(env) {
-                return Err(why);
-            }
-            // one macOS at a time on the user's system: the start's image patch mounts this disk read-write
-            let disk = system_file(env, sys)?;
-            if machine::disk_in_use(sys, &disk) {
+        "device" => {
+            // One macOS at a time on the user's VHDX system disk: image-patch mounts it read-write before boot.
+            let dev = device(env, sys)?;
+            if machine::disk_in_use(sys, &dev) {
                 return Err(format!(
-                    "{disk} is the disk of a macOS that is running (another instance): end it with beringia stop"
+                    "{dev} is the disk of a macOS that is running (another instance): end it with beringia stop"
                 ));
             }
-            return Ok(disk);
+            return Ok(dev);
         }
+        "file" => return Err(crate::install::user_disk::missing_vhdx_error(env)),
         _ => {}
     }
     let golden_var = var(env, "BERINGIA_GOLDEN");
@@ -694,29 +613,6 @@ mod tests {
         assert!(!reset_needs_root(Some(1000), 1000));
         // no disk: nothing to remove, said as the user
         assert!(!reset_needs_root(None, 1000));
-    }
-
-    #[test]
-    fn where_the_system_disk_stands() {
-        let d = std::env::temp_dir().join(format!("beringia-sysstate-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        let work = d.display().to_string();
-        assert_eq!(system_state(&work), "not made yet");
-        fs::create_dir_all(d.join("system")).unwrap();
-        fs::write(d.join("system/macos.img"), "x").unwrap();
-        assert_eq!(system_state(&work), "being set up");
-        mark_set_up(&work, "20261217-162339");
-        assert_eq!(system_state(&work), "set up");
-        assert_eq!(
-            fs::read_to_string(d.join("system").join(SET_UP_MARK)).unwrap(),
-            "20261217-162339\n"
-        );
-        // the first run that reached the desktop stays named
-        mark_set_up(&work, "20261218-000000");
-        assert!(fs::read_to_string(d.join("system/set-up"))
-            .unwrap()
-            .starts_with("20261217"));
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

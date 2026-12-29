@@ -691,8 +691,7 @@ impl Platform for Mac {
                 let was = objc2::rc::autoreleasepool(|_| unsafe {
                     let home = std::env::var("HOME").unwrap_or_default();
                     let p_cf = CfStr::new(&format!("{home}/Library/Preferences/com.apple.dock.plist"));
-                    let dict: *mut AnyObject =
-                        msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
+                    let dict: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithContentsOfFile: p_cf.0];
                     if dict.is_null() {
                         return false;
                     }
@@ -1349,8 +1348,7 @@ pub fn app_icon_png_b64(app_path: &str, size: u32) -> Option<String> {
 /// bundle resources and `NSRunningApplication.icon` so every detached macOS window gets its own Windows taskbar icon).
 pub fn running_app_icon_png_b64(pid: i32, size: u32) -> Option<String> {
     objc2::rc::autoreleasepool(|_| unsafe {
-        let app: *mut AnyObject =
-            msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+        let app: *mut AnyObject = msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
         if app.is_null() {
             return None;
         }

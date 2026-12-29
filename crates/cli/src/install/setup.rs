@@ -839,6 +839,77 @@ pub struct Args {
     pub only: Option<String>,
     pub kdk_file: Option<String>,
     pub update_file: Option<String>,
+    pub disk_dir: Option<String>,
+    pub disk_size_gib: u64,
+    pub disk_fixed: bool,
+    pub no_disk: bool,
+}
+
+fn ensure_vhdx_step(p: &Paths, a: &Args, emit: Emit) -> Result<(), String> {
+    let cfg = p.config.clone().unwrap_or_else(beringia_core::env::config_path);
+    let existing = super::user_disk::configured_vhdx(&cfg);
+    if !existing.is_empty() {
+        emit(Event::new(
+            "disk.vhdx",
+            "skipped",
+            1.0,
+            format!("system disk already configured at {existing}"),
+        ));
+        return Ok(());
+    }
+    emit(Event::new(
+        "disk.vhdx",
+        "running",
+        0.1,
+        format!(
+            "creating Windows .vhdx system disk ({} GiB {})",
+            a.disk_size_gib,
+            if a.disk_fixed { "fixed" } else { "dynamic sparse" }
+        ),
+    ));
+    let cli = std::env::current_exe()
+        .map(|e| e.display().to_string())
+        .unwrap_or_else(|_| "beringia".into());
+    let mut cmd = vec![
+        cli,
+        "disk".into(),
+        "create".into(),
+        "--size".into(),
+        a.disk_size_gib.to_string(),
+        "--json".into(),
+    ];
+    if let Some(dir) = a.disk_dir.as_deref().filter(|s| !s.trim().is_empty()) {
+        cmd.push("--dir".into());
+        cmd.push(dir.to_string());
+    }
+    if a.disk_fixed {
+        cmd.push("--fixed".into());
+    }
+    let argv = if super::euid() == 0 {
+        cmd
+    } else {
+        let mut s = sudo_argv("BERINGIA_CONFIG,BERINGIA_ASSETS,BERINGIA_WIN_CLI,PATH");
+        s.extend(cmd);
+        s
+    };
+    let mut last_msg = String::new();
+    run_lines(&argv, &[], |line| {
+        if !line.trim().is_empty() {
+            last_msg = line.to_string();
+            emit(Event::new("disk.vhdx", "running", 0.7, line));
+        }
+    })?;
+    emit(Event::new(
+        "disk.vhdx",
+        "done",
+        1.0,
+        if last_msg.is_empty() {
+            "disk.vhdx complete".into()
+        } else {
+            last_msg
+        },
+    ));
+    Ok(())
 }
 
 pub fn cmd_setup(env: &beringia_core::Env, a: &Args) -> i32 {
@@ -881,8 +952,24 @@ pub fn cmd_setup(env: &beringia_core::Env, a: &Args) -> i32 {
             );
         }
     };
+    if a.only.as_deref() == Some("disk.vhdx") {
+        return match ensure_vhdx_step(&p, a, &mut emit) {
+            Ok(()) => 0,
+            Err(e) => {
+                emit(Event::new("disk.vhdx", "failed", 0.0, e));
+                1
+            }
+        };
+    }
     let mut exec = |step: &str, emit: Emit| execute_step(step, &p, &inputs, emit);
-    run_setup(&p, &inputs, a.only.as_deref(), &dir, &mut exec, &mut emit)
+    let rc = run_setup(&p, &inputs, a.only.as_deref(), &dir, &mut exec, &mut emit);
+    if rc == 0 && a.only.is_none() && !a.no_disk && p.account == Account::Own {
+        if let Err(e) = ensure_vhdx_step(&p, a, &mut emit) {
+            emit(Event::new("disk.vhdx", "failed", 0.0, e));
+            return 1;
+        }
+    }
+    rc
 }
 
 #[cfg(test)]

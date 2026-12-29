@@ -160,6 +160,12 @@ impl Host for Scripted {
         line(Line::new("setup", "running", 0.45, "xnu.build: compiling"));
         Ok(())
     }
+    fn ensure_system_disk(&self, _: &str, _: &Path) -> Result<(), String> {
+        match self.fail {
+            Some(("ensure_system_disk", why)) => Err(why.into()),
+            _ => Ok(()),
+        }
+    }
 }
 
 fn request(key: bool) -> Request {
@@ -243,6 +249,22 @@ fn a_machine_with_the_distribution_and_the_reservation_skips_three_stages() {
     assert_eq!(h.calls(), ["store_key 64", "download", "setup kdk.dmg update.zip"]);
     let e = ends(&lines);
     assert_eq!(e.iter().filter(|x| x.1 == "skipped").count(), 3, "{e:?}");
+}
+
+#[test]
+fn vhdx_creation_failure_fails_install_instead_of_silently_falling_back() {
+    let h = Scripted {
+        distro: true,
+        reserved: 8,
+        has_key: true,
+        fail: Some(("ensure_system_disk", "unsupported file system exFAT")),
+        ..Scripted::empty()
+    };
+    let (ok, lines) = go(&request(false), &h);
+    assert!(!ok, "install must fail when VHDX creation fails");
+    let last = lines.last().unwrap();
+    assert_eq!((last.stage.as_str(), last.state.as_str()), ("setup", "failed"));
+    assert!(last.message.contains("exFAT"), "{last:?}");
 }
 
 #[test]

@@ -71,7 +71,7 @@ pub trait Host {
         Ok(())
     }
     /// Create the default dynamic sparse Windows VHDX system disk (`<dir>\macos.vhdx`, 256 GiB cap) after `setup`
-    /// finishes so Storage / Move / Grow / Compact / Snapshots work out of the box (gracefully ignored if non-NTFS).
+    /// finishes so every install unifies on Windows `.vhdx` (Storage / Move / Grow / Compact / Snapshots always work).
     fn ensure_system_disk(&self, _distro: &str, _dir: &Path) -> Result<(), String> {
         Ok(())
     }
@@ -219,15 +219,23 @@ pub fn run(req: &Request, host: &dyn Host, emit: &mut dyn FnMut(Line)) -> bool {
     });
     match (r, ended.as_deref()) {
         (_, Some("failed")) => false,
-        (Ok(()), Some("done")) => {
-            let _ = host.ensure_system_disk(&req.distro, &req.dir);
-            true
-        }
-        (Ok(()), _) => {
-            let _ = host.ensure_system_disk(&req.distro, &req.dir);
-            emit(Line::new("setup", "done", 1.0, ""));
-            true
-        }
+        (Ok(()), Some("done")) => match host.ensure_system_disk(&req.distro, &req.dir) {
+            Ok(()) => true,
+            Err(e) => {
+                emit(Line::new("setup", "failed", 0.0, format!("system disk: {e}")));
+                false
+            }
+        },
+        (Ok(()), _) => match host.ensure_system_disk(&req.distro, &req.dir) {
+            Ok(()) => {
+                emit(Line::new("setup", "done", 1.0, ""));
+                true
+            }
+            Err(e) => {
+                emit(Line::new("setup", "failed", 0.0, format!("system disk: {e}")));
+                false
+            }
+        },
         (Err(e), _) => {
             emit(Line::new("setup", "failed", 0.0, e));
             false
@@ -627,8 +635,8 @@ mod win {
             };
             let (kdk, update) = (at(kdk)?, at(update)?);
             // wsl.exe hands the line to the distribution's shell: the paths quoted for it, and given as they are
-            // (std's own quoting is Windows')
-            let mut cmd = c.command(&["setup", "--json"]);
+            // (std's own quoting is Windows'). Pass --no-disk so the GUI creates <req.dir>\macos.vhdx directly below.
+            let mut cmd = c.command(&["setup", "--json", "--no-disk"]);
             {
                 use std::os::windows::process::CommandExt;
                 cmd.raw_arg(format!(

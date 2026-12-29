@@ -196,12 +196,7 @@ fn install(
             format!("{n} bytes into {}", ota.display()),
         ));
     }
-    let uuid = env.get("BERINGIA_SYSTEM_UUID").unwrap_or("");
-    if uuid.is_empty() {
-        return Err("no system disk in the configuration (disk.uuid)".into());
-    }
-    let device = super::user_disk::find(uuid, &super::user_disk::lsblk()?)?
-        .ok_or_else(|| format!("the system disk (APFS container {uuid}) is not attached"))?;
+    let device = super::user_disk::ensure_attached(env)?;
     let cli = std::env::current_exe()
         .map(|e| e.display().to_string())
         .unwrap_or_else(|_| "beringia".into());
